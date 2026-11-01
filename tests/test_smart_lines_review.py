@@ -862,7 +862,7 @@ def test_the_toolbar_is_typeset_once_per_state_and_shows_the_tool_in_use():
     finally:
         typeset.draw = real
     img = r.render(ctl.canvas, ctl, ctl.toolbar, mode=HOVER, cursor=None)
-    for name in ("pen", "black", "medium"):                                   # in use: outlined purple
+    for name in ("pen", "black", "medium"):                                   # in use: outlined blue (D80)
         x0, y0, x1, y1 = ctl.toolbar.button(name).rect
         assert near(img[y0:y1, x0:x1], TOOL_SELECTED) > 100, name
     for name in ("lines", "red", "thin", "undo"):

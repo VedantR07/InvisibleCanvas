@@ -66,6 +66,7 @@ python -m pytest                          # unit tests
 
 ## Pages, documents and the AI on documents (`draw`)
 
+- **The toolbar (D80).** Along the bottom of the board, in the look of the user's mockup: PEN, ERASER, MOVE, SELECT, LINES; the colours; the pen widths; UNDO, REDO, CLEAR; PAGES, AI, VOICE. Each button shows its icon above its label; the tool, colour and width in use are light blue with a blue edge. Hold the cursor on a button for 1 s to press it (CLEAR 2 s).
 - **Pages (D59).** The PAGES button on the toolbar opens a small panel at the top right: `< PAGE`, `PAGE >`,
   `+ PAGE` (a blank page after the current one), `OPEN FILE`, `SHOW DOC` / `SHOW BOARD`, `CLOSE DOC` and `CLOSE`.
   Buttons that cannot act (first or last page, no document) are greyed out. "Page 2 of 5" is shown at the top left.

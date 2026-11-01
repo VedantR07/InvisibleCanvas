@@ -50,13 +50,13 @@ from .panel import PAGE_LINES, answer_rows, wrap   # noqa: F401  (PAGE_LINES: D6
 from .toolbar import COLOURS, WIDTHS, Toolbar
 
 BACKGROUND = 255
-TOOLBAR_BG = (242, 238, 235)          # D71: a light grey-blue band
+TOOLBAR_BG = (255, 255, 255)          # D80 (the user's toolbar mockup): white, in a dark rounded frame
 HIGHLIGHT = (200, 60, 200)            # magenta: selection, pinch cursor, hold-to-press progress
-TOOL_SELECTED = (190, 50, 105)        # D71: purple (RGB 105, 50, 190; the wall check: darker and 4 px): the tool,
-                                      # colour and width in use
-TOOL_EDGE, TOOL_LABEL = (200, 192, 184), (80, 50, 30)        # D71: a button's edge, its label (navy)
-GROUP_FILL, GROUP_EDGE = (250, 247, 245), (215, 208, 200)    # D71: behind the colours, behind the widths
-LABEL_FONT, LABEL_SIZE = "seguisb.ttf", 17                   # the toolbar's labels (smaller if one does not fit)
+TOOL_SELECTED = (215, 120, 30)        # D80: blue (RGB 30, 120, 215), 3 px: the tool, colour and width in use
+SELECTED_FILL = (250, 230, 208)       # D80: light blue (RGB 208, 230, 250) inside a selected button
+TOOL_EDGE, TOOL_LABEL = (95, 80, 70), (80, 50, 30)           # D80: a button's edge (dark grey), label and icon (navy)
+BAR_EDGE = (60, 45, 35)               # D80: the frame round the toolbar and the separators between its groups
+LABEL_FONT, LABEL_SIZE = "seguisb.ttf", 15                   # the toolbar's labels (smaller if one does not fit)
 PAGE_FILL, PAGE_TEXT = (236, 232, 228), (60, 38, 22)         # D71: the page label's pill (text navy, 20 px)
 ERASER = (0, 140, 255)                # orange
 SELECTION_HALO = (245, 200, 245)      # light magenta behind selected strokes
@@ -78,6 +78,71 @@ VOICE_STATES = {"off": ("Starting...", (110, 110, 110)), "loading": ("Loading sp
 LIVE_VOICE = ("listening", "hearing", "writing", "silent")     # the microphone is open: loudness bar, PAUSE
 VOICE_TRACK, VOICE_LEVEL = (225, 220, 216), (40, 150, 40)
 VOICE_TEXT = (80, 60, 50)              # the microphone line and reasons (wall test 1: the grey was faint)
+
+
+def _pts(points) -> np.ndarray:
+    return np.round(np.asarray(points, dtype=np.float64)).astype(np.int32).reshape(-1, 1, 2)
+
+
+def toolbar_icon(img: np.ndarray, name: str, cx: int, cy: int, colour) -> None:
+    """D80: the toolbar button's icon (the user's mockup), about 22 px, centred on (cx, cy), drawn with anti-aliased
+    lines: a pencil, an eraser, four arrows, a dashed box with a pointer, a line, curved arrows, a bin, two pages, a
+    sparkle, a microphone."""
+    aa, t = cv2.LINE_AA, 2
+    if name == "pen":                                       # a pencil, tip at the bottom left
+        cv2.fillPoly(img, [_pts([(cx - 10, cy + 10), (cx - 8, cy + 3), (cx + 5, cy - 10), (cx + 10, cy - 5),
+                                 (cx - 3, cy + 8)])], colour, aa)
+    elif name == "eraser":                                  # a tilted block, its rubber end marked
+        box = cv2.boxPoints(((cx, cy), (22, 11), -45))
+        cv2.polylines(img, [_pts(box)], True, colour, t, aa)
+        cv2.line(img, (cx - 7, cy - 1), (cx - 1, cy + 6), colour, t, aa)
+    elif name == "move":                                    # four arrows
+        for dx, dy in ((11, 0), (-11, 0), (0, 11), (0, -11)):
+            cv2.arrowedLine(img, (cx, cy), (cx + dx, cy + dy), colour, t, aa, tipLength=0.4)
+    elif name == "select":                                  # a dashed box and a pointer
+        x0, y0, x1, y1 = cx - 11, cy - 10, cx + 7, cy + 6
+        for a in range(x0, x1, 5):
+            cv2.line(img, (a, y0), (min(a + 2, x1), y0), colour, t, aa)
+            cv2.line(img, (a, y1), (min(a + 2, x1), y1), colour, t, aa)
+        for a in range(y0, y1, 5):
+            cv2.line(img, (x0, a), (x0, min(a + 2, y1)), colour, t, aa)
+            cv2.line(img, (x1, a), (x1, min(a + 2, y1)), colour, t, aa)
+        cv2.fillPoly(img, [_pts([(cx + 2, cy + 1), (cx + 12, cy + 7), (cx + 7, cy + 8), (cx + 9, cy + 12),
+                                 (cx + 7, cy + 13), (cx + 5, cy + 9), (cx + 2, cy + 12)])], colour, aa)
+    elif name == "lines":                                   # a line
+        cv2.line(img, (cx - 9, cy + 9), (cx + 9, cy - 9), colour, t, aa)
+    elif name in ("undo", "redo"):                          # a curved arrow, back or forward
+        s = 1 if name == "undo" else -1
+        cv2.ellipse(img, (cx + 2 * s, cy + 1), (7, 7), 0, 270, 450 if s > 0 else 90, colour, t, aa)
+        cv2.line(img, (cx + 2 * s, cy + 8), (cx - 4 * s, cy + 8), colour, t, aa)
+        cv2.fillPoly(img, [_pts([(cx - 10 * s, cy - 6), (cx - 3 * s, cy - 11), (cx - 3 * s, cy - 1)])], colour, aa)
+        cv2.line(img, (cx - 3 * s, cy - 6), (cx + 2 * s, cy - 6), colour, t, aa)
+    elif name == "clear":                                   # a bin
+        cv2.line(img, (cx - 9, cy - 7), (cx + 9, cy - 7), colour, t, aa)
+        cv2.polylines(img, [_pts([(cx - 3, cy - 7), (cx - 3, cy - 10), (cx + 3, cy - 10), (cx + 3, cy - 7)])],
+                      False, colour, t, aa)
+        cv2.polylines(img, [_pts([(cx - 7, cy - 5), (cx - 6, cy + 10), (cx + 6, cy + 10), (cx + 7, cy - 5)])],
+                      False, colour, t, aa)
+        for x in (cx - 3, cx, cx + 3):
+            cv2.line(img, (x, cy - 2), (x, cy + 7), colour, 1, aa)
+    elif name == "pages":                                   # two pages, one behind the other
+        cv2.rectangle(img, (cx - 4, cy - 11), (cx + 9, cy + 3), colour, t, aa)
+        cv2.rectangle(img, (cx - 9, cy - 6), (cx + 4, cy + 9), (255, 255, 255), -1)
+        cv2.rectangle(img, (cx - 9, cy - 6), (cx + 4, cy + 9), colour, t, aa)
+    elif name == "ai":                                      # a sparkle and a small one
+        star = [(cx - 1, cy - 11), (cx + 2, cy - 2), (cx + 10, cy + 1), (cx + 2, cy + 4), (cx - 1, cy + 12),
+                (cx - 4, cy + 4), (cx - 12, cy + 1), (cx - 4, cy - 2)]
+        cv2.polylines(img, [_pts(star)], True, colour, t, aa)
+        cv2.line(img, (cx + 9, cy - 12), (cx + 9, cy - 6), colour, t, aa)
+        cv2.line(img, (cx + 6, cy - 9), (cx + 12, cy - 9), colour, t, aa)
+    elif name == "voice":                                   # a microphone on its stand
+        cv2.ellipse(img, (cx, cy - 7), (4, 4), 0, 180, 360, colour, t, aa)
+        cv2.ellipse(img, (cx, cy), (4, 4), 0, 0, 180, colour, t, aa)
+        cv2.line(img, (cx - 4, cy - 7), (cx - 4, cy), colour, t, aa)
+        cv2.line(img, (cx + 4, cy - 7), (cx + 4, cy), colour, t, aa)
+        cv2.ellipse(img, (cx, cy - 1), (8, 8), 0, 0, 180, colour, t, aa)
+        cv2.line(img, (cx, cy + 7), (cx, cy + 11), colour, t, aa)
+        cv2.line(img, (cx - 5, cy + 11), (cx + 5, cy + 11), colour, t, aa)
 
 
 def draw_stroke(img: np.ndarray, stroke: Stroke, colour=None, extra: int = 0, view=None, shift=(0, 0)) -> None:
@@ -218,43 +283,59 @@ class CanvasRenderer:
                           HIGHLIGHT, -1)
 
     def _toolbar_band(self, toolbar: Toolbar, controller) -> np.ndarray:
-        """D71: the toolbar band: rounded buttons, the colours and the widths each in a rounded group, the tool,
-        colour and width in use (and PAGES while its panel is open) outlined purple, the labels in Segoe UI
-        Semibold (one size for all, the largest that fits every button)."""
+        """D80 (the user's mockup, 2026-11-02): a white toolbar in a dark rounded frame, thin separators between the
+        groups; each tool and action a rounded button with its icon above its label (Segoe UI Semibold, one size for
+        all, the largest that fits); the colours as circles in one rounded box, the widths as line samples; the tool,
+        colour and width in use (PAGES and VOICE while their panels are open) light blue with a blue edge. The
+        buttons' places are unchanged (D71)."""
         w, h = self.size
         top = toolbar.top
         band = np.full((h - top, w, 3), TOOLBAR_BG, np.uint8)
-        ops = []
-        for kind in ("colour", "width"):
-            group = [b.rect for b in toolbar.buttons if b.kind == kind]
-            ops.append(("rrect", (group[0][0] - 6, group[0][1] - top - 5, group[-1][2] + 5, group[-1][3] - top + 4),
-                        14, GROUP_FILL, GROUP_EDGE))
-        labels = [b.name.upper() for b in toolbar.buttons if b.kind not in ("colour", "width")]
-        size, room = LABEL_SIZE, toolbar.button_w - 8             # 61-px buttons: 15 px (ERASER 52 px wide)
+        buttons = toolbar.buttons
+        ops = [("rrect", (buttons[0].rect[0] - 9, 3, buttons[-1].rect[2] + 8, h - top - 4), 16, TOOLBAR_BG, BAR_EDGE,
+                2)]
+        colours = [b.rect for b in buttons if b.kind == "colour"]
+        ops.append(("rrect", (colours[0][0] + 1, colours[0][1] - top + 3, colours[-1][2] - 2, colours[-1][3] - top - 4),
+                    12, TOOLBAR_BG, TOOL_EDGE, 2))
+        labels = [b.name.capitalize() if b.name != "ai" else "AI" for b in buttons if b.kind not in ("colour", "width")]
+        size, room = LABEL_SIZE, toolbar.button_w - 6
         while size > 10 and max(typeset.width(t, typeset.font(LABEL_FONT, size)) for t in labels) > room:
             size -= 1
         font = typeset.font(LABEL_FONT, size)
-        for b in toolbar.buttons:
+        current = {b.name: ((b.kind == "tool" and controller.tool == b.name)
+                            or (b.kind == "colour" and controller.colour == b.name and controller.tool == "pen")
+                            or (b.kind == "width" and controller.width == b.name)
+                            or (b.kind == "board" and getattr(controller, "board_open", False))
+                            or (b.kind == "voice" and getattr(controller, "voice_open", False)))    # D75
+                   for b in buttons}
+        for b in buttons:
+            if b.kind == "colour":
+                continue
             x0, y0, x1, y1 = b.rect
             y0, y1 = y0 - top, y1 - top
-            current = ((b.kind == "tool" and controller.tool == b.name)
-                       or (b.kind == "colour" and controller.colour == b.name and controller.tool == "pen")
-                       or (b.kind == "width" and controller.width == b.name)
-                       or (b.kind == "board" and getattr(controller, "board_open", False))
-                       or (b.kind == "voice" and getattr(controller, "voice_open", False)))     # D75
-            ops.append(("rrect", (x0, y0, x1 - 1, y1 - 1), 10, (255, 255, 255), TOOL_SELECTED if current else TOOL_EDGE,
-                        4 if current else 2))
-            if b.kind not in ("colour", "width"):
-                ops.append(("text", ((x0 + x1) / 2, (y0 + y1) / 2), b.name.upper(), font, TOOL_LABEL, "mm"))
+            on = current[b.name]
+            ops.append(("rrect", (x0, y0, x1 - 1, y1 - 1), 10, SELECTED_FILL if on else TOOLBAR_BG,
+                        TOOL_SELECTED if on else TOOL_EDGE, 3 if on else 2))
+            if b.kind != "width":
+                ops.append(("text", ((x0 + x1) / 2, y0 + 43), "AI" if b.name == "ai" else b.name.capitalize(), font,
+                            TOOL_LABEL, "mm"))
         typeset.draw(band, ops)
-        for b in toolbar.buttons:
+        for a, b in zip(buttons, buttons[1:]):                  # a separator between two groups
+            if a.kind != b.kind and not (a.kind in ("board", "ai", "voice") and b.kind in ("ai", "voice")):
+                x = (a.rect[2] + b.rect[0]) // 2
+                cv2.line(band, (x, a.rect[1] - top + 2), (x, a.rect[3] - top - 2), BAR_EDGE, 2, cv2.LINE_AA)
+        for b in buttons:
             x0, y0, x1, y1 = b.rect
             cx, cy = (x0 + x1) // 2, (y0 + y1) // 2 - top
             if b.kind == "colour":
-                cv2.circle(band, (cx, cy), 18, COLOURS[b.name], -1, cv2.LINE_AA)
+                cv2.circle(band, (cx, cy), 15, COLOURS[b.name], -1, cv2.LINE_AA)
+                if current[b.name]:
+                    cv2.circle(band, (cx, cy), 19, TOOL_SELECTED, 3, cv2.LINE_AA)
             elif b.kind == "width":
-                cv2.line(band, (x0 + 22, cy), (x1 - 22, cy), COLOURS[controller.colour], int(WIDTHS[b.name]),
+                cv2.line(band, (x0 + 14, cy), (x1 - 15, cy), COLOURS[controller.colour], int(WIDTHS[b.name]),
                          cv2.LINE_AA)
+            else:
+                toolbar_icon(band, b.name, cx, y0 - top + 20, TOOL_LABEL)
         return band
 
     def _view_label(self, img: np.ndarray, label: str) -> None:

@@ -443,3 +443,21 @@ def test_the_hint_stays_left_of_an_open_ai_panel_and_the_ring_cursor_shows_it_to
     light = grown_hull(np.array([[280, 400], [320, 400], [320, 500], [280, 500]]), 25)   # the hand below the tip
     ring = CanvasRenderer(SIZE).render(c, ctl, tb, mode=DRAW, cursor=(300, 400), light=light)
     assert is_colour(ring[400 - RING_RADIUS - 2:400 - RING_RADIUS + 3, 295:306], BLOCKED).any()
+
+
+def test_every_tool_and_action_has_its_icon_above_its_label():
+    # D80 (the user's toolbar mockup): an icon in the upper part of each button, the label below it
+    from invisible_canvas.canvas.render import TOOL_LABEL, toolbar_icon
+    tb = Toolbar(SIZE, ai=True, voice=True)
+    ctl = DrawingController(Canvas(SIZE), tb)
+    img = CanvasRenderer(SIZE).render(ctl.canvas, ctl, tb, mode=HOVER, cursor=None)
+    for b in tb.buttons:
+        if b.kind in ("colour", "width"):
+            continue
+        x0, y0, x1, y1 = b.rect
+        icon, label = img[y0 + 6:y0 + 33, x0 + 6:x1 - 6], img[y0 + 35:y1 - 4, x0 + 3:x1 - 3]
+        assert (icon.min(axis=2) < 140).sum() > 25, b.name                     # the icon, dark
+        assert (label.min(axis=2) < 140).sum() > 25, b.name                    # the label, dark
+    blank = np.full((40, 40, 3), 255, np.uint8)
+    toolbar_icon(blank, "unknown", 20, 20, TOOL_LABEL)
+    assert (blank == 255).all()                                                # no icon for an unknown name
