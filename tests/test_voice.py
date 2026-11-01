@@ -350,7 +350,7 @@ def test_a_silent_microphone_says_so_and_listens_again_when_sound_comes():
     t = time.perf_counter()
     while listener.status.state != "silent" and time.perf_counter() - t < 3:
         time.sleep(0.02)
-    assert listener.status.state == "silent" and "Headset" in listener.status.detail and "MIC" in listener.status.detail
+    assert listener.status.state == "silent" and "switched on" in listener.status.detail and "MIC" in listener.status.detail
     sd.streams[0].feed(np.concatenate([speech(1.0, -30, rng), speech(1.0, -97, rng)]))   # it hears speech
     assert any(e[0] == "text" for e in wait_for(listener, "text"))
     t = time.perf_counter()

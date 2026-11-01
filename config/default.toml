@@ -114,7 +114,8 @@ text_size = 30
 # base.en, 99 % of the words on the user's voice, 0.57 s per utterance with 2 CPU threads). Utterances end at a pause;
 # frames quieter than gate_dbfs are not speech (the user at the mic -30 to -36 dBFS, other voices -45 to -63).
 enabled = true
-device = "Realtek"           # a part of the microphone's name ("" = Windows' default input): the jack mic (Headset)
+device = "USBAudio"          # a part of the microphone's name ("" = Windows' default input): D81 the wireless mic
+                             # ("Microphone (USBAudio1.0)", its USB receiver); was "Realtek" (the jack mic)
 model = "models/whisper/base.en"
 threads = 1                  # wall test 1: 23 fps while transcribing with 2 (on battery); 1: 0.87 s per utterance
 gate_dbfs = -42.0

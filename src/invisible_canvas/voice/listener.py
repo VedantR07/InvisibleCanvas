@@ -44,7 +44,8 @@ MIN_SPEECH_FRAMES = 8          # speech frames an utterance needs (240 ms) to be
 # silent room the working jack mic also gives about -96 dBFS (V1). So: nothing heard since the microphone opened, for
 # this long = say so, with the usual fix; the first utterance ends it for good (the microphone works).
 SILENT_AFTER_S = 10.0
-SILENT_HINT = "Speaking? Set Headset in the Realtek Audio Console, or press MIC."     # the panel's two lines
+# D81: the wireless mic is the default now (no more Realtek jack): the hint says what helps with any mic
+SILENT_HINT = "Speaking? Check the mic is switched on and near you, or press MIC."     # the panel's two lines
 # D79 (wall test 20:38: 27 utterances transcribed while paused, only to be ignored; 20 of 103 texts > 8 s late): while
 # paused only "resume listening" is wanted, ~1-2 s of speech + the 0.5-s lead-in + the 0.7-s pause; longer is skipped
 PAUSED_MAX_S = 3.5

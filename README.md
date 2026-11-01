@@ -86,8 +86,8 @@ python -m pytest                          # unit tests
   words at every zoom. A page turn keeps the zoom and starts at the top of the next page; the zoom is saved with the
   board. The AI still reads the whole page.
 - **Voice writing (D75).** VOICE (last on the toolbar) opens the voice panel at the top right and the microphone
-  (`[voice] device`, a part of its name: the jack mic set to *Headset* in the Realtek Audio Console is "Microphone
-  (Realtek(R) Audio)"; MIC on the panel switches microphones; `draw --mic NAME`). Speak, then pause: about a second
+  (`[voice] device`, a part of its name: the wireless mic is "Microphone (USBAudio1.0)", D81; MIC on the panel
+  switches microphones; `draw --mic NAME`). Speak, then pause: about a second
   later the sentence is written as typed text in the framed area left of the panel, wrapped at whole words; the
   area scrolls with the scroll column at its right edge (hold ▲ / ▼; the blue bar shows where you are).
   Speech to text is faster-whisper on this laptop (free, offline,
@@ -103,8 +103,8 @@ python -m pytest                          # unit tests
   ("AI on the selected words"), or the page's whole typed text when nothing is chosen ("AI on the typed text").
   DELETE shows only when words are chosen; the scroll column stays after voice writing while the text is
   longer than the area. `[voice] vocabulary` lists names to expect. If the microphone has heard nothing 10 s after
-  it opened, the panel says "Nothing heard yet": a jack mic needs *Headset* in the Realtek Audio Console (it can go
-  back to headphones when the plug is moved), or press MIC for another microphone.
+  it opened, the panel says "Nothing heard yet": check that the mic is switched on and near you, or press MIC for
+  another microphone.
   **The AI fix (D77):** while the AI is on, each dictated sentence is read once more by the local model, which corrects
   names and terms the recognizer misheard ("Rachi" → "Ranchi", "touchmail" → "Taj Mahal") before it is written, about
   0.4 s later; commands are never sent, an answer that is not the same sentence is not used, and if the model is off
