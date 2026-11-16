@@ -121,6 +121,17 @@ class VoiceConfig:
 
 
 @dataclass(frozen=True)
+class HomeConfig:
+    """D82 (brain.md): the home screen (`home`): a wallpaper, the clock, the temperature of a place, one app."""
+    place: str                     # shown beside the temperature
+    latitude: float                # the place's coordinates: the only thing sent for the weather
+    longitude: float
+    weather: bool                  # the temperature from Open-Meteo (free, no account); false: never asked
+    weather_every_min: int         # minutes between two weather requests
+    wallpaper: str                 # an image file (relative to the project), or "" for the built-in gradient
+
+
+@dataclass(frozen=True)
 class Config:
     camera: CameraConfig
     projector: ProjectorConfig
@@ -131,6 +142,7 @@ class Config:
     ai: AIConfig
     smart_lines: SmartLinesConfig
     voice: VoiceConfig
+    home: HomeConfig
     root: Path
 
     @property
@@ -152,6 +164,7 @@ _SECTIONS = {
     "ai": AIConfig,
     "smart_lines": SmartLinesConfig,
     "voice": VoiceConfig,
+    "home": HomeConfig,
 }
 
 
@@ -227,6 +240,9 @@ def _check(config: Config) -> None:
         raise ConfigError("[voice] vocabulary must be a list of words or names (strings)")
     if not all(isinstance(f, str) for f in ai.facts):                   # D79
         raise ConfigError("[ai] facts must be a list of sentences (strings)")
+    home = config.home                                                    # D82
+    if not (-90.0 <= home.latitude <= 90.0 and -180.0 <= home.longitude <= 180.0 and 5 <= home.weather_every_min <= 240):
+        raise ConfigError("[home] latitude -90 to 90, longitude -180 to 180, weather_every_min 5-240")
     if ai.max_tokens < 1024 or ai.timeout_s <= 0:
         raise ConfigError("[ai] max_tokens must be >= 1024 and timeout_s > 0")
     if config.camera.backend not in ("dshow", "msmf", "any"):

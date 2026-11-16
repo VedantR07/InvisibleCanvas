@@ -1,0 +1,230 @@
+"""The home screen (brain.md D82, the user's smart-board picture): a wallpaper, the clock and the date (this laptop's
+clock), the temperature of a place, and one app, Invisible Canvas, opened by pointing at it and holding (as a toolbar
+button), with Enter, or with a click. Pure: no camera, no window; `tools/home.py` runs it.
+
+- The wallpaper is a soft blue-to-pink gradient made here, or an image file (`[home] wallpaper`). It stays bright:
+  the projection is the hand's only light, and a dark canvas stopped hand detection (D34: grey 40 -> 0 %, 80+ ->
+  100 %); the white text gets a soft shadow instead.
+- Everything but the cursor and the hold-to-open ring is drawn once a minute (or when the weather or the status
+  changes) and copied over each frame.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from ..weather import Weather, weather_kind
+from . import text as typeset
+
+APP_NAME = "Invisible Canvas"
+CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
+WHITE = (255, 255, 255)
+SHADOW = 0.45                      # how much the soft shadow darkens the wallpaper under white text
+TILE = 112                         # px: the app icon's side
+TILE_REACH = 24                    # px around the icon (and over its name) that still opens it: easy to point at
+CURSOR_RADIUS = 38                 # the ring cursor, as the app's (D50 RING_RADIUS): outside the light
+TILE_TOP, TILE_BOTTOM = (242, 101, 88), (230, 90, 155)       # BGR: the icon's blue -> violet
+READY, CHECKING, MISSING = (90, 200, 70), (40, 190, 240), (70, 70, 230)   # BGR status dots
+# The gradient's four corners (RGB), pastel and bright (D34): the mean luma ~165
+CORNERS_RGB = {"tl": (150, 172, 232), "tr": (92, 122, 214), "bl": (238, 182, 200), "br": (176, 150, 226)}
+
+
+def gradient_wallpaper(size: tuple[int, int]) -> np.ndarray:
+    """A soft blue-to-pink gradient with a light glow at the lower left (BGR)."""
+    w, h = size
+    v, u = np.mgrid[0:h, 0:w].astype(np.float32)
+    u, v = u / max(w - 1, 1), v / max(h - 1, 1)
+    c = {k: np.array(rgb[::-1], np.float32) for k, rgb in CORNERS_RGB.items()}
+    top = c["tl"] * (1 - u[..., None]) + c["tr"] * u[..., None]
+    bottom = c["bl"] * (1 - u[..., None]) + c["br"] * u[..., None]
+    img = top * (1 - v[..., None]) + bottom * v[..., None]
+    glow = np.exp(-(((u - 0.18) / 0.32) ** 2 + ((v - 0.92) / 0.38) ** 2))[..., None]
+    sweep = np.exp(-(((u + v - 1.05) / 0.22) ** 2))[..., None] * 0.35
+    img = img + (255.0 - img) * (0.35 * glow + 0.25 * sweep)
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def image_wallpaper(path: Path, size: tuple[int, int]) -> np.ndarray | None:
+    """An image file scaled to cover the screen (cropped at the centre), or None when it cannot be read."""
+    data = np.fromfile(str(path), np.uint8) if Path(path).is_file() else None
+    img = None if data is None or not len(data) else cv2.imdecode(data, cv2.IMREAD_COLOR)
+    if img is None:
+        return None
+    w, h = size
+    scale = max(w / img.shape[1], h / img.shape[0])
+    img = cv2.resize(img, (max(round(img.shape[1] * scale), w), max(round(img.shape[0] * scale), h)),
+                     interpolation=cv2.INTER_AREA)
+    y0, x0 = (img.shape[0] - h) // 2, (img.shape[1] - w) // 2
+    return np.ascontiguousarray(img[y0:y0 + h, x0:x0 + w])
+
+
+def date_text(now: datetime) -> str:
+    return f"{now:%d/%m/%Y}   {now:%A}"
+
+
+def temperature_text(place: str, weather: Weather | None) -> str:
+    return "" if weather is None else f"{place}   {round(weather.temperature_c)}°C"
+
+
+def weather_icon(img: np.ndarray, kind: str, cx: int, cy: int, colour=WHITE) -> None:
+    """A small weather icon (about 30 px) centred on (cx, cy)."""
+    aa = cv2.LINE_AA
+
+    def cloud(x, y, scale=1.0):
+        for dx, dy, r in ((-7, 2, 7), (2, -3, 9), (10, 3, 6)):
+            cv2.circle(img, (int(x + dx * scale), int(y + dy * scale)), int(r * scale), colour, -1, aa)
+        cv2.rectangle(img, (int(x - 7 * scale), int(y + 2 * scale)), (int(x + 10 * scale), int(y + 9 * scale)),
+                      colour, -1)
+
+    if kind == "clear":
+        cv2.circle(img, (cx, cy), 7, colour, -1, aa)
+        for a in np.linspace(0, 2 * np.pi, 8, endpoint=False):
+            cv2.line(img, (int(cx + 10 * np.cos(a)), int(cy + 10 * np.sin(a))),
+                     (int(cx + 14 * np.cos(a)), int(cy + 14 * np.sin(a))), colour, 2, aa)
+    elif kind == "partly":
+        cv2.circle(img, (cx - 5, cy - 5), 6, colour, -1, aa)
+        for a in np.linspace(np.pi * 0.75, np.pi * 1.75, 4):
+            cv2.line(img, (int(cx - 5 + 9 * np.cos(a)), int(cy - 5 + 9 * np.sin(a))),
+                     (int(cx - 5 + 12 * np.cos(a)), int(cy - 5 + 12 * np.sin(a))), colour, 2, aa)
+        cloud(cx + 3, cy + 2, 0.9)
+    elif kind in ("rain", "storm", "snow"):
+        cloud(cx, cy - 5)
+        if kind == "rain":
+            for x in (cx - 6, cx + 1, cx + 8):
+                cv2.line(img, (x, cy + 8), (x - 3, cy + 14), colour, 2, aa)
+        elif kind == "storm":
+            cv2.fillPoly(img, [np.array([(cx + 1, cy + 6), (cx - 5, cy + 15), (cx, cy + 15), (cx - 3, cy + 22),
+                                         (cx + 6, cy + 11), (cx + 1, cy + 11)], np.int32)], colour, aa)
+        else:
+            for x in (cx - 6, cx + 2, cx + 9):
+                cv2.circle(img, (x, cy + 12), 2, colour, -1, aa)
+    elif kind == "fog":
+        for dy, half in ((-6, 12), (0, 14), (6, 10)):
+            cv2.line(img, (cx - half, cy + dy), (cx + half, cy + dy), colour, 2, aa)
+    else:                                               # cloudy
+        cloud(cx, cy)
+
+
+class HomeScreen:
+    """`frame(now, weather, status, cursor, progress)` -> the projector image of the home screen."""
+
+    def __init__(self, size: tuple[int, int], place: str = "", wallpaper: np.ndarray | None = None):
+        self.size = (int(size[0]), int(size[1]))
+        self.place = place
+        self.wallpaper = wallpaper if wallpaper is not None else gradient_wallpaper(self.size)
+        w, h = self.size
+        cx, cy = w // 2, int(h * 0.70)
+        self.tile = (cx - TILE // 2, cy - TILE // 2, cx + TILE // 2, cy + TILE // 2)
+        self.label_y = self.tile[3] + 40
+        self._static: tuple | None = None
+        self.redraws = 0
+
+    # -- where the app is ------------------------------------------------------------------------------------------
+
+    @property
+    def tile_centre(self) -> tuple[int, int]:
+        x0, y0, x1, y1 = self.tile
+        return (x0 + x1) // 2, (y0 + y1) // 2
+
+    def on_app(self, point) -> bool:
+        """Whether a point (projector px) opens the app: the icon, its name, and TILE_REACH px around them."""
+        if point is None:
+            return False
+        x0, y0, x1, y1 = self.tile
+        x, y = point
+        return x0 - TILE_REACH <= x <= x1 + TILE_REACH and y0 - TILE_REACH <= y <= self.label_y + 18
+
+    # -- drawing ---------------------------------------------------------------------------------------------------
+
+    @staticmethod
+    def _with_shadow(img: np.ndarray, ops) -> None:
+        """White text over a soft shadow (the text's own shape, blurred) so it reads on any wallpaper."""
+        mask = np.zeros(img.shape[:2] + (3,), np.uint8)
+        typeset.draw(mask, [op[:4] + ((255, 255, 255),) + op[5:] for op in ops])
+        soft = cv2.GaussianBlur(mask[:, :, 0], (0, 0), 6).astype(np.float32)[..., None] / 255.0
+        img[:] = (img.astype(np.float32) * (1.0 - SHADOW * np.clip(soft * 1.6, 0, 1))).astype(np.uint8)
+        typeset.draw(img, ops)
+
+    def _tile(self, img: np.ndarray) -> None:
+        x0, y0, x1, y1 = self.tile
+        t = np.linspace(0, 1, y1 - y0, dtype=np.float32)[:, None, None]
+        grad = (np.array(TILE_TOP, np.float32) * (1 - t) + np.array(TILE_BOTTOM, np.float32) * t)
+        grad = np.repeat(grad, x1 - x0, axis=1).astype(np.uint8)
+        mask = np.zeros((y1 - y0, x1 - x0, 3), np.uint8)
+        typeset.draw(mask, [("rrect", (0, 0, x1 - x0 - 1, y1 - y0 - 1), 28, (255, 255, 255), None)])
+        region = img[y0:y1, x0:x1]
+        np.copyto(region, grad, where=mask > 127)
+        cx, cy = self.tile_centre
+        # the icon: a board on its stand with a stroke on it
+        cv2.rectangle(img, (cx - 32, cy - 30), (cx + 32, cy + 14), WHITE, -1, cv2.LINE_AA)
+        cv2.line(img, (cx - 18, cy + 14), (cx - 26, cy + 34), WHITE, 4, cv2.LINE_AA)
+        cv2.line(img, (cx + 18, cy + 14), (cx + 26, cy + 34), WHITE, 4, cv2.LINE_AA)
+        xs = np.linspace(cx - 24, cx + 22, 40)
+        ys = cy - 8 + 9 * np.sin((xs - xs[0]) / 7.5)
+        cv2.polylines(img, [np.round(np.column_stack([xs, ys])).astype(np.int32).reshape(-1, 1, 2)], False,
+                      TILE_TOP, 4, cv2.LINE_AA)
+
+    def _status(self, img: np.ndarray, status: dict) -> list:
+        ops, x, y = [], 28, self.size[1] - 30
+        small = typeset.font(TEXT_FONT, 18)
+        for name, state in status.items():
+            cv2.circle(img, (x + 7, y), 7, {"ready": READY, "checking": CHECKING}.get(state, MISSING), -1, cv2.LINE_AA)
+            cv2.circle(img, (x + 7, y), 7, WHITE, 1, cv2.LINE_AA)
+            ops.append(("text", (x + 22, y), name, small, WHITE, "lm"))
+            x += 34 + int(typeset.width(name, small)) + 18
+        return ops
+
+    def static(self, now: datetime, weather: Weather | None, status: dict) -> np.ndarray:
+        """Everything but the cursor and the hold-to-open ring; drawn again only when it changes."""
+        key = (now.strftime("%H:%M %d/%m/%Y"), None if weather is None else (round(weather.temperature_c),
+               weather_kind(weather.code)), tuple(status.items()))
+        if self._static is not None and self._static[0] == key:
+            return self._static[1]
+        w, h = self.size
+        img = self.wallpaper.copy()
+        cx = w // 2
+        ops = [("text", (cx, int(h * 0.30)), f"{now:%H:%M}", typeset.font(CLOCK_FONT, 150), WHITE, "mm"),
+               ("text", (cx, int(h * 0.30) + 98), date_text(now), typeset.font(TEXT_FONT, 30), WHITE, "mm")]
+        temperature = temperature_text(self.place, weather)
+        if temperature:
+            f = typeset.font(TEXT_FONT, 26)
+            tw = typeset.width(temperature, f)
+            ty = int(h * 0.30) + 146
+            ops.append(("text", (cx + 22, ty), temperature, f, WHITE, "mm"))
+        ops.append(("text", (cx, self.label_y), APP_NAME, typeset.font(LABEL_FONT, 24), WHITE, "mm"))
+        hint = "Point at the app and hold to open  ·  Enter on the laptop"
+        ops.append(("text", (w - 28, h - 30), hint, typeset.font(TEXT_FONT, 18), WHITE, "rm"))
+        ops += self._status(img, status)
+        self._with_shadow(img, ops)
+        if temperature:
+            weather_icon(img, weather_kind(weather.code), int(cx + 22 - tw / 2 - 26), ty)
+        self._tile(img)
+        self._static = (key, img)
+        self.redraws += 1
+        return img
+
+    def frame(self, now: datetime, weather: Weather | None, status: dict, cursor=None, progress: float = 0.0,
+              light: np.ndarray | None = None, message: str = "") -> np.ndarray:
+        img = self.static(now, weather, status).copy()
+        if message:                                      # e.g. the app could not start: on a dark pill
+            f = typeset.font(TEXT_FONT, 22)
+            half, y = int(typeset.width(message, f)) // 2 + 22, int(self.size[1] * 0.88)
+            cx = self.size[0] // 2
+            typeset.draw(img, [("rrect", (cx - half, y - 22, cx + half, y + 22), 22, (70, 45, 35), None),
+                               ("text", (cx, y), message, f, WHITE, "mm")])
+        cx, cy = self.tile_centre
+        if progress > 0:                                 # the hold-to-open ring round the app
+            cv2.ellipse(img, (cx, cy), (TILE // 2 + 16, TILE // 2 + 16), -90, 0, 360 * min(progress, 1.0), WHITE, 6,
+                        cv2.LINE_AA)
+        if light is not None:                            # D50 / D70: the hand lit plain white, as in the app
+            from ..display.handlight import paint
+            paint(img, light)
+        if cursor is not None:
+            p = (int(round(cursor[0])), int(round(cursor[1])))
+            cv2.circle(img, p, CURSOR_RADIUS, (60, 40, 30), 5, cv2.LINE_AA)    # outside the light on the finger
+            cv2.circle(img, p, CURSOR_RADIUS, WHITE, 3, cv2.LINE_AA)
+        return img

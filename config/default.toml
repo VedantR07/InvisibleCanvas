@@ -138,3 +138,17 @@ fix_words = ["Navomesh", "Shri Shankaracharya",
 area = [40, 60, 952, 632]
 font = "segoeui.ttf"
 text_size = 30
+
+[home]
+# D82 (brain.md): the home screen, `python -m invisible_canvas home` (or "Invisible Canvas.bat"): a wallpaper, the
+# clock and date from this laptop, the temperature of `place`, and the Invisible Canvas app (point and hold on it, or
+# Enter, to open it; Esc in the app comes back here).
+place = "Raipur"
+latitude = 21.2514
+longitude = 81.6296
+# The temperature from Open-Meteo (api.open-meteo.com: free, no account, no key). Only latitude and longitude are
+# sent, every weather_every_min minutes; without internet the temperature is simply not shown. false: never asked.
+weather = true
+weather_every_min = 15
+# An image file (relative to this folder) for the background, or "" for the built-in gradient.
+wallpaper = ""

@@ -41,6 +41,9 @@ python -m invisible_canvas detect         # cross-detector diagnostic (read-only
 python -m invisible_canvas setupcheck     # repeated automatic setup checks (read-only)
 python -m invisible_canvas gestures       # Phase 2: guided recording, pointing vs not (G1'; --angles: G1'',
                                           #          --video: save the camera video for replay; --busy --light ab: G8)
+python -m invisible_canvas home           # the home screen (D82): clock, date, temperature, the app; point
+                                          #          at the app and hold (or Enter) to open it; Esc in the
+                                          #          app comes back; also "Invisible Canvas.bat"
 python -m invisible_canvas draw           # Phase 2: index finger = use the tool (pen / eraser / move),
                                           #          open hand or fist = cursor; hold on a button 1 s to press;
                                           #          a stroke stops at the toolbar; a slashed ring = not drawing:
@@ -63,6 +66,10 @@ python -m invisible_canvas draw --resume  # continue the newest board: all its p
                                           #          (--load FILE: a given board-*.json or canvas-*.json)
 python -m pytest                          # unit tests
 ```
+
+## The home screen (`home`, D82)
+
+Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisible_canvas home`). The projector shows a smart-board home screen: a soft gradient wallpaper (or your own image, `[home] wallpaper`), the clock and date from this laptop, the temperature of `[home] place` (Raipur) from Open-Meteo (free, no account; only the place's coordinates are sent, every 15 minutes; without internet the temperature is simply not shown; `[home] weather = false` turns it off), and one app, **Invisible Canvas**. Point at the app and hold for a second (as a toolbar button), press Enter on the laptop, or click it: the app opens and runs exactly as `draw` (its setup check first). Esc in the app saves and comes back to the home screen; Esc on the home screen closes everything. The hand cursor on the home screen uses the saved calibration directly (no markers). The status line at the bottom left shows whether the camera, the AI (Ollama) and the microphone are ready. Options passed on to the app: `--mic`, `--no-ai`, `--no-voice`, `--no-light`, `--resume`.
 
 ## Pages, documents and the AI on documents (`draw`)
 
