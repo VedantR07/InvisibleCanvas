@@ -3,11 +3,10 @@ the clock, the temperature, and the one app. Point at the app and hold (as a too
 (or the space bar) on the laptop, or click it: the app (`draw`, unchanged) runs; Esc in the app comes back here. Esc
 here closes everything.
 
-- The hand on the home screen uses the saved calibration as it is (no markers: the screen appears at once); the app
-  still runs its own setup check (and recovery) when it opens. No camera or no calibration: Enter and a click still
-  open the app.
-- The home window stays on the projector while the app starts (the camera is handed over first), so the Windows
-  desktop is not seen; it is opened again when the app has closed its windows.
+- D83: the camera, the windows and the hand tracker are opened ONCE, and the setup check (markers; the validated
+  recovery if the setup moved) runs before the home screen appears. The app gets all of it (`draw.Prepared`), so
+  it opens at once, with no markers. C on the laptop checks the setup again from the home screen; a move during
+  the app is still caught by the app's own setup watch (D58).
 - Background threads: the weather (`weather.WeatherFeed`, if `[home] weather`) and the status of the AI (Ollama) and
   the microphone, every few seconds; the loop only reads them.
 """
@@ -21,28 +20,24 @@ import urllib.request
 from datetime import datetime
 
 import cv2
-import numpy as np
 
-from ..calibration.store import CalibrationError, load_calibration
-from ..camera.manager import CameraError, CameraManager
+from ..calibration.store import CalibrationError, check_compatible, load_calibration
 from ..canvas.home import HomeScreen, image_wallpaper
 from ..canvas.toolbar import DWELL_S
 from ..config import Config
 from ..display.handlight import HandLight, LightParams
-from ..display.projector import ProjectorWindow
-from ..mapping.mapper import CoordinateMapper
 from ..vision.hands import HandTracker, HandTrackingError
 from ..weather import WeatherFeed
 from . import draw as draw_tool
-from .common import add_device_args, resolve_projector
-from .tracking_session import TRACKER_OPTIONS, HandPoints, projector_landmarks
+from .common import add_device_args, open_session
+from .tracking_session import (TRACKER_OPTIONS, HandPoints, checked_mapper, draw_skeleton,
+                               projector_landmarks)
 
 ENTER_KEYS = (13, 10, 32)          # Enter (and the space bar) open the app from the laptop
 STATUS_EVERY_S = 8.0               # how often the AI and the microphone are checked
 
 
-class HomeWindow(ProjectorWindow):
-    NAME = "Invisible Canvas - Home"          # a window of its own: the app's projector window opens over it
+CHECK_TITLE = "SETUP CHECK before the home screen"
 
 
 def add_parser(subparsers) -> None:
@@ -72,55 +67,43 @@ def draw_args(args) -> argparse.Namespace:
 
 
 class HandCursor:
-    """The fingertip as a cursor on the home screen, from the saved calibration; `read()` -> (cursor, light)."""
+    """The fingertip as a cursor on the home screen: the session's camera, the tracker and the checked mapper."""
 
-    def __init__(self, config: Config, size: tuple[int, int], light: bool = True):
-        self.config, self.size, self.use_light = config, size, light
-        self.camera = self.tracker = self.points = self.mapper = self.light = None
+    def __init__(self, session, tracker, mapper, light: bool = True):
+        self.s, self.tracker, self.mapper = session, tracker, mapper
+        self.points = HandPoints(mapper)
+        self.light = HandLight(LightParams()) if light else None
         self.seq = 0
-        self.reason = ""
-
-    def open(self) -> bool:
-        try:
-            calibration = load_calibration(self.config.calibration_dir)
-            self.mapper = CoordinateMapper.from_calibration(calibration)
-            self.tracker = HandTracker(**TRACKER_OPTIONS)
-            self.camera = CameraManager(self.config.camera)
-            self.camera.open()
-        except (CalibrationError, CameraError, HandTrackingError, OSError) as e:
-            self.reason = str(e)[:160]
-            self.close()
-            return False
-        self.points = HandPoints(self.mapper)
-        self.light = HandLight(LightParams()) if self.use_light else None
-        self.seq = 0
-        return True
-
-    @property
-    def ready(self) -> bool:
-        return self.camera is not None
+        self.frame = None                                # the last camera frame (the laptop's view)
+        self.landmarks = None
 
     def read(self):
-        if self.camera is None:
-            return None, None
-        frame = self.camera.wait_frame(self.seq, 0.1)
+        frame = self.s.camera.wait_frame(self.seq, 0.1)
         if frame is None:
             return None, None
-        self.seq = frame.seq
+        self.seq, self.frame = frame.seq, frame
         obs = self.tracker.process(frame.image, frame.timestamp)
+        self.landmarks = None if obs is None else obs.landmarks
         _, hand = self.points(frame.timestamp, obs)
         light = None if self.light is None else self.light.update(frame.timestamp,
                                                                   projector_landmarks(self.mapper, obs))
         return (None if hand is None else hand.pointer), light
 
-    def close(self) -> None:
-        for part in (self.camera, self.tracker):
-            if part is not None:
-                try:
-                    part.close()
-                except Exception:
-                    pass
-        self.camera = self.tracker = None
+
+def prepare(config: Config, s, tracker, previous=None):
+    """D83: the setup check (and the validated recovery if the setup moved) BEFORE the home screen, so the app opens
+    at once. Returns (Prepared | None, message for the wall)."""
+    try:
+        calibration = previous.calibration if previous is not None else load_calibration(config.calibration_dir)
+        check_compatible(calibration, s.camera_info.size, s.canvas_size)
+    except CalibrationError as e:
+        print(f"home: {e}")
+        return None, "No usable calibration: run calibrate on the laptop"
+    checked = checked_mapper(config, s, calibration, no_recalibrate=False, title=CHECK_TITLE)
+    if checked is None:
+        return None, "Setup check failed: keep the projection clear, then press C on the laptop"
+    mapper, calibration, info = checked
+    return draw_tool.Prepared(s, tracker, mapper, calibration, info), ""
 
 
 class StatusWatch:
@@ -177,15 +160,11 @@ class StatusWatch:
 
 
 def run(config: Config, args) -> int:
-    windowed = getattr(args, "windowed", False)
-    display, size, description = resolve_projector(config, windowed)
-    print(f"projector: {description}")
-    wallpaper = None
-    if config.home.wallpaper:
-        wallpaper = image_wallpaper(config.root / config.home.wallpaper, size)
-        if wallpaper is None:
-            print(f"[home] wallpaper {config.home.wallpaper} could not be read: the built-in gradient is used")
-    home = HomeScreen(size, config.home.place, wallpaper)
+    try:
+        tracker = HandTracker(**TRACKER_OPTIONS)
+    except HandTrackingError as e:
+        print(f"cannot start hand tracking: {e}")
+        return 2
     feed = None
     if config.home.weather:
         feed = WeatherFeed(config.home.latitude, config.home.longitude, config.home.weather_every_min * 60.0)
@@ -194,26 +173,29 @@ def run(config: Config, args) -> int:
     voice_on = config.voice.enabled and not getattr(args, "no_voice", False)
     status = StatusWatch(config, getattr(args, "mic", None) or config.voice.device, ai_on, voice_on)
     status.start()
-    window = HomeWindow(display, size, windowed=windowed)
     clicks: list = []
-
-    def open_window() -> None:
-        window.open()
-        cv2.setMouseCallback(HomeWindow.NAME, lambda event, x, y, *_: clicks.append((x, y))
+    opened = 0
+    lit = not getattr(args, "no_light", False)
+    with tracker, open_session(config, args) as s:      # D83: one session for the home screen and the app
+        size = s.canvas_size
+        wallpaper = None
+        if config.home.wallpaper:
+            wallpaper = image_wallpaper(config.root / config.home.wallpaper, size)
+            if wallpaper is None:
+                print(f"[home] wallpaper {config.home.wallpaper} could not be read: the built-in gradient is used")
+        home = HomeScreen(size, config.home.place, wallpaper)
+        cv2.setMouseCallback(s.projector.NAME, lambda event, x, y, *_: clicks.append((x, y))
                              if event == cv2.EVENT_LBUTTONDOWN else None)
-
-    open_window()
-    hand = HandCursor(config, size, light=not getattr(args, "no_light", False))
-    status.states["Camera"] = "ready" if hand.open() else "missing"
-    if not hand.ready:
-        print(f"home: no hand cursor ({hand.reason}); Enter or a click opens the app")
-    print("home: point at the app and hold, or press Enter, to open Invisible Canvas; Esc closes the home screen")
-    start, held_since, opened, message, message_until = time.perf_counter(), None, 0, "", 0.0
-    try:
+        prepared, message = prepare(config, s, tracker)  # the markers now, never after the app is chosen
+        status.states["Camera"] = "ready" if prepared is not None else "missing"
+        hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, lit)
+        print("home: point at the app and hold, or press Enter, to open Invisible Canvas; C checks the setup again; "
+              "Esc closes the home screen")
+        start, held_since, message_until, last_operator = time.perf_counter(), None, float("inf"), 0.0
         while True:
-            cursor, light = hand.read()
-            if not hand.ready:
-                time.sleep(1 / 30)                       # no camera: about 30 frames a second
+            cursor, light = hand.read() if hand is not None else (None, None)
+            if hand is None:
+                time.sleep(1 / 30)
             now = time.perf_counter()
             if cursor is not None and home.on_app(cursor):
                 held_since = now if held_since is None else held_since
@@ -221,33 +203,41 @@ def run(config: Config, args) -> int:
                 held_since = None
             progress = 0.0 if held_since is None else (now - held_since) / DWELL_S
             weather = None if feed is None else feed.latest
-            window.show(home.frame(datetime.now(), weather, status.states, cursor, progress, light,
-                                   message if now < message_until else ""))
+            s.projector.show(home.frame(datetime.now(), weather, status.states, cursor, progress, light,
+                                        message if now < message_until else ""))
             key = cv2.pollKey()
+            if hand is not None and hand.frame is not None and now - last_operator >= 0.2:   # the laptop's view
+                last_operator = now
+                view = hand.frame.image.copy()
+                if hand.landmarks is not None:
+                    draw_skeleton(view, hand.landmarks)
+                s.operator.show(view, lines=["HOME", "point at the app and hold, or Enter: open Invisible Canvas",
+                                             "c: check the setup again   ESC: close"])
             launch = progress >= 1.0 or key in ENTER_KEYS or any(home.on_app(c) for c in clicks)
             clicks.clear()
             if key == 27:
                 break
             if args.seconds and now - start >= args.seconds:
                 break
+            if key in (ord("c"), ord("C")) or (launch and prepared is None):   # the setup check again (markers)
+                prepared, message = prepare(config, s, tracker, prepared)
+                message_until = float("inf")
+                status.states["Camera"] = "ready" if prepared is not None else "missing"
+                hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, lit)
+                held_since = None
+                if prepared is None:
+                    continue
             if launch:
                 opened += 1
                 print(f"home: opening Invisible Canvas ({'held' if progress >= 1.0 else 'Enter / click'})")
-                hand.close()                             # the app opens the camera itself
-                window.show(home.frame(datetime.now(), weather, status.states, None, 1.0))
-                cv2.pollKey()
-                code = draw_tool.run(config, draw_args(args))
-                open_window()                            # the app closed every window
-                status.states["Camera"] = "ready" if hand.open() else "missing"
-                held_since = None
-                if code:                                 # e.g. its setup check refused: the reason is on the laptop
+                code = draw_tool.run(config, draw_args(args), prepared)
+                hand = HandCursor(s, tracker, prepared.mapper, lit)
+                held_since, message = None, ""
+                if code:
                     message, message_until = "The app could not start: see the laptop", time.perf_counter() + 15.0
                 print("home: back on the home screen" + (f" (the app ended with code {code})" if code else ""))
-    finally:
-        hand.close()
-        status.stop()
-        if feed is not None:
-            feed.stop()
-        window.close()
+    status.stop()
+    if feed is not None:
+        feed.stop()
     print(f"home: closed (the app opened {opened} time{'s' if opened != 1 else ''})")
     return 0

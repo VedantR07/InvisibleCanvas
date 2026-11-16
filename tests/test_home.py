@@ -98,73 +98,117 @@ def test_the_apps_choices_are_passed_on():
     assert not args.no_ai and not args.no_recalibrate and args.seconds == 0.0      # the app recalibrates by itself
 
 
-# -- the loop, with a stand-in window, hand and app ----------------------------------------------------------------
+# -- the loop, with a stand-in session, hand and app ---------------------------------------------------------------
 
-class FakeWindow:
-    NAME = "Invisible Canvas - Home"
-    shown, opened = [], 0
-
-    def __init__(self, display, size, windowed=False):
-        self.size = size
-
-    def open(self):
-        FakeWindow.opened += 1
-
-    def show(self, img):
-        FakeWindow.shown.append(img)
-
-    def close(self):
-        pass
-
-
-def run_home(monkeypatch, cursors, keys, camera=True):
-    """`home` with every frame's cursor from `cursors`, every frame's key from `keys` (then Esc)."""
-    FakeWindow.shown, FakeWindow.opened = [], 0
+def run_home(monkeypatch, cursors, keys, check=True):
+    """`home` with every frame's cursor from `cursors`, every frame's key from `keys` (then Esc). `check`: whether
+    the setup check before the home screen succeeds (a list: one result per check)."""
+    import contextlib
     cfg = load_config()
-    launched = []
+    log = {"launched": [], "shown": [], "checks": 0, "events": []}
+    results = list(check) if isinstance(check, list) else None
+
+    class FakeTracker:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            log["events"].append("tracker closed")
+
+    @contextlib.contextmanager
+    def session(config, args):
+        log["events"].append("session opened")
+        window = SimpleNamespace(NAME="Invisible Canvas - Projector", show=log["shown"].append)
+        yield SimpleNamespace(canvas_size=SIZE, projector=window, operator=SimpleNamespace(show=lambda *a, **k: None))
+        log["events"].append("session closed")
+
+    def prepare(config, s, tracker, previous=None):
+        log["checks"] += 1
+        log["events"].append("check")
+        ok = results.pop(0) if results else check is True
+        return (SimpleNamespace(mapper="mapper", calibration="calibration"), "") if ok else (None, "Setup check failed")
 
     class FakeHand:
-        def __init__(self, config, size, light=True):
-            self.ready, self.reason = False, "no camera in the test"
+        frame = landmarks = None
 
-        def open(self):
-            self.ready = camera
-            return camera
+        def __init__(self, s, tracker, mapper, light=True):
+            assert mapper == "mapper"
 
         def read(self):
             return (cursors.pop(0) if cursors else None), None
 
-        def close(self):
-            self.ready = False
+    def app(config, args, prepared):
+        log["events"].append("app")
+        log["launched"].append((args, prepared))
+        return 0
 
-    monkeypatch.setattr(home_tool, "HomeWindow", FakeWindow)
+    monkeypatch.setattr(home_tool, "HandTracker", lambda **options: FakeTracker())
+    monkeypatch.setattr(home_tool, "open_session", session)
+    monkeypatch.setattr(home_tool, "prepare", prepare)
     monkeypatch.setattr(home_tool, "HandCursor", FakeHand)
-    monkeypatch.setattr(home_tool, "resolve_projector", lambda config, windowed: (None, SIZE, "test display"))
     monkeypatch.setattr(home_tool, "WeatherFeed", lambda *a, **k: SimpleNamespace(latest=Weather(20.5, 0, 0.0),
                                                                                  start=lambda: None, stop=lambda: None))
     monkeypatch.setattr(home_tool.StatusWatch, "start", lambda self: None)
     monkeypatch.setattr(home_tool.cv2, "setMouseCallback", lambda *a: None)
     monkeypatch.setattr(home_tool.cv2, "pollKey", lambda: keys.pop(0) if keys else 27)
     monkeypatch.setattr(home_tool.time, "sleep", lambda s: None)
-    monkeypatch.setattr(home_tool.draw_tool, "run", lambda config, args: launched.append(args) or 0)
+    monkeypatch.setattr(home_tool.draw_tool, "run", app)
     args = SimpleNamespace(windowed=False, mic=None, no_ai=False, no_voice=False, no_light=False, resume=False,
                            seconds=0.0)
-    return home_tool.run(cfg, args), launched
+    return home_tool.run(cfg, args), log
 
 
-def test_holding_on_the_app_opens_it_and_esc_in_it_comes_back_here(monkeypatch):
+def test_the_setup_is_checked_before_the_home_screen_and_holding_opens_the_app_at_once(monkeypatch):
+    # D83 (user: after holding the icon "it is taking time and then its recalibrating"): the camera opened and the
+    # setup checked once, before the home screen; the app gets them and opens with no check of its own
     centre = HomeScreen(SIZE).tile_centre
     clock = iter(np.arange(0, 100, 0.1))                            # 0.1 s a frame
     monkeypatch.setattr(home_tool.time, "perf_counter", lambda: next(clock))
     cursors = [(200.0, 200.0)] * 3 + [centre] * 12                     # away, then held on the app for 1.2 s
-    code, launched = run_home(monkeypatch, cursors, [-1] * 14)
-    assert code == 0 and len(launched) == 1 and launched[0].command == "draw"
-    assert FakeWindow.opened == 2                                       # opened again after the app closed its windows
+    code, log = run_home(monkeypatch, cursors, [-1] * 14)
+    assert code == 0 and len(log["launched"]) == 1 and log["checks"] == 1
+    args, prepared = log["launched"][0]
+    assert args.command == "draw" and prepared.mapper == "mapper"       # the checked setup handed to the app
+    assert log["events"] == ["session opened", "check", "app", "session closed", "tracker closed"]
 
 
-def test_enter_opens_the_app_without_a_camera(monkeypatch):
-    code, launched = run_home(monkeypatch, [], [-1, -1, 13, -1], camera=False)
-    assert code == 0 and len(launched) == 1 and FakeWindow.shown
+def test_enter_opens_the_app_and_c_checks_the_setup_again(monkeypatch):
+    code, log = run_home(monkeypatch, [], [-1, ord("c"), -1, 13, -1])
+    assert code == 0 and log["checks"] == 2 and len(log["launched"]) == 1 and log["shown"]
+    assert log["events"][:4] == ["session opened", "check", "check", "app"]
+
+
+def test_a_failed_check_is_said_on_the_wall_and_tried_again_when_the_app_is_chosen(monkeypatch):
+    code, log = run_home(monkeypatch, [], [-1, 13, -1, 13, -1], check=[False, False, True])
+    assert code == 0 and log["checks"] == 3 and len(log["launched"]) == 1   # Enter: check failed; Enter: ok, opened
+    plain = HomeScreen(SIZE, "Raipur").frame(NOW, None, {})
+    assert log["shown"][0][620:650, 400:880].std() > plain[620:650, 400:880].std()   # the message's dark pill
+
+
+def test_draw_with_a_prepared_setup_opens_nothing_and_checks_nothing(monkeypatch):
+    from invisible_canvas.tools import draw as draw_tool
+
+    def never(*a, **k):
+        raise AssertionError("the app must not open or check anything of its own")
+
+    class Stop(Exception):
+        pass
+
+    def reached(*a, **k):
+        raise Stop
+
+    monkeypatch.setattr(draw_tool, "open_session", never)
+    monkeypatch.setattr(draw_tool, "checked_mapper", never)
+    monkeypatch.setattr(draw_tool, "load_calibration", never)
+    monkeypatch.setattr(draw_tool, "HandTracker", never)
+    monkeypatch.setattr(draw_tool, "check_compatible", lambda *a: None)
+    monkeypatch.setattr(draw_tool, "load_board", reached)              # the first step after the setup
+    session = SimpleNamespace(canvas_size=SIZE, camera_info=SimpleNamespace(size=(1920, 1080)))
+    prepared = draw_tool.Prepared(session, object(), "mapper", "calibration", {})
+    args = home_tool.draw_args(SimpleNamespace(windowed=False, no_ai=True, no_voice=True, no_light=False,
+                                               resume=False, mic=None))
+    with pytest.raises(Stop):
+        draw_tool.run(load_config(), args, prepared)
 
 
 def test_the_ai_and_the_microphone_status():

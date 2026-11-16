@@ -43,6 +43,7 @@ blocked for a timer tick, often several ms on Windows). Tracking, the engine and
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import threading
@@ -321,8 +322,20 @@ def voice_requests(voice: VoiceListener, requests: list[str], mic: str) -> str:
     return mic
 
 
-def run(config: Config, args) -> int:
-    calibration = load_calibration(config.calibration_dir)
+@dataclasses.dataclass
+class Prepared:
+    """D83: what `home` hands the app so that it opens at once: the open session (camera, projector and operator
+    windows), the hand tracker, and the calibration already checked against the setup. `draw` then opens nothing,
+    shows no markers and closes nothing; a recalibration during the session is written back here."""
+    session: object
+    tracker: object
+    mapper: object
+    calibration: object
+    setup_info: dict
+
+
+def run(config: Config, args, prepared: Prepared | None = None) -> int:
+    calibration = prepared.calibration if prepared is not None else load_calibration(config.calibration_dir)
     ai_on = bool(getattr(args, "ai", False) or config.ai.enabled) and not getattr(args, "no_ai", False)
     worker = line_worker = None
     if ai_on:
@@ -347,16 +360,21 @@ def run(config: Config, args) -> int:
         threading.Thread(target=transcriber.preload, name="voice-preload", daemon=True).start()   # off the loop
     mic = (getattr(args, "mic", None) or config.voice.device) if voice is not None else ""
     try:
-        tracker = HandTracker(**TRACKER_OPTIONS)
+        tracker = prepared.tracker if prepared is not None else HandTracker(**TRACKER_OPTIONS)
     except HandTrackingError as e:
         print(f"cannot start hand tracking: {e}")
         return 2
     save_dir = config.reports_dir.parent / "diagnostics" / f"draw-{stamp()}"
     trace = None
     records, shapes = [], Counter()
-    with tracker, open_session(config, args) as s:
+    opened = (contextlib.nullcontext(prepared.session) if prepared is not None      # D83: home's own session
+              else open_session(config, args))
+    with (contextlib.nullcontext() if prepared is not None else tracker), opened as s:
         check_compatible(calibration, s.camera_info.size, s.canvas_size)
-        checked = checked_mapper(config, s, calibration, no_recalibrate=args.no_recalibrate, title=TITLE)
+        if prepared is not None:                       # D83: checked by `home` before the home screen
+            checked = (prepared.mapper, prepared.calibration, prepared.setup_info)
+        else:
+            checked = checked_mapper(config, s, calibration, no_recalibrate=args.no_recalibrate, title=TITLE)
         if checked is None:
             return 1
         mapper, calibration, setup_info = checked
@@ -592,6 +610,8 @@ def run(config: Config, args) -> int:
             controller.handle(engine.update(last_t + 1.0, None).events)
         camera_stats = s.camera.stats()
         s.projector.show(patterns.blank(size))
+        if prepared is not None:                       # a recalibration during the session stays for the next
+            prepared.mapper, prepared.calibration = mapper, calibration
     if worker is not None:
         worker.close(timeout=0.2)                      # a request still running is abandoned (daemon thread)
     if line_worker is not None:
