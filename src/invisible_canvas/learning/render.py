@@ -58,7 +58,7 @@ class LearningRenderer:
         return (id(c.canvas), c.canvas.version, tuple(c.selection), c.tool, c.ink, c.size, c.sidebar_open,
                 c.palette_open, c.panel, tuple(c.projects), c.title, c.history.can_undo, c.history.can_redo,
                 c.ai, c.mode, c.sheet_open, id(c.lesson), c.lesson.version, c.busy[c.mode], c.reading, c.typing,
-                c.typed, c.scroll[c.mode])
+                c.typed, c.scroll[c.mode], c.ai_status, c.typing_for)
 
     def base(self, c: LearningController) -> np.ndarray:
         key = self._key(c)
@@ -151,9 +151,19 @@ class LearningRenderer:
         big = _font(theme.UI_BOLD, 22)
         ops.append(("text", (x, mid), "AI Learning", big, theme.TEXT, "lm"))
         title = title_text(c)
+        right = (u.rect.x if c.ai else check.rect.x) - 16
+        if c.ai and c.ai_status:                         # D93: which AI answers now, small, before Understand
+            label = {"gemini": "Gemini Online", "ollama": "Ollama Offline", "unavailable": "AI Unavailable"}[c.ai_status]
+            dot = {"gemini": theme.GOOD, "ollama": theme.WARN, "unavailable": theme.BAD}[c.ai_status]
+            f = _font(theme.UI_SEMIBOLD, 14)
+            tw = int(typeset.width(label, f))
+            ops.append(("rrect", (right - tw - 34, mid - 13, right, mid + 13), 13, theme.PANEL, theme.EDGE))
+            ops.append(("rrect", (right - tw - 24, mid - 5, right - tw - 14, mid + 5), 5, dot, None))
+            ops.append(("text", (right - tw - 8, mid), label, f, theme.TEXT, "lm"))
+            right -= tw + 46
         if title:
             x += int(typeset.width("AI Learning", big)) + 24
-            room = (u.rect.x if c.ai else check.rect.x) - 20 - x
+            room = right - 4 - x
             ops.append(("text", (x, mid), typeset.fit(title, _font(theme.UI_FONT, 17), room), _font(theme.UI_FONT, 17),
                         theme.TEXT, "lm"))
         buttons = ([(u, True)] if c.ai else []) + [(check, False), (home, False)]

@@ -404,7 +404,16 @@ def practice_content(b: Builder, lesson: Lesson, busy: bool, typing: bool, typed
         b.gap(btn.h + 8)
 
 
-def read_as(b: Builder, lesson: Lesson, typing_topic: bool, typed: str) -> None:
+def by_text(by: dict) -> str:
+    """D93: "By Gemini", or "By the local AI (Ollama): no internet" (why Gemini did not answer)."""
+    from ..ai.provider import gemini_reason
+    if by.get("provider") == "gemini":
+        return "By Gemini"
+    reason = by.get("fallback", "")
+    return "By the local AI (Ollama)" + (f": {gemini_reason(reason)}" if reason and reason != "off" else "")
+
+
+def read_as(b: Builder, lesson: Lesson, typing_topic: bool, typed: str, mode: str = "core") -> None:
     """D92 (the user: the board is sometimes read wrongly): what was read from the board, the other readings the AI
     saw as buttons, and TYPE IT (the topic typed on the laptop): one press puts a wrong reading right."""
     if typing_topic:
@@ -416,6 +425,9 @@ def read_as(b: Builder, lesson: Lesson, typing_topic: bool, typed: str) -> None:
         return
     if not lesson.topic:
         return
+    by = lesson.by.get(mode)                           # D93: who wrote what is shown
+    if by:
+        b.text(by_text(by), "small", theme.BLUE if by["provider"] == "gemini" else theme.PARTLY)
     if lesson.written:
         b.text(f"Read from the board: \u201c{lesson.written}\u201d", "small", theme.SHEET_MUTED)
     chips = [(f"alt:{k}", f"{a}?") for k, a in enumerate(lesson.alternatives[:2])] + [("topic:type", "Type it")]
@@ -429,7 +441,7 @@ def read_as(b: Builder, lesson: Lesson, typing_topic: bool, typed: str) -> None:
 def build(lesson: Lesson, mode: str, width: int, busy: bool, typing: bool = False, typed: str = "",
           typing_for: str = "answer") -> Content:
     b = Builder(width)
-    read_as(b, lesson, typing and typing_for == "topic", typed)
+    read_as(b, lesson, typing and typing_for == "topic", typed, mode)
     answer_typing = typing and typing_for == "answer"
     if not lesson.topic:
         if not (typing and typing_for == "topic"):

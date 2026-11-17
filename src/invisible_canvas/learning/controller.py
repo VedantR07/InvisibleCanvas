@@ -114,6 +114,7 @@ class LearningController:
         self.lesson = Lesson()                         # the app keeps it the runner's
         self.busy = {m: False for m in MODES}          # set by the app every frame
         self.reading = False
+        self.ai_status = ""                            # D93: "gemini" | "ollama" | "unavailable" (set by the app)
         self.scroll = {m: 0 for m in MODES}
         self.typing, self.typed = False, ""
         self.typing_for = "answer"                     # D92: "answer" (PRACTICE) or "topic" (the topic typed)

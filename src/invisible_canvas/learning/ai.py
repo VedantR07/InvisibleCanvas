@@ -17,15 +17,14 @@ Every method returns a dict with "ok" and either the content or "error" (a sente
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import re
-import time
 import urllib.request
 
 from ..ai.client import NO_GUESS, facts_text
-from ..ai.local import KEEP_ALIVE, local_error_message
+from ..ai.env import EnvSettings
+from ..ai.provider import AIProvider
 from ..canvas.model import Stroke
 from ..canvas.selection import png_bytes, strokes_image
 from ..config import AIConfig
@@ -219,15 +218,8 @@ def board_png(strokes) -> bytes | None:
     return None if img is None else png_bytes(img)
 
 
-def build_request(cfg: AIConfig, kind: str, system: str, user: str, schema: dict, png: bytes | None = None) -> dict:
-    """The JSON body of Ollama's /api/chat for one request. Pure."""
-    message = {"role": "user", "content": user}
-    if png is not None:
-        message["images"] = [base64.standard_b64encode(png).decode("ascii")]
-    return {"model": cfg.local_model, "stream": False, "format": schema, "keep_alive": KEEP_ALIVE,
-            "options": {"temperature": TEMPERATURE.get(kind, 0), "num_predict": MAX_TOKENS[kind], "num_ctx": 8192,
-                        "repeat_penalty": 1.15},     # a section ran on, repeating itself, to 2,000 tokens (D89)
-            "messages": [{"role": "system", "content": system + facts_text(cfg.facts)}, message]}
+# D93: what the local model gets besides the request (Gemini ignores temperature on 3.6+ and has its own limits)
+OLLAMA_OPTIONS = {"num_ctx": 8192, "repeat_penalty": 1.15}     # a section ran on, repeating itself (D89)
 
 
 def plain(text) -> str:
@@ -316,49 +308,42 @@ def clean_practice(d: dict) -> list[dict]:
 
 
 class LearningAI:
-    """Blocking calls to the local model: run them in the learning worker's thread (`learning/worker.py`)."""
+    """Blocking calls through the AI provider (D93: Google Gemini first, the local model when Gemini cannot answer):
+    run them in the learning worker's thread (`learning/worker.py`). `provider`: an `ai.provider.AIProvider` (one per
+    app); `opener`: a test's stand-in for Ollama, which then is the only AI asked."""
 
-    def __init__(self, cfg: AIConfig, opener=urllib.request.urlopen):
+    def __init__(self, cfg: AIConfig, opener=None, provider=None, root=None):
         self.cfg = cfg
-        self._open = opener
-        self.base_url = cfg.local_url.rstrip("/")
+        if provider is None:
+            env = EnvSettings(root if root is not None else ".", environ={"AI_PROVIDER": "ollama"}) \
+                if opener is not None else None
+            provider = AIProvider(cfg, env=env, opener=opener or urllib.request.urlopen, root=root)
+        self.provider = provider
 
     def _ask(self, kind: str, system: str, user: str, schema: dict, png: bytes | None = None) -> dict:
-        t0 = time.perf_counter()
-        try:
-            body = json.dumps(build_request(self.cfg, kind, system, user, schema, png)).encode("utf-8")
-            request = urllib.request.Request(self.base_url + "/api/chat", data=body,
-                                             headers={"Content-Type": "application/json"}, method="POST")
-            with self._open(request, timeout=self.cfg.timeout_s) as response:
-                data = json.loads(response.read().decode("utf-8"))
-        except Exception as e:                       # every failure is a sentence on the wall, never a crash
-            return {"ok": False, "error": local_error_message(e, self.cfg), "latency_s": time.perf_counter() - t0}
-        latency = time.perf_counter() - t0
-        usage = {k: data[k] for k in ("prompt_eval_count", "eval_count") if k in data}
-        if data.get("done_reason") == "length":
-            kept = salvage((data.get("message") or {}).get("content") or "", SALVAGE.get(kind, ""))
+        r = self.provider.chat(kind, system + facts_text(self.cfg.facts), user, schema, png, MAX_TOKENS[kind],
+                               ollama_options=OLLAMA_OPTIONS | {"temperature": TEMPERATURE.get(kind, 0)})
+        base = {"latency_s": r.latency_s, "provider": r.provider, "fallback": r.fallback, **r.usage}
+        if not r.ok:                                     # every failure is a sentence on the wall, never a crash
+            return {"ok": False, "error": r.error, **base}
+        if r.truncated:
+            kept = salvage(r.text, SALVAGE.get(kind, ""))
             if kept is None:
-                return {"ok": False, "error": "The AI's answer was cut off: try again.", "latency_s": latency,
-                        **usage}
-            return {"ok": True, "data": kept, "latency_s": latency, "cut_off": True, **usage}
+                return {"ok": False, "error": "The AI's answer was cut off: try again.", **base}
+            return {"ok": True, "data": kept, "cut_off": True, **base}
         try:
-            content = json.loads((data.get("message") or {}).get("content") or "")
+            content = json.loads(r.text or "")
             if not isinstance(content, dict):
                 raise ValueError("not an object")
         except ValueError:
-            return {"ok": False, "error": "The AI's answer could not be read: try again.", "latency_s": latency}
-        return {"ok": True, "data": content, "latency_s": latency, **usage}
+            return {"ok": False, "error": "The AI's answer could not be read: try again.", **base}
+        return {"ok": True, "data": content, **base}
 
     def warm_up(self) -> bool:
-        """Load the model now (best effort), as Invisible Canvas does at its start."""
-        try:
-            body = json.dumps({"model": self.cfg.local_model, "keep_alive": KEEP_ALIVE}).encode("utf-8")
-            request = urllib.request.Request(self.base_url + "/api/generate", data=body,
-                                             headers={"Content-Type": "application/json"}, method="POST")
-            with self._open(request, timeout=self.cfg.timeout_s):
-                return True
-        except Exception:
-            return False
+        """Load the local model now (best effort) and check Gemini's key and model (no answer generated)."""
+        ok = self.provider.warm_up()
+        self.provider.probe()
+        return ok
 
     def read_topic(self, png: bytes) -> dict:
         r = self._ask("read", READ_SYSTEM, "Read the board.", READ_SCHEMA, png)

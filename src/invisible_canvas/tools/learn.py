@@ -44,6 +44,7 @@ from ..display import patterns
 from ..display.handlight import HandLight, LightParams
 from ..interaction.engine import InteractionEngine
 from ..learning import theme
+from ..ai.provider import shared_provider
 from ..learning.ai import LearningAI, board_png
 from ..learning.controller import LearningController, two_fingers
 from ..learning.layout import LearningLayout
@@ -189,7 +190,8 @@ def run(config: Config, args, prepared=None) -> int:
     ai_on = config.ai.enabled and not getattr(args, "no_ai", False)
     worker = runner = None
     if ai_on:                                          # D89: the local model, in a background thread
-        ai = LearningAI(config.ai)
+        provider = shared_provider(config.ai, config.root)      # D93: Gemini first, the local model as fallback
+        ai = LearningAI(config.ai, provider=provider)
         worker = LearningWorker()
         worker.submit("warm-up", ai.warm_up)           # the model loaded before the first question
         runner = LessonRunner(ai, worker)
@@ -375,6 +377,7 @@ def run(config: Config, args, prepared=None) -> int:
                     controller.show_notice(text, 8.0)
                 runner.notices.clear()
                 controller.busy = {m: runner.busy(m) for m in MODES}
+                controller.ai_status = provider.status          # D93: Gemini Online / Ollama Offline / AI Unavailable
                 controller.reading = runner.reading
                 if controller.sheet_shown:
                     runner.ensure(controller.mode)       # e.g. the rest of a lesson after a retry
@@ -479,6 +482,9 @@ def run(config: Config, args, prepared=None) -> int:
         "setup_checks": setup_checks,
         "deleted": deleted,
         "ai": None if runner is None else {                       # D89
+            "provider": {"mode": provider.mode, "status_at_end": provider.status, "gemini_model": provider.gemini_model,
+                         "has_key": provider.has_key, "calls": dict(provider.log)},   # D93 (never the key)
+            "by": dict(runner.lesson.by),
             "topic": runner.lesson.topic, "written": runner.lesson.written, "mode_at_end": controller.mode,
             "requests": dict(runner.log), "latency_s": dict(runner.latency),
             "ready": {m: runner.lesson.ready(m) for m in MODES}, "errors": dict(runner.lesson.errors),

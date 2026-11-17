@@ -144,6 +144,14 @@ class LessonRunner:
         return events
 
     def _apply(self, name: str, kind: str, r: dict) -> str | None:
+        event = self._apply_answer(name, kind, r)
+        if r.get("ok") and r.get("provider"):           # D93: who wrote it (and why not Gemini)
+            mode = {"read": "read", "core": "core", "outline": "deep", "section": "deep", "practice": "practice",
+                    "evaluate": "practice"}[kind]
+            self.lesson.by[mode] = {"provider": r["provider"], "fallback": r.get("fallback", "")}
+        return event
+
+    def _apply_answer(self, name: str, kind: str, r: dict) -> str | None:
         lesson = self.lesson
         if kind == "read":
             if not r.get("ok"):

@@ -14,7 +14,7 @@ from test_draw_tool import run_tool
 from invisible_canvas.config import load_config
 from invisible_canvas.interaction.engine import Event
 from invisible_canvas.learning import ai as learning_ai
-from invisible_canvas.learning.ai import (LearningAI, build_request, clean_heading, clean_practice, clean_section,
+from invisible_canvas.learning.ai import (LearningAI, clean_heading, clean_practice, clean_section,
                                           plain, salvage)
 from invisible_canvas.learning.controller import LearningController
 from invisible_canvas.learning.layout import LearningLayout
@@ -115,13 +115,23 @@ def drain(runner, rounds=10):
 # -- the requests and their cleaning ---------------------------------------------------------------------------------
 
 def test_requests_carry_the_teachers_facts_the_no_guess_rule_and_an_image_only_to_read_the_board():
-    cfg = load_config().ai
-    read = build_request(cfg, "read", "system", "user", {"type": "object"}, png=b"\x89PNG")
-    core = build_request(cfg, "core", learning_ai.BASE, "user", learning_ai.CORE_SCHEMA)
+    # D93: what the provider sends to the local model for AI Learning (Gemini gets the same system, task and schema)
+    sent = []
+
+    def opener(request, timeout):
+        sent.append(json.loads(request.data.decode("utf-8")))
+        return io.BytesIO(json.dumps({"message": {"content": "{}"}, "done_reason": "stop"}).encode("utf-8"))
+
+    ai = LearningAI(load_config().ai, opener=opener)
+    assert ai.provider.mode == "ollama"                                  # a test's stand-in: the local model only
+    ai.read_topic(b"PNG")
+    ai.core("SQL")
+    ai.practice("SQL", "easy")
+    read, core, practice = sent
     assert read["messages"][1]["images"] and "images" not in core["messages"][1]
     assert "Raipur" in core["messages"][0]["content"] and "Never present a guess as a fact" in core["messages"][0]["content"]
     assert core["format"] == learning_ai.CORE_SCHEMA and core["options"]["temperature"] == 0
-    assert build_request(cfg, "practice", "s", "u", {})["options"]["temperature"] > 0     # a new set differs
+    assert core["options"]["num_ctx"] == 8192 and practice["options"]["temperature"] > 0     # a new set differs
 
 
 def test_the_models_text_is_cleaned_for_the_wall():
@@ -456,7 +466,7 @@ def test_a_v_held_on_a_sheet_button_never_presses_it(tmp_path, monkeypatch):
     lay = LearningLayout(SIZE)
     core = lay.modes[0].centre
     fake = FakeAI()
-    monkeypatch.setattr(learn_tool, "LearningAI", lambda cfg: fake)
+    monkeypatch.setattr(learn_tool, "LearningAI", lambda cfg, **k: fake)
     from invisible_canvas.learning.sheet import SheetGeometry
     down = SheetGeometry(lay.board(True)).down.centre
     v = {"on": False}
@@ -548,7 +558,7 @@ def test_learn_reads_the_topic_and_shows_the_three_modes_keeping_the_topic(tmp_p
     lay = LearningLayout(SIZE)
     core, deep, practice = (b.centre for b in lay.modes)
     fake = FakeAI()
-    monkeypatch.setattr(learn_tool, "LearningAI", lambda cfg: fake)
+    monkeypatch.setattr(learn_tool, "LearningAI", lambda cfg, **k: fake)
 
     def schedule(s, mapper):
         if s < 0.2:

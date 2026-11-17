@@ -24,6 +24,7 @@ class Lesson:
     written: str = ""                     # what the board said (the question as written)
     kind: str = ""                        # "topic" or "question"
     alternatives: list = field(default_factory=list)   # D92: other readings of the writing, to choose from
+    by: dict = field(default_factory=dict)             # D93: mode -> {"provider", "fallback"} (who wrote it, why)
     core: dict | None = None
     outline: dict | None = None
     sections: list = field(default_factory=list)
@@ -97,7 +98,7 @@ class Lesson:
 
     def to_dict(self) -> dict:
         return {"format": FORMAT, "version": VERSION, "topic": self.topic, "written": self.written, "kind": self.kind,
-                "alternatives": self.alternatives,
+                "alternatives": self.alternatives, "by": self.by,
                 "core": self.core, "outline": self.outline, "sections": self.sections, "level": self.level,
                 "questions": self.questions, "current": self.current,
                 "answers": {str(k): v for k, v in self.answers.items()}, "asked": self.asked,
@@ -108,7 +109,7 @@ class Lesson:
         if d.get("format") != FORMAT:
             raise ValueError("not a learning lesson")
         return cls(topic=str(d.get("topic", "")), written=str(d.get("written", "")), kind=str(d.get("kind", "")),
-                   alternatives=[str(a) for a in d.get("alternatives") or []],
+                   alternatives=[str(a) for a in d.get("alternatives") or []], by=dict(d.get("by") or {}),
                    core=d.get("core"), outline=d.get("outline"), sections=list(d.get("sections") or []),
                    level=str(d.get("level", "medium")), questions=list(d.get("questions") or []),
                    current=int(d.get("current", 0)), answers={int(k): v for k, v in (d.get("answers") or {}).items()},
