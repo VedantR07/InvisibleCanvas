@@ -278,11 +278,40 @@ def test_check_setup_runs_the_setup_check_from_the_button_and_the_c_key(tmp_path
             return ord("c")
         return -1
 
+    monkeypatch.setattr(learn_tool, "CHECK_COUNTDOWN_S", 1)            # 4 s on the wall (D87b)
     code, config, _ = run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--seconds", "9"], schedule, keys=keys)
     report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
     assert code == 0 and report["setup_watch"].startswith("off")
     assert [(c["how"], c["status"]) for c in report["setup_checks"]] == [("button", "unchanged"), ("key", "unchanged")]
     assert report["actions"].get("press:check") == 1
+
+
+def test_a_failed_check_is_said_in_a_notice_and_the_board_stays_usable(tmp_path, monkeypatch):
+    # D87b: a failed check (here: no setup check possible) leaves the old calibration and says so for a while
+    check = LearningLayout(SIZE).check.centre
+
+    def schedule(s, mapper):
+        if s < 2.6:
+            return OTHER, check
+        if s < 3.0:
+            return OTHER, (400.0, 300.0)
+        if s < 3.5:
+            return POINT, (400.0 + 400 * (s - 3.0), 300.0)            # writing still works after it
+        return OTHER, (700.0, 300.0)
+
+    calls = {"n": 0}
+    real = learn_tool.checked_mapper
+
+    def checked_mapper(*a, **k):
+        calls["n"] += 1
+        return real(*a, **k) if calls["n"] == 1 else None             # the start passes, the asked check fails
+
+    monkeypatch.setattr(learn_tool, "checked_mapper", checked_mapper)
+    monkeypatch.setattr(learn_tool, "CHECK_COUNTDOWN_S", 1)
+    code, config, shown = run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--seconds", "5"], schedule)
+    report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
+    assert code == 0 and [c["status"] for c in report["setup_checks"]] == ["failed"]
+    assert report["actions"].get("strokes") == 1
 
 
 def test_learn_continues_the_last_board_or_starts_a_new_one(tmp_path, monkeypatch):

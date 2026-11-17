@@ -44,10 +44,12 @@ from .tracking_session import (
 
 TITLE = "SETUP CHECK before AI Learning"
 CHECK_TITLE = "SETUP CHECK asked for in AI Learning"
-CHECK_TEXT = ("Checking the setup.", "Keep hands and objects out of the projection.")
-CHECK_FAILED = ("The setup check failed: the cursor may be off.",
-                "Keep the projection clear, then CHECK SETUP (or C) again.")
-CHECK_WAIT_S = 1.5     # the message is shown this long before the markers
+# D87b (wall test 17:56: the check began 1.5 s after the press, with the user still at the wall: 2 of 4 corners hidden,
+# failed): a countdown long enough to step out of the picture, and a failure said in a notice, not a box that stays
+CHECK_COUNTDOWN_S = 4
+CHECK_TEXT = "Step out of the picture: checking the setup in {n} s."
+CHECK_FAILED = "The setup check failed (something in front?): step out of the picture, then CHECK SETUP again."
+CHECK_FAILED_S = 10.0
 HELP = "index finger = use the tool | open hand or fist = cursor only | hold the cursor on a button 1 s to press it"
 AUTOSAVE_S = 5.0       # a changed board is saved this long after the change
 
@@ -156,14 +158,18 @@ def run(config: Config, args, prepared=None) -> int:
             """D87: the setup check again, on request; a moved setup is recalibrated (validated) and used at once."""
             nonlocal mapper, calibration, warning, seq
             controller.handle(engine.release(t))       # a pen lift: nothing bridged across the pause
-            s.projector.show(with_message(renderer.render(controller), CHECK_TEXT))
-            end = time.perf_counter() + CHECK_WAIT_S
-            while time.perf_counter() < end:
-                cv2.waitKey(50)
+            board = renderer.render(controller)
+            for n in range(CHECK_COUNTDOWN_S, 0, -1):
+                s.projector.show(with_message(board, (CHECK_TEXT.format(n=n),
+                                                      "Keep hands and objects out of the projection.")))
+                end = time.perf_counter() + 1.0
+                while time.perf_counter() < end:
+                    cv2.waitKey(50)
             checked = checked_mapper(config, s, calibration, no_recalibrate=args.no_recalibrate, title=CHECK_TITLE)
             event = {"t": round(t - start, 2), "how": how}
             if checked is None:
-                event["status"], warning = "failed", CHECK_FAILED
+                event["status"] = "failed"
+                controller.show_notice(CHECK_FAILED, CHECK_FAILED_S)
             else:
                 mapper, calibration, info = checked
                 points.mapper = mapper

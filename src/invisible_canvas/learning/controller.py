@@ -114,8 +114,8 @@ class LearningController:
             return True
         return not self.board_rect.contains(point)
 
-    def show_notice(self, text: str) -> None:
-        self.notice, self.notice_until = text, self.now + NOTICE_S
+    def show_notice(self, text: str, seconds: float = NOTICE_S) -> None:
+        self.notice, self.notice_until = text, self.now + seconds
 
     @property
     def notice_text(self) -> str:
