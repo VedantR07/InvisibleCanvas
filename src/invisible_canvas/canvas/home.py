@@ -1,5 +1,5 @@
 """The home screen (brain.md D82, the user's smart-board picture): a wallpaper, the clock and the date (this laptop's
-clock), the temperature of a place, and one app, Invisible Canvas, opened by pointing at it and holding (as a toolbar
+clock), the temperature of a place, and one app (D84: nothing else, nothing at the bottom), Invisible Canvas, opened by pointing at it and holding (as a toolbar
 button), with Enter, or with a click. Pure: no camera, no window; `tools/home.py` runs it.
 
 - The wallpaper is a soft blue-to-pink gradient made here, or an image file (`[home] wallpaper`). It stays bright:
@@ -28,7 +28,6 @@ TILE = 112                         # px: the app icon's side
 TILE_REACH = 24                    # px around the icon (and over its name) that still opens it: easy to point at
 CURSOR_RADIUS = 38                 # the ring cursor, as the app's (D50 RING_RADIUS): outside the light
 TILE_TOP, TILE_BOTTOM = (242, 101, 88), (230, 90, 155)       # BGR: the icon's blue -> violet
-READY, CHECKING, MISSING = (90, 200, 70), (40, 190, 240), (70, 70, 230)   # BGR status dots
 # The gradient's four corners (RGB), pastel and bright (D34): the mean luma ~165
 CORNERS_RGB = {"tl": (150, 172, 232), "tr": (92, 122, 214), "bl": (238, 182, 200), "br": (176, 150, 226)}
 
@@ -168,20 +167,11 @@ class HomeScreen:
         cv2.polylines(img, [np.round(np.column_stack([xs, ys])).astype(np.int32).reshape(-1, 1, 2)], False,
                       TILE_TOP, 4, cv2.LINE_AA)
 
-    def _status(self, img: np.ndarray, status: dict) -> list:
-        ops, x, y = [], 28, self.size[1] - 30
-        small = typeset.font(TEXT_FONT, 18)
-        for name, state in status.items():
-            cv2.circle(img, (x + 7, y), 7, {"ready": READY, "checking": CHECKING}.get(state, MISSING), -1, cv2.LINE_AA)
-            cv2.circle(img, (x + 7, y), 7, WHITE, 1, cv2.LINE_AA)
-            ops.append(("text", (x + 22, y), name, small, WHITE, "lm"))
-            x += 34 + int(typeset.width(name, small)) + 18
-        return ops
-
     def static(self, now: datetime, weather: Weather | None, status: dict) -> np.ndarray:
-        """Everything but the cursor and the hold-to-open ring; drawn again only when it changes."""
+        """Everything but the cursor and the hold-to-open ring; drawn again only when it changes. D84 (user: "remove
+        the unnecessary things at the bottom"): nothing at the bottom of the wall; `status` is shown on the laptop."""
         key = (now.strftime("%H:%M %d/%m/%Y"), None if weather is None else (round(weather.temperature_c),
-               weather_kind(weather.code)), tuple(status.items()))
+               weather_kind(weather.code)))
         if self._static is not None and self._static[0] == key:
             return self._static[1]
         w, h = self.size
@@ -196,9 +186,6 @@ class HomeScreen:
             ty = int(h * 0.30) + 146
             ops.append(("text", (cx + 22, ty), temperature, f, WHITE, "mm"))
         ops.append(("text", (cx, self.label_y), APP_NAME, typeset.font(LABEL_FONT, 24), WHITE, "mm"))
-        hint = "Point at the app and hold to open  ·  Enter on the laptop"
-        ops.append(("text", (w - 28, h - 30), hint, typeset.font(TEXT_FONT, 18), WHITE, "rm"))
-        ops += self._status(img, status)
         self._with_shadow(img, ops)
         if temperature:
             weather_icon(img, weather_kind(weather.code), int(cx + 22 - tw / 2 - 26), ty)

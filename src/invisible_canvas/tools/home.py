@@ -211,7 +211,8 @@ def run(config: Config, args) -> int:
                 view = hand.frame.image.copy()
                 if hand.landmarks is not None:
                     draw_skeleton(view, hand.landmarks)
-                s.operator.show(view, lines=["HOME", "point at the app and hold, or Enter: open Invisible Canvas",
+                ready = "   ".join(f"{name}: {state}" for name, state in status.states.items())   # D84: here only
+                s.operator.show(view, lines=["HOME", ready, "point at the app and hold, or Enter: open Invisible Canvas",
                                              "c: check the setup again   ESC: close"])
             launch = progress >= 1.0 or key in ENTER_KEYS or any(home.on_app(c) for c in clicks)
             clicks.clear()
