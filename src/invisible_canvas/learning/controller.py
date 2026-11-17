@@ -28,6 +28,24 @@ from .sheet import SheetGeometry, build, max_scroll, visible_buttons
 NOTICE_S = 4.0
 SCROLL_STEP = 0.7          # of the sheet's height per press of an arrow
 TYPED_MAX = 400            # characters of a typed answer
+# D90 (user: "scroll with 2 fingers, index and middle"): two fingers held apart (a V) over the sheet drag its content
+# as on a touch screen. Read from the fold angles the tracker already gives (vision/gestures.py, unchanged): index and
+# middle extended, ring curled, the two tips apart (a merged "phantom" middle finger, D48, is one pointing finger).
+# Two fingers held together are read as pointing (R31) and cannot be told from it.
+TWO_EXTENDED_MAX, TWO_CURLED_MIN, TWO_GAP_MIN = 45.0, 60.0, 0.35
+DRAG_DEAD_PX = 10.0        # the hand moves this far before the content follows (a still V does nothing)
+DRAG_GAIN = 1.6            # content px per hand px: a long lesson in a few strokes
+
+
+def two_fingers(shape) -> bool:
+    """D90: index and middle extended and apart, ring curled (a V), from a `vision.gestures.HandShape`."""
+    if shape is None:
+        return False
+    fold = shape.fold_deg
+    gap = getattr(shape, "gap", None)
+    return (fold["index"] <= TWO_EXTENDED_MAX and fold["middle"] <= TWO_EXTENDED_MAX
+            and fold["ring"] >= TWO_CURLED_MIN and not getattr(shape, "phantom", False)
+            and gap is not None and gap >= TWO_GAP_MIN)
 
 
 class Dwell:
@@ -99,6 +117,7 @@ class LearningController:
         self.typing, self.typed = False, ""
         self._content: tuple | None = None
         self._answered: tuple | None = None            # (lesson, question, answered) when the content was laid out
+        self._two: dict | None = None                  # D90: the two-finger drag going on
 
     # -- what is where ------------------------------------------------------------------------------------------
 
@@ -329,6 +348,33 @@ class LearningController:
             self.redo()
         elif name == "clear":
             self.clear()
+
+    def two_finger_scroll(self, cursor, two: bool) -> bool:
+        """D90: every frame. While a V (`two`) is held over the sheet, the content follows the hand up and down (after
+        `DRAG_DEAD_PX`); True while the V is over the sheet (then nothing is pressed: the V scrolls, it never
+        presses). The drag starts again from the current place each time the V comes back."""
+        if not two or cursor is None or not self.sheet_shown or not self.sheet_geo().rect.contains(cursor):
+            self._two = None
+            return False
+        if self._two is None:
+            self._two = {"y0": float(cursor[1]), "scroll0": self.scroll[self.mode], "moving": False}
+            self.log["two_finger:started"] += 1
+            return True
+        dy = float(cursor[1]) - self._two["y0"]
+        if not self._two["moving"] and abs(dy) < DRAG_DEAD_PX:
+            return True
+        self._two["moving"] = True
+        geo = self.sheet_geo()
+        new = int(round(self._two["scroll0"] - dy * DRAG_GAIN))   # the hand up: the content up (further on)
+        new = min(max(new, 0), max_scroll(self.content(), geo))
+        if new != self.scroll[self.mode]:
+            self.log["two_finger:scrolled_px"] += abs(new - self.scroll[self.mode])
+            self.scroll[self.mode] = new
+        return True
+
+    @property
+    def scrolling(self) -> bool:
+        return self._two is not None
 
     def choose_mode(self, mode: str) -> None:
         """D89: show `mode`; with no topic yet, read the board first; the mode on show pressed again folds the sheet

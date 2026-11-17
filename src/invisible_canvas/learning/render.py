@@ -239,6 +239,12 @@ class LearningRenderer:
             if progress is not None and progress[1] > 0.02:
                 cv2.ellipse(img, p, (RING_RADIUS, RING_RADIUS), -90, 0, 360 * progress[1], theme.ACCENT_2, 6,
                             cv2.LINE_AA)
+            if c.scrolling:                             # D90: the V is scrolling: arrows up and down by the ring
+                x = p[0] + RING_RADIUS + 14
+                for sign in (-1, 1):
+                    tip = p[1] + sign * 22
+                    pts = np.array([(x - 9, tip - sign * 10), (x + 9, tip - sign * 10), (x, tip)], np.int32)
+                    cv2.fillConvexPoly(img, pts, theme.INKS["cyan"], cv2.LINE_AA)
         return img
 
     @staticmethod

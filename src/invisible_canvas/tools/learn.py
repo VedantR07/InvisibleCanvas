@@ -19,6 +19,9 @@ run in a background worker (`learning/worker.py`, `runner.py`), so drawing goes 
 saved with the board (`lesson.json`). TYPE MY ANSWER (PRACTICE) takes the laptop keyboard until Enter or Esc.
 `--no-ai` (or `[ai] enabled = false`): the board without UNDERSTAND and the modes.
 
+D90 (user): two fingers held apart (a V: index and middle up, ring curled) over the sheet drag its content up and
+down, as on a touch screen; the arrows stay.
+
 Keyboard (laptop): c check the setup, z undo, y redo, s save, ESC back (while an answer is typed, keys type it).
 Report: data/reports/learn-*.json.
 """
@@ -39,7 +42,7 @@ from ..display.handlight import HandLight, LightParams
 from ..interaction.engine import InteractionEngine
 from ..learning import theme
 from ..learning.ai import LearningAI, board_png
-from ..learning.controller import LearningController
+from ..learning.controller import LearningController, two_fingers
 from ..learning.layout import LearningLayout
 from ..learning.lesson import MODES
 from ..learning.project import ProjectError, ProjectStore
@@ -237,7 +240,9 @@ def run(config: Config, args, prepared=None) -> int:
             shape, hand = points(frame.timestamp, obs)
             step = engine.update(frame.timestamp, hand)
             controller.handle(step.events)
-            controller.update_pointer(frame.timestamp, step.cursor)
+            two = two_fingers(shape)                    # D90: a V over the sheet scrolls it (and presses nothing)
+            scrolling = controller.two_finger_scroll(step.cursor, two)
+            controller.update_pointer(frame.timestamp, None if scrolling else step.cursor)
             home = check = False
             for request in controller.requests:
                 if request == "home":
@@ -307,7 +312,7 @@ def run(config: Config, args, prepared=None) -> int:
             if typed_key:
                 key = -1
             t2 = time.perf_counter()
-            records.append({"t": frame.timestamp - start, "hand": obs is not None, "mode": step.mode,
+            records.append({"t": frame.timestamp - start, "hand": obs is not None, "mode": step.mode, "two": two,
                             "inference_ms": (t1 - t0) * 1000, "pipeline_ms": (t2 - frame.timestamp) * 1000})
             if time.perf_counter() - last_operator >= 1.0 / OPERATOR_HZ:   # D73: the laptop's view, not every frame
                 last_operator = time.perf_counter()
@@ -322,7 +327,8 @@ def run(config: Config, args, prepared=None) -> int:
                     f"strokes {len(controller.canvas.strokes)} | selected {len(controller.selection)}",
                     f"AI: {'off' if runner is None else ('working: ' + str(worker.running)) if worker.busy else 'ready'}"
                     + (f" | topic: {runner.lesson.topic}" if runner is not None and runner.lesson.topic else ""),
-                    f"TYPE THE ANSWER (Enter sends, Esc cancels): {controller.typed}_" if controller.typing else HELP,
+                    f"TYPE THE ANSWER (Enter sends, Esc cancels): {controller.typed}_" if controller.typing else
+                    ("TWO FINGERS: scrolling the sheet" if scrolling else HELP),
                     "keys: c check the setup  z undo  y redo  s save  ESC back to the home screen"])
             if check or key in (ord("c"), ord("C")):
                 check_setup(frame.timestamp, "button" if check else "key")
@@ -362,6 +368,7 @@ def run(config: Config, args, prepared=None) -> int:
         "hand_found": round(len(hand) / len(records), 4) if records else None,
         "hand_losses_per_1000_hand_frames": round(1000 * losses / max(len(hand), 1), 1),
         "mode_frames": dict(Counter(r["mode"] for r in records)),
+        "two_finger_frames": sum(r["two"] for r in records),      # D90
         "actions": dict(controller.log), "strokes_on_board": len(controller.canvas.strokes),
         "tool_at_end": controller.tool, "saves": saves,
         "setup_watch": "off (D87: the dark board, R44)", "setup_checks": setup_checks,

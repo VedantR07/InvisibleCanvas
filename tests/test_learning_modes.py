@@ -349,6 +349,72 @@ def test_practice_options_are_pressed_where_they_are_drawn_and_marked_at_once():
     assert c.lesson.current == 1 and "practice:type" in [b.name for b in c.buttons()]
 
 
+def test_two_fingers_apart_are_told_from_pointing_a_merged_finger_and_an_open_hand():
+    from types import SimpleNamespace as NS
+
+    from invisible_canvas.learning.controller import two_fingers
+
+    def shape(index=15, middle=20, ring=100, pinky=90, gap=0.6, phantom=False):
+        return NS(fold_deg={"index": index, "middle": middle, "ring": ring, "pinky": pinky}, gap=gap, phantom=phantom)
+
+    assert two_fingers(shape())                                             # a V
+    assert not two_fingers(shape(middle=95))                                # pointing: the middle curled
+    assert not two_fingers(shape(gap=0.2)) and not two_fingers(shape(phantom=True))   # one finger, seen twice
+    assert not two_fingers(shape(ring=20)) and not two_fingers(None)        # an open hand; no hand
+    assert not two_fingers(shape(gap=None))                                 # no 2-D measure: not guessed
+
+
+def test_a_v_over_the_sheet_drags_the_content_as_on_a_touch_screen():
+    c = controller(Lesson(topic="SQL", outline=OUTLINE, sections=[{"heading": f"S{k}", "blocks": [
+        {"type": "text", "text": "A long paragraph. " * 40, "items": []}]} for k in range(2)]))
+    c.mode, c.sheet_open = "deep", True
+    x, y = c.sheet_geo().rect.centre
+    assert not c.two_finger_scroll((300.0, 300.0), True)                    # on the board: nothing
+    assert c.two_finger_scroll((x, y), True) and c.scroll["deep"] == 0      # the V arrives: nothing moves yet
+    c.two_finger_scroll((x, y - 6), True)
+    assert c.scroll["deep"] == 0                                            # within the dead zone
+    c.two_finger_scroll((x, y - 100), True)
+    assert c.scroll["deep"] == 160 and c.scrolling                          # the hand up: further on, 1.6x
+    c.two_finger_scroll((x, y - 60), True)
+    assert c.scroll["deep"] == 96                                           # and back down
+    assert not c.two_finger_scroll((x, y - 60), False) and not c.scrolling  # the V ends: the drag ends
+    c.two_finger_scroll((x, y), True)
+    c.two_finger_scroll((x, y + 250), True)                                 # down a lot, still on the sheet
+    assert c.scroll["deep"] == 0                                            # never above the top
+    c.two_finger_scroll((x, y + 2000), False)
+    c.sheet_open = False
+    assert not c.two_finger_scroll((x, y), True)                            # no sheet: no scrolling
+
+
+def test_a_v_held_on_a_sheet_button_never_presses_it(tmp_path, monkeypatch):
+    lay = LearningLayout(SIZE)
+    core = lay.modes[0].centre
+    fake = FakeAI()
+    monkeypatch.setattr(learn_tool, "LearningAI", lambda cfg: fake)
+    from invisible_canvas.learning.sheet import SheetGeometry
+    down = SheetGeometry(lay.board(True)).down.centre
+    v = {"on": False}
+    monkeypatch.setattr(learn_tool, "two_fingers", lambda shape: v["on"])
+
+    def schedule(s, mapper):
+        if s < 0.2:
+            return OTHER, (300.0, 300.0)
+        if s < 0.6:
+            return POINT, (300.0 + 500 * (s - 0.2), 300.0)
+        if s < 0.8:
+            return OTHER, (400.0, 400.0)
+        if s < 2.0:
+            return OTHER, core                                            # the sheet opens with the core concepts
+        v["on"] = s >= 2.2
+        return OTHER, down                                                # a V held on the sheet's down arrow
+
+    code, config, _ = run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--seconds", "4.5"], schedule,
+                               ai_enabled=True)
+    report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
+    assert code == 0 and report["two_finger_frames"] > 0 and report["ai"]["ready"]["core"]
+    assert "press:sheet:down" not in report["actions"] and report["actions"].get("two_finger:started", 0) >= 1
+
+
 def test_typing_an_answer_takes_the_keys_until_enter_or_esc():
     c = controller(Lesson(topic="SQL", questions=[dict(q) for q in QUESTIONS], current=1))
     c.mode, c.sheet_open = "practice", True
