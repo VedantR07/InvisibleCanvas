@@ -253,6 +253,38 @@ def test_learn_writes_on_the_board_saves_the_project_and_goes_home_by_dwell(tmp_
     assert shown and shown[-1].shape == (720, 1280, 3)
 
 
+def test_check_setup_is_held_two_seconds_and_sits_left_of_home():
+    # D87: the dark board hides the projection from the setup watch (R44): the check on request instead
+    lay = LearningLayout(SIZE)
+    assert lay.check.rect.right <= lay.home.rect.x and lay.top_bar.contains(lay.check.centre)
+    assert lay.check.dwell_s == CLEAR_DWELL_S
+    c = controller()
+    hold(c, "check", 1.5)
+    assert c.requests == []
+    hold(c, "check", CLEAR_DWELL_S + 0.2, t0=5.0)
+    assert c.requests == ["check_setup"]
+
+
+def test_check_setup_runs_the_setup_check_from_the_button_and_the_c_key(tmp_path, monkeypatch):
+    check = LearningLayout(SIZE).check.centre
+    sent = {"c": False}
+
+    def schedule(s, mapper):
+        return (OTHER, check) if s < 2.6 else (OTHER, (700.0, 300.0))   # held 2.6 s on CHECK SETUP
+
+    def keys(s):
+        if s > 6.0 and not sent["c"]:
+            sent["c"] = True
+            return ord("c")
+        return -1
+
+    code, config, _ = run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--seconds", "9"], schedule, keys=keys)
+    report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
+    assert code == 0 and report["setup_watch"].startswith("off")
+    assert [(c["how"], c["status"]) for c in report["setup_checks"]] == [("button", "unchanged"), ("key", "unchanged")]
+    assert report["actions"].get("press:check") == 1
+
+
 def test_learn_continues_the_last_board_or_starts_a_new_one(tmp_path, monkeypatch):
     def schedule(s, mapper):
         return (POINT, (400.0 + 400 * s, 300.0)) if s < 0.5 else (OTHER, (700.0, 300.0))

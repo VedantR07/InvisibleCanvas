@@ -11,7 +11,9 @@ def bgr(r: int, g: int, b: int) -> tuple[int, int, int]:
 
 
 # -- the board and the bars ---------------------------------------------------------------------------------------
-BOARD = bgr(62, 72, 98)              # provisional (M1 "slate"): set from the wall measurement
+# D87 (the user, after M1 run 3, 2026-11-17): slate. In a room with daylight the hand was found on it at 6 of 6
+# targets, 98.4 % of frames (white: 97.6-100 %); the setup watch cannot see it (R44): CHECK SETUP / C instead.
+BOARD = bgr(62, 72, 98)
 CHROME = bgr(10, 12, 22)             # the top bar, the sidebar and the bottom row
 PANEL = bgr(20, 24, 40)              # raised parts on the bars (button faces, panels)
 EDGE = bgr(46, 54, 84)               # thin borders

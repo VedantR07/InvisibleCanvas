@@ -1,7 +1,7 @@
 """AI Learning's screen geometry (brain.md §9.20). Pure: no drawing, no I/O.
 
     +------------------------------------------------------------------------------+
-    | menu | Invisible Canvas · AI Learning                                 | HOME |   TOP
+    | menu | Invisible Canvas · AI Learning                    | CHECK SETUP | HOME |   TOP
     +------+-----------------------------------------------------------------------+
     | LEARN|                                                                       |
     |RECENT|                         the blackboard                                |
@@ -75,7 +75,7 @@ class Button:
 
 ICONS = {"menu": "", "home": "", "learn": "", "recent": "", "pen": "",
          "eraser": "", "select": "", "undo": "", "redo": "", "clear": "",
-         "colour": "", "new": ""}
+         "colour": "", "new": "", "check": ""}
 TOOLS = (("pen", "PEN"), ("size", "SIZE"), ("colour", "COLOUR"), ("eraser", "ERASER"), ("select", "SELECT"),
          ("undo", "UNDO"), ("redo", "REDO"), ("clear", "CLEAR"))
 NAV = (("nav:learn", "LEARN", "learn"), ("nav:recent", "RECENT", "recent"))
@@ -92,6 +92,9 @@ class LearningLayout:
         self.sidebar = Rect(0, TOP, SIDE, h - TOP - BOTTOM)
         self.menu = Button("menu", "", ICONS["menu"], Rect(0, 0, SIDE, TOP))
         self.home = Button("home", "HOME", ICONS["home"], Rect(w - 132, 0, 132, TOP))
+        # D87: the setup checked again on request (the dark board hides the projection from the setup watch, R44);
+        # held 2 s like CLEAR: a check by mistake would show the markers
+        self.check = Button("check", "CHECK SETUP", ICONS["check"], Rect(w - 132 - 196, 0, 196, TOP), CLEAR_DWELL_S)
         x0 = 12 + GROUP_PAD
         y0 = h - BOTTOM + (BOTTOM - TOOL_H) // 2
         self.tools = [Button(name, label, ICONS.get(name, ""), Rect(x0 + i * (TOOL_W + TOOL_GAP), y0, TOOL_W, TOOL_H),

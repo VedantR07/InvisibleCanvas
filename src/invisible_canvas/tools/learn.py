@@ -4,15 +4,16 @@
     anything else (open hand, fist) -> cursor only
     cursor held on a button 1 s (CLEAR 2 s) -> press it
 
-The same hand tracking, gestures, light on the hand (D69), setup check and in-session setup watch (D58) as `draw`;
-the board, its bars and its controller are AI Learning's own (`learning/`), and `draw` is not changed by it. Each board
-is a learning project (`data/learning/projects/<id>/`): RECENT lists them, NEW BOARD starts one; the open board is
-saved every few seconds after a change, when another is opened, and on exit. HOME (or Esc on the laptop) goes back to
-the home screen. The setup watch looks at the bright board itself: the dark bars round it are not the projection's
-edge (M1, 2026-11-17: on a white board with dark bars the projection's corners were found 99 camera px from the
-canvas's).
+The same hand tracking, gestures, light on the hand (D69) and setup check as `draw`; the board, its bars and its
+controller are AI Learning's own (`learning/`), and `draw` is not changed by it. Each board is a learning project
+(`data/learning/projects/<id>/`): RECENT lists them, NEW BOARD starts one; the open board is saved every few seconds
+after a change, when another is opened, and on exit. HOME (or Esc on the laptop) goes back to the home screen.
 
-Keyboard (laptop): z undo, y redo, s save, ESC back. Report: data/reports/learn-*.json.
+D87 (the user's choice after M1, 2026-11-17): the board is dark slate, which the in-session setup watch (D58) cannot
+see (R44), so there is no automatic move detection here. CHECK SETUP (held 2 s) or C on the laptop runs the setup
+check again (the markers; the validated recovery if the projector or camera moved).
+
+Keyboard (laptop): c check the setup, z undo, y redo, s save, ESC back. Report: data/reports/learn-*.json.
 """
 
 from __future__ import annotations
@@ -25,7 +26,6 @@ import cv2
 import numpy as np
 
 from ..calibration.store import check_compatible, load_calibration
-from ..calibration.watch import SetupWatch
 from ..config import Config
 from ..display import patterns
 from ..display.handlight import HandLight, LightParams
@@ -37,12 +37,17 @@ from ..learning.project import ProjectError, ProjectStore
 from ..learning.render import LearningRenderer
 from ..vision.hands import HandTracker, HandTrackingError
 from .common import add_device_args, current_seq, now_iso, open_session, save_report
-from .draw import MOVED_WARNING, FAILED_WARNING, MAX_SETUP_EVENTS, OPERATOR_HZ, RETRY_S, recheck, with_message
+from .draw import OPERATOR_HZ, with_message
 from .tracking_session import (
     TRACKER_OPTIONS, HandPoints, brightness_check, checked_mapper, draw_skeleton, projector_landmarks,
 )
 
 TITLE = "SETUP CHECK before AI Learning"
+CHECK_TITLE = "SETUP CHECK asked for in AI Learning"
+CHECK_TEXT = ("Checking the setup.", "Keep hands and objects out of the projection.")
+CHECK_FAILED = ("The setup check failed: the cursor may be off.",
+                "Keep the projection clear, then CHECK SETUP (or C) again.")
+CHECK_WAIT_S = 1.5     # the message is shown this long before the markers
 HELP = "index finger = use the tool | open hand or fist = cursor only | hold the cursor on a button 1 s to press it"
 AUTOSAVE_S = 5.0       # a changed board is saved this long after the change
 
@@ -64,7 +69,7 @@ def projects_dir(config: Config):
 
 def board_corners(mapper, rect) -> np.ndarray:
     """Where the calibration puts the board's corners in the camera image (TL, TR, BR, BL): what the setup watch
-    should find as the bright region."""
+    would find as the bright region on a bright board (the dark bars are not the projection's edge; M1, R44)."""
     x0, y0, x1, y1 = rect.x, rect.y, rect.right - 1, rect.bottom - 1
     return np.asarray(mapper.projector_to_camera(np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], float)), float)
 
@@ -105,7 +110,7 @@ def run(config: Config, args, prepared=None) -> int:
         print(f"learn: {e}")
         return 2
     opened = contextlib.nullcontext(prepared.session) if prepared is not None else open_session(config, args)
-    records, setup_events, saves = [], [], []
+    records, setup_checks, saves = [], [], []
     with (contextlib.nullcontext() if prepared is not None else tracker), opened as s:
         check_compatible(calibration, s.camera_info.size, s.canvas_size)
         if prepared is not None:                       # D83: checked by `home` before the home screen
@@ -145,10 +150,34 @@ def run(config: Config, args, prepared=None) -> int:
         engine, points = InteractionEngine(), HandPoints(mapper)
         light = None if getattr(args, "no_light", False) else HandLight(LightParams())
         brightness = brightness_check(s, mapper, renderer.render(controller))
-        watch_rect = controller.board_rect
-        watch = SetupWatch(board_corners(mapper, watch_rect))   # D58, on the bright board (see the docstring)
-        warning, watch_from = None, 0.0
-        print(f"learn: {project.title} ({project.id}). {HELP}. Keys: z undo, y redo, s save, ESC back.")
+        warning = None
+
+        def check_setup(t: float, how: str) -> None:
+            """D87: the setup check again, on request; a moved setup is recalibrated (validated) and used at once."""
+            nonlocal mapper, calibration, warning, seq
+            controller.handle(engine.release(t))       # a pen lift: nothing bridged across the pause
+            s.projector.show(with_message(renderer.render(controller), CHECK_TEXT))
+            end = time.perf_counter() + CHECK_WAIT_S
+            while time.perf_counter() < end:
+                cv2.waitKey(50)
+            checked = checked_mapper(config, s, calibration, no_recalibrate=args.no_recalibrate, title=CHECK_TITLE)
+            event = {"t": round(t - start, 2), "how": how}
+            if checked is None:
+                event["status"], warning = "failed", CHECK_FAILED
+            else:
+                mapper, calibration, info = checked
+                points.mapper = mapper
+                points.reset()
+                warning = None
+                event.update(status="recalibrated" if info["recovery"] else "unchanged",
+                             setup_variation_px=round(info["setup_variation_px"], 2))
+                controller.show_notice("Setup checked: recalibrated." if info["recovery"] else "Setup checked: OK.")
+            setup_checks.append(event)
+            print(f"setup check ({how}): {event['status']}")
+            seq = current_seq(s)
+
+        print(f"learn: {project.title} ({project.id}). {HELP}. Keys: c check the setup, z undo, y redo, s save, "
+              "ESC back.")
         s.camera.reset_stats()
         seq, last_t, last_operator = current_seq(s), None, float("-inf")
         saved_version, changed_at = (id(controller.canvas), controller.canvas.version), None
@@ -168,10 +197,12 @@ def run(config: Config, args, prepared=None) -> int:
             step = engine.update(frame.timestamp, hand)
             controller.handle(step.events)
             controller.update_pointer(frame.timestamp, step.cursor)
-            home = False
+            home = check = False
             for request in controller.requests:
                 if request == "home":
                     home = True
+                elif request == "check_setup":
+                    check = True
                 elif request == "list_projects":
                     controller.projects = [(q.id, q.title) for q in store.projects()]
                 elif request == "new_project":
@@ -213,32 +244,9 @@ def run(config: Config, args, prepared=None) -> int:
                     f"AI LEARNING - {controller.title}", f"mode: {step.mode.upper()}   {fps:.1f} fps",
                     f"tool {controller.tool.upper()} | ink {controller.ink} | size {controller.size} | "
                     f"strokes {len(controller.canvas.strokes)} | selected {len(controller.selection)}",
-                    HELP, "keys: z undo  y redo  s save  ESC back to the home screen"])
-            if controller.board_rect != watch_rect:     # the sidebar opened or closed: the bright board changed
-                watch_rect = controller.board_rect
-                watch.reset(board_corners(mapper, watch_rect))
-            moved = watch.update(frame.timestamp, frame.image) if time.perf_counter() >= watch_from else None
-            if moved is not None:                       # D58: the projector or the camera moved
-                controller.handle(engine.release(frame.timestamp))
-                event = {"t": round(frame.timestamp - start, 2), "displacement_px": [round(float(v), 1) for v in moved]}
-                print(f"the projection moved by {event['displacement_px']} camera px at {event['t']} s")
-                if args.no_recalibrate:
-                    event["status"], warning, watch_from = "warned", MOVED_WARNING, float("inf")
-                else:
-                    rechecked = recheck(config, s, calibration, renderer.render(controller))
-                    if rechecked is None:
-                        event["status"], warning, watch_from = "failed", FAILED_WARNING, time.perf_counter() + RETRY_S
-                    else:
-                        mapper, calibration, info = rechecked
-                        points.mapper = mapper
-                        points.reset()
-                        warning = None
-                        event["status"] = "recalibrated" if info["recovery"] else "unchanged"
-                        watch.reset(board_corners(mapper, watch_rect) if info["recovery"] else watch.expected + moved)
-                    if len(setup_events) + 1 >= MAX_SETUP_EVENTS and event["status"] != "recalibrated":
-                        watch_from = float("inf")
-                    seq = current_seq(s)
-                setup_events.append(event)
+                    HELP, "keys: c check the setup  z undo  y redo  s save  ESC back to the home screen"])
+            if check or key in (ord("c"), ord("C")):
+                check_setup(frame.timestamp, "button" if check else "key")
             now = time.perf_counter()
             if key in (ord("z"), ord("Z")):
                 controller.undo()
@@ -275,7 +283,7 @@ def run(config: Config, args, prepared=None) -> int:
         "mode_frames": dict(Counter(r["mode"] for r in records)),
         "actions": dict(controller.log), "strokes_on_board": len(controller.canvas.strokes),
         "tool_at_end": controller.tool, "saves": saves,
-        "setup_watch": {**watch.summary(), "events": setup_events},
+        "setup_watch": "off (D87: the dark board, R44)", "setup_checks": setup_checks,
     }
     path = save_report(config, "learn", report)
     print(f"{len(records)} frames over {duration:.1f} s: processing {report['processing_fps']:.1f} fps; "

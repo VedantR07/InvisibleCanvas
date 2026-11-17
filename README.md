@@ -46,7 +46,8 @@ python -m invisible_canvas home           # the home screen (D82): clock, date, 
                                           #          Learning) to open it; Esc in the app comes back; also
                                           #          "Invisible Canvas.bat"
 python -m invisible_canvas learn          # AI Learning (brain.md §9.20), phase 1: the learning blackboard;
-                                          #          --new: a new board, --project ID: a given one
+                                          #          --new: a new board, --project ID: a given one; c or
+                                          #          CHECK SETUP (held 2 s) checks the setup (D87)
 python -m invisible_canvas draw           # Phase 2: index finger = use the tool (pen / eraser / move),
                                           #          open hand or fist = cursor; hold on a button 1 s to press;
                                           #          a stroke stops at the toolbar; a slashed ring = not drawing:
@@ -85,8 +86,10 @@ another board is opened and on exit) and NEW BOARD starts one; HOME (or Esc on t
 screen. Keys: `z` undo, `y` redo, `s` save. The same gestures as Invisible Canvas (index finger = use the tool,
 open hand or fist = cursor, hold 1 s on a button to press it) and the light on the hand. Coming next, phase by
 phase: UNDERSTAND and the four tabs (ANALYSE, CORE CONCEPTS, DEEP, PRACTICE), My Materials, the question bar.
-**Open:** the board's colour is still to be chosen from a wall measurement with a hand (M1): on the dark slate
-board the setup watch cannot see the projection in a lit room (§9.20).
+**The board is dark slate (D87, the user's choice):** the hand is tracked on it as well as on white (measured in a
+lit room), but the automatic move detection of Invisible Canvas cannot see a dark board, so if the projector or
+camera is moved, hold **CHECK SETUP** (top bar, 2 s) or press `c` on the laptop: the setup is checked and
+recalibrated if needed.
 
 ## Pages, documents and the AI on documents (`draw`)
 

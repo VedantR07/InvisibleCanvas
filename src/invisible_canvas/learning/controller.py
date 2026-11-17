@@ -93,7 +93,7 @@ class LearningController:
             shown += self.palette()[1]
         if self.panel == "recent":
             shown += self.recent()[1]
-        shown += [self.layout.menu, self.layout.home]
+        shown += [self.layout.menu, self.layout.check, self.layout.home]
         if self.sidebar_open:
             shown += self.layout.nav
         return shown + self.layout.tools
@@ -225,6 +225,8 @@ class LearningController:
                 self.panel = None
         elif name == "home":
             self.requests.append("home")
+        elif name == "check":                          # D87
+            self.requests.append("check_setup")
         elif name == "nav:learn":
             self.panel = None
         elif name == "nav:recent":

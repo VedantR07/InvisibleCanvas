@@ -95,7 +95,7 @@ class LearningRenderer:
 
     def _top_bar(self, c: LearningController) -> list:
         lay = c.layout
-        m, home = lay.menu, lay.home
+        m, home, check = lay.menu, lay.home, lay.check
         ops = [("text", (int(m.centre[0]), int(m.centre[1])), m.icon, _font(theme.ICON_FONT, 24), theme.TEXT, "mm")]
         x = m.rect.right + 8
         ops.append(("text", (x, lay.top_bar.h // 2), "Invisible Canvas", _font(theme.UI_FONT, 18), theme.MUTED, "lm"))
@@ -105,14 +105,15 @@ class LearningRenderer:
         ops.append(("text", (x, lay.top_bar.h // 2), "AI Learning", _font(theme.UI_BOLD, 20), theme.TEXT, "lm"))
         if c.title:
             x += int(typeset.width("AI Learning", _font(theme.UI_BOLD, 20))) + 18
-            room = home.rect.x - 24 - x
+            room = check.rect.x - 24 - x
             ops.append(("text", (x, lay.top_bar.h // 2), typeset.fit(c.title, _font(theme.UI_FONT, 16), room),
                         _font(theme.UI_FONT, 16), theme.MUTED, "lm"))
-        ops.append(_rrect(home.rect, 12, theme.PANEL, theme.EDGE, pad=-8))
-        ops.append(("text", (home.rect.x + 36, int(home.centre[1])), home.icon, _font(theme.ICON_FONT, 20),
-                    theme.TEXT, "mm"))
-        ops.append(("text", (home.rect.x + 58, int(home.centre[1])), home.label, _font(theme.UI_SEMIBOLD, 15),
-                    theme.TEXT, "lm"))
+        for b in (check, home):
+            ops.append(_rrect(b.rect, 12, theme.PANEL, theme.EDGE, pad=-8))
+            ops.append(("text", (b.rect.x + 36, int(b.centre[1])), b.icon, _font(theme.ICON_FONT, 20), theme.TEXT,
+                        "mm"))
+            ops.append(("text", (b.rect.x + 58, int(b.centre[1])), b.label, _font(theme.UI_SEMIBOLD, 15), theme.TEXT,
+                        "lm"))
         return ops
 
     def _nav(self, b: Button, on: bool) -> list:
