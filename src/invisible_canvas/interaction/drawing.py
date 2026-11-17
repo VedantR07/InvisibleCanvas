@@ -415,7 +415,7 @@ class DrawingController:
         writing ends too (it writes on whiteboard pages)."""
         if self.voice_open and self.view == "doc" and self.reference is not None:
             self._close_voice()
-            self.show_notice("Voice writing ended: it writes on whiteboard pages (SHOW BOARD, then VOICE).")
+            self.show_notice("Voice writing ended: it writes on whiteboard pages (Show board, then Voice).")
         if self.lines_eraser and self.view == "doc" and self.reference is not None:
             self.lines_eraser = False                  # D78: the eraser now erases the document's annotations
         if self.tool == "lines" and self.view == "doc" and self.reference is not None:
@@ -735,7 +735,7 @@ class DrawingController:
             self._toggle_voice()
         elif button.kind == "tool":
             if name == "lines" and self.view == "doc" and self.reference is not None:
-                self.show_notice("Smart Lines are on whiteboard pages: PAGES, then SHOW BOARD.")
+                self.show_notice("Smart Lines are on whiteboard pages: Pages, then Show board.")
                 self.log["lines:refused_doc"] += 1
                 return
             if name == "lines" and self.voice_open:     # D75: the same part of the page
@@ -780,7 +780,7 @@ class DrawingController:
     def board_label(self, name: str) -> str:
         doc = self.view == "doc" and self.reference is not None
         if name in ("board:prev", "board:next", "board:view") and doc:
-            return {"board:prev": "< DOC", "board:next": "DOC >", "board:view": "SHOW BOARD"}[name]
+            return {"board:prev": "< Doc", "board:next": "Doc >", "board:view": "Show board"}[name]   # D95: case
         return BOARD_LABELS[name]
 
     def _board_action(self, action: str) -> None:
@@ -836,7 +836,7 @@ class DrawingController:
             self._close_voice()
             return
         if self.doc_shown:
-            self.show_notice("Voice writing is on whiteboard pages: PAGES, then SHOW BOARD.")
+            self.show_notice("Voice writing is on whiteboard pages: Pages, then Show board.")
             self.log["voice:refused_doc"] += 1
             return
         if self.lines_active:                          # the same part of the page: back to PEN (D78: or its eraser)

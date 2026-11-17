@@ -428,7 +428,7 @@ def test_pointing_that_draws_nothing_shows_the_no_draw_cursor_and_a_hint():
 
 
 def test_the_hint_stays_left_of_an_open_ai_panel_and_the_ring_cursor_shows_it_too():
-    from invisible_canvas.canvas.render import BLOCKED, RING_RADIUS
+    from invisible_canvas.canvas.render import BLOCKED, RING_RADIUS, UI_EDGE
     from invisible_canvas.display.handlight import grown_hull
     c = Canvas(SIZE)
     tb = Toolbar(SIZE, ai=True)
@@ -438,7 +438,7 @@ def test_the_hint_stays_left_of_an_open_ai_panel_and_the_ring_cursor_shows_it_to
     ctl.handle([ev(STROKE_START, 0, (300, 400)), ev(STROKE_POINT, 0, (x0 + 50, 400))])   # into the panel: ends
     assert ctl.blocked == "panel"
     img = CanvasRenderer(SIZE).render(c, ctl, tb, mode=DRAW, cursor=(300, 400))
-    border = np.nonzero(is_colour(img[8:10], BLOCKED).any(axis=0))[0]   # the hint box's top edge
+    border = np.nonzero(is_colour(img[8:10], UI_EDGE).any(axis=0))[0]   # the hint card's top edge (D95)
     assert border.size and border.max() < x0
     light = grown_hull(np.array([[280, 400], [320, 400], [320, 500], [280, 500]]), 25)   # the hand below the tip
     ring = CanvasRenderer(SIZE).render(c, ctl, tb, mode=DRAW, cursor=(300, 400), light=light)

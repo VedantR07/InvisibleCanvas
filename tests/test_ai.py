@@ -19,7 +19,8 @@ from invisible_canvas.ai.client import ACTIONS, EXPLORE_SCHEMA, FALLBACK_BETA, S
     ClaudeAssistant, build_request, error_message, parse_response
 from invisible_canvas.ai.worker import AIWorker
 from invisible_canvas.canvas.model import Canvas, Stroke
-from invisible_canvas.canvas.panel import PANEL_ACTIONS, AIPanel, ascii_text, wrap
+from invisible_canvas.canvas import text as typeset
+from invisible_canvas.canvas.panel import PANEL_ACTIONS, AIPanel, ascii_text, text_width, wrap
 from invisible_canvas.canvas.render import CanvasRenderer
 from invisible_canvas.canvas.selection import close_loop, loop_area, png_bytes, select_in_loop, selection_image
 from invisible_canvas.canvas.toolbar import Toolbar
@@ -237,7 +238,7 @@ def test_panel_layout_and_ascii_text():
     assert ascii_text("“E = mc²” — it’s") == '"E = mc2" - it\'s'
     assert ascii_text("100°C") == "100 degC"
     lines = wrap("a " * 200 + "supercalifragilisticexpialidocious" * 3, 300, 0.6)
-    assert all(cv2.getTextSize(l, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 1)[0][0] <= 300 for l in lines)
+    assert all(text_width(line, 0.6) <= 300 for line in lines) and len(lines) > 3    # D95: in the panel font
 
 
 def ev(kind, point=None):
@@ -512,18 +513,19 @@ def test_explore_is_pressed_by_dwell_and_its_answer_shows_the_topic_or_the_note(
     ctl.update_pointer(1.05, target)
     (action, png, context), = ctl.take_ai_jobs()
     assert action == "explore" and png[:4] == b"\x89PNG" and ctl.panel["state"] == "thinking"
-    texts, real = [], cv2.putText
-    monkeypatch.setattr(cv2, "putText", lambda img, text, *a, **k: (texts.append(text), real(img, text, *a, **k))[1])
+    texts, real = [], typeset.draw                                       # D95: the panel is typeset
+    monkeypatch.setattr(typeset, "draw", lambda img, ops: (texts.extend(op[2] for op in ops if op[0] == "text"),
+                                                          real(img, ops))[1])
     ctl.ai_answer(parse_local_response("explore", ollama_reply(EXPLORE_OK)))
     CanvasRenderer(SIZE).render(c, ctl, ctl.toolbar, mode=HOVER, cursor=None)
-    assert "READ:" in texts and "VOLCANO" in texts and "EXPLORE: VOLCANOES" in texts
+    assert "Read" in texts and "VOLCANO" in texts and "Explore: Volcanoes" in texts
     assert "- Openings where molten rock reaches the surface" in " ".join(texts)
     texts.clear()
     ctl.ai_answer(parse_local_response("explore", ollama_reply(
         {"transcription": "[?] [?]", "readable": False, "topic": "Dragons", "result": "- Dragons breathe fire"})))
     CanvasRenderer(SIZE).render(c, ctl, ctl.toolbar, mode=HOVER, cursor=None)
     shown = " ".join(texts)
-    assert "EXPLORE:" in texts and UNREADABLE in shown                    # the fixed note, as written
+    assert "Explore" in texts and UNREADABLE in shown                     # the fixed note, as written
     assert "Dragons" not in shown and "DRAGONS" not in shown and "fire" not in shown   # nothing guessed
 
 

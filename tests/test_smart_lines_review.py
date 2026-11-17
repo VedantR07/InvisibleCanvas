@@ -22,7 +22,7 @@ from invisible_canvas.canvas.board import Board
 from invisible_canvas.canvas.lines import (EDGE_OFF, INK, LABEL_OFF, READING_INK, SECONDARY, SUGGESTION,
                                           render_controls, render_sheet)
 from invisible_canvas.canvas.model import Canvas
-from invisible_canvas.canvas.render import PAGE_FILL, TOOL_SELECTED, CanvasRenderer
+from invisible_canvas.canvas.render import HIGHLIGHT, PAGE_FILL, TOOL_SELECTED, CanvasRenderer
 from invisible_canvas.canvas.toolbar import Toolbar
 from invisible_canvas.config import AIConfig
 from invisible_canvas.interaction.drawing import DrawingController
@@ -486,7 +486,7 @@ def test_the_controls_and_review_bar_are_drawn_only_with_lines_and_cached():
     ctl.update_pointer(0.5, ok_button.centre)
     img = r.render(ctl.canvas, ctl, ctl.toolbar, mode=HOVER, cursor=None)
     x0, y0, x1, y1 = ok_button.rect
-    assert (img[y1 - 6, x0 + 5:x0 + 25] == (200, 60, 200)).all()              # hold-to-press progress
+    assert (img[y1 - 6, x0 + 5:x0 + 25] == HIGHLIGHT).all()              # hold-to-press progress
     ctl.update_pointer(0.6, None)
     ctl.press("pen")
     img = r.render(ctl.canvas, ctl, ctl.toolbar, mode=HOVER, cursor=None)
@@ -658,11 +658,11 @@ def test_the_controls_are_drawn_beside_the_open_ai_panel_and_the_panel_over_thei
         assert (img[y0:y1, x0:x1] < 200).any(), name                       # drawn, left of the panel
     for name in ("lines:complete", "lines:retry"):                           # their own places: the panel's empty
         x0, y0, x1, y1 = own.button(name).rect                              # answer area, no button drawn there
-        assert (img[y0 + 2:y1 - 2, x0 + 2:x1 - 2] == 250).all(), name
+        assert (img[y0 + 2:y1 - 2, x0 + 2:x1 - 2] == 255).all(), name     # D95: the white panel
     x0, y0, x1, y1 = ok_button.rect
-    assert (img[y1 - 6, x0 + 5:x0 + 20] == (200, 60, 200)).all()           # the hold-to-press progress on OK
+    assert (img[y1 - 6, x0 + 5:x0 + 20] == HIGHLIGHT).all()           # the hold-to-press progress on OK
     px0, py0, px1, py1 = ctl.panel_layout.rect
-    assert tuple(img[py0 + 300, px0 + 200]) == (250, 250, 250)              # the panel, whole
+    assert tuple(img[py0 + 300, px0 + 200]) == (255, 255, 255)              # the panel, whole (D95: white)
     ctl.update_pointer(0.6, None)
     ctl.press("ai")                                                          # closed: the bar ends at its own end
     img = r.render(ctl.canvas, ctl, ctl.toolbar, mode=HOVER, cursor=None)
@@ -874,7 +874,7 @@ def test_the_toolbar_is_typeset_once_per_state_and_shows_the_tool_in_use():
     ctl.update_pointer(0.5, ctl.toolbar.button("undo").centre)
     img = r.render(ctl.canvas, ctl, ctl.toolbar, mode=HOVER, cursor=None)
     x0, y0, x1, y1 = ctl.toolbar.button("undo").rect
-    assert (img[y1 - 6, x0 + 5:x0 + 20] == (200, 60, 200)).all()              # hold-to-press progress, each frame
+    assert (img[y1 - 6, x0 + 5:x0 + 20] == HIGHLIGHT).all()              # hold-to-press progress, each frame
 
 
 def test_the_notes_end_at_an_open_panel_and_the_page_label_is_a_pill():

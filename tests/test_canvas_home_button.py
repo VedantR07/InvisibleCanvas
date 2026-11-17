@@ -70,7 +70,7 @@ def test_home_is_drawn_only_when_shown():
     r = CanvasRenderer(SIZE)
     x0, y0, x1, y1 = c.home_button.rect
     shown = r.render(c.canvas, c, c.toolbar, mode="hover", cursor=None)
-    assert shown[(y0 + y1) // 2, x0 + 8].mean() < 100                           # the dark pill on the white canvas
+    assert (shown[y0 + 6:y1 - 6, x0 + 18:x1 - 10].min(axis=2) < 100).sum() > 40   # D95: its dark house and name
     c.press("pages")
     hidden = r.render(c.canvas, c, c.toolbar, mode="hover", cursor=None)
     assert (hidden[y0:y1, x0:x1] != shown[y0:y1, x0:x1]).any()

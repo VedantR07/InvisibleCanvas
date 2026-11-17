@@ -33,7 +33,15 @@ SELECT loop are kept in the page's own coordinates and drawn at the zoom, inside
 (typeset once per state, in the D71 look) with its hold-to-press progress, and a slim scroll bar along each side the
 page goes beyond the window. A page shown whole is drawn exactly as before.
 
-D74: the part of a document page chosen with SELECT, framed in magenta (at the zoom, inside the page's window).
+D74: the part of a document page chosen with SELECT, framed (at the zoom, inside the page's window).
+
+D95 (the user, 2026-11-18: "make the interface look visually good and not ai generated, use proper colour and stay
+with white"; the ink blue of AI Learning): the toolbar an off-white band under a hairline, its buttons flat, the one
+in use a light ink-blue tint with a thin ink-blue edge and its icon and label in ink blue; the selection, the loop and
+the hold-to-press progress ink blue (was magenta); the AI panel and the board panel typeset in Segoe UI (were
+OpenCV's Hershey capitals) as white cards with thin edges, sentence-case buttons, the action asked for tinted, the
+answer's labels in ink blue, each typeset once per state and copied over the frame; a notice a dark toast; the hint a
+white card; HOME white with a thin edge. The buttons' places and sizes are unchanged.
 """
 
 from __future__ import annotations
@@ -46,21 +54,28 @@ from ..interaction.engine import DRAW, HOVER
 from . import text as typeset
 from .lines import EDGE, EDGE_OFF, INK, LABEL, LABEL_OFF, PANEL_EDGE, PANEL_FILL, THUMB, TRACK, render_controls
 from .model import Canvas, Stroke
-from .panel import PAGE_LINES, answer_rows, wrap   # noqa: F401  (PAGE_LINES: D61, kept importable here)
+from .panel import PAGE_LINES, answer_rows, panel_font, row_step, text_width, wrap   # noqa: F401  (PAGE_LINES: D61)
 from .toolbar import COLOURS, WIDTHS, Toolbar
 
 BACKGROUND = 255
-TOOLBAR_BG = (255, 255, 255)          # D80 (the user's toolbar mockup): white, in a dark rounded frame
-HIGHLIGHT = (200, 60, 200)            # magenta: selection, pinch cursor, hold-to-press progress
-TOOL_SELECTED = (215, 120, 30)        # D80: blue (RGB 30, 120, 215), 3 px: the tool, colour and width in use
-SELECTED_FILL = (250, 230, 208)       # D80: light blue (RGB 208, 230, 250) inside a selected button
-TOOL_EDGE, TOOL_LABEL = (95, 80, 70), (80, 50, 30)           # D80: a button's edge (dark grey), label and icon (navy)
-BAR_EDGE = (60, 45, 35)               # D80: the frame round the toolbar and the separators between its groups
+# D95: AI Learning's palette (BGR): ink blue, its tint, near-black text, thin grey lines, an off-white bar
+ACCENT = (163, 79, 30)                # ink blue (RGB 30, 79, 163)
+ACCENT_TINT = (246, 230, 221)         # its tint (RGB 221, 230, 246)
+UI_TEXT, UI_MUTED, UI_OFF = (48, 34, 27), (116, 100, 91), (192, 181, 174)   # RGB 27, 34, 48 / 91, 100, 116 / 174, 181, 192
+UI_EDGE = (216, 206, 200)             # thin lines (RGB 200, 206, 216)
+TOAST = UI_TEXT                       # a notice: dark, white text
+TOOLBAR_BG = (249, 247, 246)          # D95: the toolbar band off-white (RGB 246, 247, 249) under a hairline (D80: white)
+HIGHLIGHT = ACCENT                    # D95 (was magenta): selection, loop, pinch cursor, hold-to-press progress
+TOOL_SELECTED = ACCENT                # D80 / D95: the edge of the tool, colour and width in use
+SELECTED_FILL = ACCENT_TINT           # D80 / D95: inside a selected button
+TOOL_EDGE, TOOL_LABEL = UI_EDGE, UI_TEXT                     # D95: a button's lines; its label and icon
+BAR_EDGE = UI_EDGE                    # D95: the hairline over the toolbar and the separators between its groups
 LABEL_FONT, LABEL_SIZE = "seguisb.ttf", 15                   # the toolbar's labels (smaller if one does not fit)
-PAGE_FILL, PAGE_TEXT = (236, 232, 228), (60, 38, 22)         # D71: the page label's pill (text navy, 20 px)
+UI_FONT, UI_SEMIBOLD = "segoeui.ttf", "seguisb.ttf"
+PAGE_FILL, PAGE_TEXT = (246, 242, 239), UI_TEXT              # D71 / D95: the page label's pill
 ERASER = (0, 140, 255)                # orange
-SELECTION_HALO = (245, 200, 245)      # light magenta behind selected strokes
-PANEL_TEXT, PANEL_MUTED, PANEL_ERROR = (30, 30, 30), (110, 110, 110), (40, 40, 200)
+SELECTION_HALO = (245, 224, 211)      # D95: light ink blue behind selected strokes (was light magenta)
+PANEL_TEXT, PANEL_MUTED, PANEL_ERROR = UI_TEXT, UI_MUTED, (24, 35, 180)      # D95; the error red RGB 180, 35, 24
 FONT = cv2.FONT_HERSHEY_SIMPLEX
 RING_RADIUS = 38                      # D50 ring cursor: just outside the light around the fingertip (D70: a
                                       # finger's half-width ~18 px + the 8-px margin, so the ring is kept)
@@ -77,7 +92,7 @@ VOICE_STATES = {"off": ("Starting...", (110, 110, 110)), "loading": ("Loading sp
                 "unavailable": ("Microphone unavailable", (40, 40, 200)), "error": ("Error", (40, 40, 200))}
 LIVE_VOICE = ("listening", "hearing", "writing", "silent")     # the microphone is open: loudness bar, PAUSE
 VOICE_TRACK, VOICE_LEVEL = (225, 220, 216), (40, 150, 40)
-HOME_FILL, HOME_EDGE, HOME_TEXT = (40, 24, 20), (84, 54, 46), (246, 239, 236)   # D88: AI Learning's (BGR)
+HOME_FILL, HOME_EDGE, HOME_TEXT = (255, 255, 255), UI_EDGE, UI_TEXT   # D88; D95: white, as AI Learning's HOME
 HOME_ICON = "\ue80f"                                                   # Segoe Fluent Icons: a house
 VOICE_TEXT = (80, 60, 50)              # the microphone line and reasons (wall test 1: the grey was faint)
 
@@ -185,6 +200,10 @@ class CanvasRenderer:
         self._view = None                              # D72: the cache's page view (None: wall coordinates)
         self._zoom: tuple | None = None                # D72: (state, the zoom bar typeset, its shape)
         self._voice: tuple | None = None               # D75: (state, the voice panel typeset, its shape)
+        self._ai: tuple | None = None                  # D95: (state, the AI panel typeset, its shape)
+        self._pages: tuple | None = None               # D95: (state, the board panel typeset, its shape)
+        self._note: tuple | None = None                # D95: (text, the notice typeset)
+        self._hinted: tuple | None = None              # D95: (text and room, the hint typeset)
 
     def _strokes(self, canvas: Canvas, under: np.ndarray | None = None, view=None) -> np.ndarray:
         if (self._cache is None or canvas is not self._canvas or canvas.version != self._version
@@ -287,20 +306,16 @@ class CanvasRenderer:
                           HIGHLIGHT, -1)
 
     def _toolbar_band(self, toolbar: Toolbar, controller) -> np.ndarray:
-        """D80 (the user's mockup, 2026-11-02): a white toolbar in a dark rounded frame, thin separators between the
-        groups; each tool and action a rounded button with its icon above its label (Segoe UI Semibold, one size for
-        all, the largest that fits); the colours as circles in one rounded box, the widths as line samples; the tool,
-        colour and width in use (PAGES and VOICE while their panels are open) light blue with a blue edge. The
-        buttons' places are unchanged (D71)."""
+        """D80 (the user's mockup): each tool and action its icon above its label (Segoe UI Semibold, one size for
+        all, the largest that fits); the colours as circles, the widths as line samples; separators between the
+        groups. D95: an off-white band under a hairline, the buttons flat; the tool, colour and width in use (PAGES
+        and VOICE while their panels are open) a light ink-blue tint with a thin ink-blue edge, icon and label in ink
+        blue. The buttons' places are unchanged (D71)."""
         w, h = self.size
         top = toolbar.top
         band = np.full((h - top, w, 3), TOOLBAR_BG, np.uint8)
+        cv2.line(band, (0, 0), (w - 1, 0), BAR_EDGE, 1)
         buttons = toolbar.buttons
-        ops = [("rrect", (buttons[0].rect[0] - 9, 3, buttons[-1].rect[2] + 8, h - top - 4), 16, TOOLBAR_BG, BAR_EDGE,
-                2)]
-        colours = [b.rect for b in buttons if b.kind == "colour"]
-        ops.append(("rrect", (colours[0][0] + 1, colours[0][1] - top + 3, colours[-1][2] - 2, colours[-1][3] - top - 4),
-                    12, TOOLBAR_BG, TOOL_EDGE, 2))
         labels = [b.name.capitalize() if b.name != "ai" else "AI" for b in buttons if b.kind not in ("colour", "width")]
         size, room = LABEL_SIZE, toolbar.button_w - 6
         while size > 10 and max(typeset.width(t, typeset.font(LABEL_FONT, size)) for t in labels) > room:
@@ -312,34 +327,35 @@ class CanvasRenderer:
                             or (b.kind == "board" and getattr(controller, "board_open", False))
                             or (b.kind == "voice" and getattr(controller, "voice_open", False)))    # D75
                    for b in buttons}
+        ops = []
         for b in buttons:
             if b.kind == "colour":
                 continue
             x0, y0, x1, y1 = b.rect
             y0, y1 = y0 - top, y1 - top
             on = current[b.name]
-            ops.append(("rrect", (x0, y0, x1 - 1, y1 - 1), 10, SELECTED_FILL if on else TOOLBAR_BG,
-                        TOOL_SELECTED if on else TOOL_EDGE, 3 if on else 2))
+            if on:
+                ops.append(("rrect", (x0, y0, x1 - 1, y1 - 1), 8, SELECTED_FILL, TOOL_SELECTED, 2))
             if b.kind != "width":
                 ops.append(("text", ((x0 + x1) / 2, y0 + 43), "AI" if b.name == "ai" else b.name.capitalize(), font,
-                            TOOL_LABEL, "mm"))
+                            TOOL_SELECTED if on else TOOL_LABEL, "mm"))
         typeset.draw(band, ops)
         for a, b in zip(buttons, buttons[1:]):                  # a separator between two groups
             if a.kind != b.kind and not (a.kind in ("board", "ai", "voice") and b.kind in ("ai", "voice")):
                 x = (a.rect[2] + b.rect[0]) // 2
-                cv2.line(band, (x, a.rect[1] - top + 2), (x, a.rect[3] - top - 2), BAR_EDGE, 2, cv2.LINE_AA)
+                cv2.line(band, (x, a.rect[1] - top + 8), (x, a.rect[3] - top - 8), BAR_EDGE, 1, cv2.LINE_AA)
         for b in buttons:
             x0, y0, x1, y1 = b.rect
             cx, cy = (x0 + x1) // 2, (y0 + y1) // 2 - top
             if b.kind == "colour":
                 cv2.circle(band, (cx, cy), 15, COLOURS[b.name], -1, cv2.LINE_AA)
                 if current[b.name]:
-                    cv2.circle(band, (cx, cy), 19, TOOL_SELECTED, 3, cv2.LINE_AA)
+                    cv2.circle(band, (cx, cy), 20, TOOL_SELECTED, 3, cv2.LINE_AA)
             elif b.kind == "width":
                 cv2.line(band, (x0 + 14, cy), (x1 - 15, cy), COLOURS[controller.colour], int(WIDTHS[b.name]),
                          cv2.LINE_AA)
             else:
-                toolbar_icon(band, b.name, cx, y0 - top + 20, TOOL_LABEL)
+                toolbar_icon(band, b.name, cx, y0 - top + 20, TOOL_SELECTED if current[b.name] else TOOL_LABEL)
         return band
 
     def _view_label(self, img: np.ndarray, label: str) -> None:
@@ -496,32 +512,57 @@ class CanvasRenderer:
                 cv2.line(img, (a, wy1 - 10), (b, wy1 - 10), THUMB, 6, cv2.LINE_AA)
 
     def _panel(self, img: np.ndarray, controller) -> None:
+        """The AI panel (D51, D61, D76). D95: typeset once per state (a new answer, page, second of thinking or typed
+        letter) and copied over the frame through its rounded shape; then the hold-to-press progress."""
         layout, panel = controller.panel_layout, controller.panel
         x0, y0, x1, y1 = layout.rect
-        cv2.rectangle(img, (x0, y0), (x1, y1), (250, 250, 250), -1)
-        cv2.rectangle(img, (x0, y0), (x1, y1), (150, 150, 150), 2)
-        title, scale = controller.ai_title(), 0.7                        # D61; D74: smaller if it would not fit
-        while scale > 0.5 and cv2.getTextSize(title, FONT, scale, 2)[0][0] > x1 - x0 - 28:
-            scale -= 0.05
-        cv2.putText(img, title, (x0 + 14, y0 + 32), FONT, scale, PANEL_TEXT, 2, cv2.LINE_AA)
+        state = panel["state"]
+        seconds = int(max(controller.now - panel.get("since", controller.now), 0.0)) if state == "thinking" else 0
+        source = panel.get("source", controller.ai_source())
+        key = (layout.rect, controller.ai_title(), state, panel.get("action"), panel.get("page", 0),
+               id(panel.get("answer")), panel.get("question", ""), panel.get("message", ""), seconds, source,
+               getattr(controller, "region", None) is not None)
+        if self._ai is None or self._ai[0] != key:
+            self._ai = (key, *self._panel_patch(controller, layout, panel, source, seconds))
+        _, patch, shape = self._ai
+        np.copyto(img[y0:y1, x0:x1], patch, where=shape[:, :, None])
         progress = controller.dwell_progress
+        if progress is not None:
+            b = next((b for b in layout.buttons + [layout.more] if b.name == progress[0]), None)
+            if b is not None:
+                bx0, by0, bx1, by1 = b.rect
+                cv2.rectangle(img, (bx0 + 4, by1 - 7), (bx0 + 4 + int((bx1 - bx0 - 8) * progress[1]), by1 - 3),
+                              HIGHLIGHT, -1)
+
+    @staticmethod
+    def _panel_patch(controller, layout, panel, source: str, seconds: int) -> tuple[np.ndarray, np.ndarray]:
+        """D95: the AI panel as a white card: its title, the actions (the one asked for tinted, in ink blue), then
+        the rows: a hint, the question being typed, the time thinking, an error in red, or the answer (its labels in
+        ink blue) page by page with MORE."""
+        x0, y0, x1, y1 = layout.rect
+        w, h = x1 - x0, y1 - y0
+        patch, shape = np.full((h, w, 3), 255, np.uint8), np.zeros((h, w, 3), np.uint8)
+
+        def local(r):
+            return r[0] - x0, r[1] - y0, r[2] - x0, r[3] - y0
+
+        title_font = typeset.font(UI_SEMIBOLD, 20)
+        ops = [("rrect", (0, 0, w - 1, h - 1), 10, (255, 255, 255), UI_EDGE, 2),
+               ("text", (14, 25), typeset.fit(controller.ai_title(), title_font, w - 28), title_font, UI_TEXT, "lm")]
+        label_font = typeset.font(UI_SEMIBOLD, 16)
+        current = f"ai:{panel.get('action')}"
+
+        def button(b, label, on=False):
+            bx0, by0, bx1, by1 = local(b.rect)
+            ops.append(("rrect", (bx0, by0, bx1 - 1, by1 - 1), 8, ACCENT_TINT if on else (255, 255, 255),
+                        ACCENT if on else UI_EDGE, 2))
+            ops.append(("text", ((bx0 + bx1) / 2, (by0 + by1) / 2), label, label_font, ACCENT if on else UI_TEXT, "mm"))
+
         for b in layout.buttons:
-            bx0, by0, bx1, by1 = b.rect
-            current = b.name == f"ai:{panel.get('action')}"
-            cv2.rectangle(img, (bx0, by0), (bx1 - 1, by1 - 1), (255, 255, 255), -1)
-            cv2.rectangle(img, (bx0, by0), (bx1 - 1, by1 - 1), HIGHLIGHT if current else (160, 160, 160),
-                          3 if current else 1)
-            label = b.name[3:].upper()
-            (tw, th), _ = cv2.getTextSize(label, FONT, 0.55, 2)
-            cv2.putText(img, label, ((bx0 + bx1 - tw) // 2, (by0 + by1 + th) // 2), FONT, 0.55, (60, 60, 60), 2,
-                        cv2.LINE_AA)
-            if progress is not None and progress[0] == b.name:
-                cv2.rectangle(img, (bx0, by1 - 9), (bx0 + int((bx1 - bx0) * progress[1]), by1 - 1), HIGHLIGHT, -1)
-        left, right, y = layout.text_left, layout.text_right, layout.text_top
+            button(b, b.name[3:].capitalize(), b.name == current)
+        left, right = layout.text_left - x0, layout.text_right - x0
         width = right - left
         state = panel["state"]
-        rows: list[tuple[str, float, tuple, int]] = []
-        source = panel.get("source", controller.ai_source())
         document = source == "document"
         if state == "menu":
             text = ("Choose what the AI should do with the selected part." if getattr(controller, "region", None)
@@ -534,61 +575,65 @@ class CanvasRenderer:
             rows += [("", 0.3, PANEL_TEXT, 1)]
             rows += [(line, 0.62, PANEL_TEXT, 2) for line in wrap(panel["question"] + "_", width, 0.62, 2)]
         elif state == "thinking":
-            seconds = max(controller.now - panel.get("since", controller.now), 0.0)
-            rows = [(f"The AI is reading... {seconds:.0f} s", 0.65, PANEL_TEXT, 2)]
+            rows = [(f"The AI is reading... {seconds} s", 0.65, PANEL_TEXT, 2)]
         elif state == "error":
             rows = [(line, 0.6, PANEL_ERROR, 2) for line in wrap(panel.get("message", "Error."), width, 0.6, 2)]
         else:
             # D76: the rows composed in panel.py (shared with MORE), shown page by page
-            every = answer_rows(panel["answer"], panel["action"], panel.get("question", ""), width, document)
+            every = answer_rows(panel["answer"], panel["action"], panel.get("question", ""), layout.text_right
+                                - layout.text_left, document)
             starts = layout.answer_pages(every)
             page = panel.get("page", 0) % len(starts)
             end = starts[page + 1] if page + 1 < len(starts) else len(every)
-            rows = [(line, scale, PANEL_TEXT, thick) for line, scale, _, thick in every[starts[page]:end]]
+            rows = [(line, scale, ACCENT if kind == "head" else PANEL_TEXT, thick)
+                    for line, scale, kind, thick in every[starts[page]:end]]
             if len(starts) > 1:                                         # MORE, with where the answer is
-                self._panel_button(img, layout.more, f"MORE {page + 1}/{len(starts)}", controller)
-        for k, (line, scale, colour, thick) in enumerate(rows):
-            step = int(34 * scale) + 6
-            if y + step > y1 - 8:                                   # no room left: mark the cut
-                cv2.putText(img, "...", (left, y1 - 12), FONT, 0.6, PANEL_MUTED, 2, cv2.LINE_AA)
+                button(layout.more, f"More {page + 1}/{len(starts)}")
+        y = layout.text_top - y0
+        for line, scale, colour, thick in rows:
+            step = row_step(scale)
+            if y + step > h - 8:                                        # no room left: mark the cut
+                ops.append(("text", (left, h - 12), "...", panel_font(0.6, 2), PANEL_MUTED, "ls"))
                 break
             y += step
-            cv2.putText(img, line, (left, y), FONT, scale, colour, thick, cv2.LINE_AA)
-
-    @staticmethod
-    def _panel_button(img: np.ndarray, button, label: str, controller) -> None:
-        """D76: a button of the AI panel drawn as the others (MORE), with its hold-to-press progress."""
-        bx0, by0, bx1, by1 = button.rect
-        cv2.rectangle(img, (bx0, by0), (bx1 - 1, by1 - 1), (255, 255, 255), -1)
-        cv2.rectangle(img, (bx0, by0), (bx1 - 1, by1 - 1), (160, 160, 160), 1)
-        (tw, th), _ = cv2.getTextSize(label, FONT, 0.55, 2)
-        cv2.putText(img, label, ((bx0 + bx1 - tw) // 2, (by0 + by1 + th) // 2), FONT, 0.55, (60, 60, 60), 2,
-                    cv2.LINE_AA)
-        progress = controller.dwell_progress
-        if progress is not None and progress[0] == button.name:
-            cv2.rectangle(img, (bx0, by1 - 9), (bx0 + int((bx1 - bx0) * progress[1]), by1 - 1), HIGHLIGHT, -1)
+            if line:
+                ops.append(("text", (left, y), line, panel_font(scale, thick), colour, "ls"))
+        typeset.draw(patch, ops)
+        typeset.draw(shape, [("rrect", (0, 0, w - 1, h - 1), 10, (255, 255, 255), None)])
+        return patch, shape[:, :, 0] > 127
 
     def _board_panel(self, img: np.ndarray, controller) -> None:
-        """D59: the page label and the page buttons; a button that cannot act now (first / last page) is grey."""
+        """D59: the page label and the page buttons; a button that cannot act now (first / last page) is grey. D95:
+        typeset once per state as a white card and copied over the frame; then the hold-to-press progress."""
         layout = controller.board_layout
         x0, y0, x1, y1 = layout.rect
-        cv2.rectangle(img, (x0, y0), (x1, y1), (250, 250, 250), -1)
-        cv2.rectangle(img, (x0, y0), (x1, y1), (150, 150, 150), 2)
         doc = controller.view == "doc" and controller.reference is not None
         title = controller.reference.label() if doc else controller.board.label()
-        cv2.putText(img, title, (layout.text_left, layout.text_baseline), FONT, 0.7, PANEL_TEXT, 2, cv2.LINE_AA)
+        buttons = tuple((b.name, controller.board_label(b.name), controller.board_enabled(b.name)) for b in layout.buttons)
+        key = (layout.rect, title, buttons)
+        if self._pages is None or self._pages[0] != key:
+            w, h = x1 - x0, y1 - y0
+            patch, shape = np.full((h, w, 3), 255, np.uint8), np.zeros((h, w, 3), np.uint8)
+            title_font, label_font = typeset.font(UI_SEMIBOLD, 20), typeset.font(UI_SEMIBOLD, 16)
+            ops = [("rrect", (0, 0, w - 1, h - 1), 10, (255, 255, 255), UI_EDGE, 2),
+                   ("text", (layout.text_left - x0, layout.text_baseline - y0), typeset.fit(title, title_font, w - 28),
+                    title_font, UI_TEXT, "ls")]
+            for b, (_, label, enabled) in zip(layout.buttons, buttons):
+                bx0, by0, bx1, by1 = b.rect[0] - x0, b.rect[1] - y0, b.rect[2] - x0, b.rect[3] - y0
+                ops.append(("rrect", (bx0, by0, bx1 - 1, by1 - 1), 8, (255, 255, 255), UI_EDGE, 2))
+                ops.append(("text", ((bx0 + bx1) / 2, (by0 + by1) / 2), label, label_font,
+                            UI_TEXT if enabled else UI_OFF, "mm"))
+            typeset.draw(patch, ops)
+            typeset.draw(shape, [("rrect", (0, 0, w - 1, h - 1), 10, (255, 255, 255), None)])
+            self._pages = (key, patch, shape[:, :, 0] > 127)
+        _, patch, shape = self._pages
+        np.copyto(img[y0:y1, x0:x1], patch, where=shape[:, :, None])
         progress = controller.dwell_progress
         for b in layout.buttons:
-            bx0, by0, bx1, by1 = b.rect
-            enabled = controller.board_enabled(b.name)
-            cv2.rectangle(img, (bx0, by0), (bx1 - 1, by1 - 1), (255, 255, 255), -1)
-            cv2.rectangle(img, (bx0, by0), (bx1 - 1, by1 - 1), (160, 160, 160) if enabled else (215, 215, 215), 1)
-            label = controller.board_label(b.name)
-            (tw, th), _ = cv2.getTextSize(label, FONT, 0.55, 2)
-            cv2.putText(img, label, ((bx0 + bx1 - tw) // 2, (by0 + by1 + th) // 2), FONT, 0.55,
-                        (60, 60, 60) if enabled else (190, 190, 190), 2, cv2.LINE_AA)
-            if enabled and progress is not None and progress[0] == b.name:
-                cv2.rectangle(img, (bx0, by1 - 9), (bx0 + int((bx1 - bx0) * progress[1]), by1 - 1), HIGHLIGHT, -1)
+            if progress is not None and progress[0] == b.name and controller.board_enabled(b.name):
+                bx0, by0, bx1, by1 = b.rect
+                cv2.rectangle(img, (bx0 + 4, by1 - 7), (bx0 + 4 + int((bx1 - bx0 - 8) * progress[1]), by1 - 3),
+                              HIGHLIGHT, -1)
 
     def _lines_controls(self, img: np.ndarray, controller) -> None:
         """D62 / D64: DONE, the scroll track with SCROLL UP / DOWN and the review bar, typeset once and cached
@@ -602,29 +647,34 @@ class CanvasRenderer:
             cv2.rectangle(img, (x0 + 4, y1 - 7), (x0 + 4 + int((x1 - x0 - 8) * progress[1]), y1 - 3), HIGHLIGHT, -1)
 
     def _notice(self, img: np.ndarray, text: str) -> None:
-        """D60: a message box at the top centre (wrapped to two lines at most), framed red."""
-        lines = wrap(text, 760, 0.65, 2)[:2]
-        sizes = [cv2.getTextSize(line, FONT, 0.65, 2)[0] for line in lines]
-        w = max(sz[0] for sz in sizes) + 32
-        step = max(sz[1] for sz in sizes) + 14
-        x0, y0 = (self.size[0] - w) // 2, 60
-        cv2.rectangle(img, (x0, y0), (x0 + w, y0 + step * len(lines) + 16), (255, 255, 255), -1)
-        cv2.rectangle(img, (x0, y0), (x0 + w, y0 + step * len(lines) + 16), PANEL_ERROR, 2)
-        for k, line in enumerate(lines):
-            cv2.putText(img, line, (x0 + 16, y0 + 8 + step * (k + 1) - 4), FONT, 0.65, (30, 30, 30), 2, cv2.LINE_AA)
+        """D60: a message at the top centre (wrapped to two lines at most). D95: a dark toast with white text,
+        typeset once per message."""
+        if self._note is None or self._note[0] != text:
+            lines = wrap(text, 760, 0.6, 2)[:2]
+            f = panel_font(0.6, 2)
+            w = int(max(typeset.width(line, f) for line in lines)) + 36
+            h = 28 * len(lines) + 20
+            patch, shape = np.zeros((h, w, 3), np.uint8), np.zeros((h, w, 3), np.uint8)
+            typeset.draw(patch, [("rrect", (0, 0, w - 1, h - 1), 8, TOAST, None)]
+                         + [("text", (18, 24 + 28 * k), line, f, (255, 255, 255), "lm") for k, line in enumerate(lines)])
+            typeset.draw(shape, [("rrect", (0, 0, w - 1, h - 1), 8, (255, 255, 255), None)])
+            self._note = (text, patch, shape[:, :, 0] > 127)
+        _, patch, shape = self._note
+        x0, y0 = (self.size[0] - patch.shape[1]) // 2, 60
+        np.copyto(img[y0:y0 + patch.shape[0], x0:x0 + patch.shape[1]], patch, where=shape[:, :, None])
 
     def _home_button(self, img: np.ndarray, controller) -> None:
-        """D88: HOME, a dark pill with a house and its name, as AI Learning's HOME (same icon, colours and type).
-        Typeset once (D71) and copied in through its rounded shape each frame."""
+        """D88: HOME with a house and its name, as AI Learning's Home (same icon and type); D95: white with a thin
+        edge. Typeset once (D71) and copied in through its rounded shape each frame."""
         x0, y0, x1, y1 = controller.home_button.rect
         cached = getattr(self, "_home_cache", None)
         if cached is None or cached[0] != (x0, y0, x1, y1):
             w, h = x1 - x0, y1 - y0
             pill, shape = np.zeros((h, w, 3), np.uint8), np.zeros((h, w, 3), np.uint8)
-            typeset.draw(shape, [("rrect", (0, 0, w - 1, h - 1), 12, (255, 255, 255), None)])
-            typeset.draw(pill, [("rrect", (0, 0, w - 1, h - 1), 12, HOME_FILL, HOME_EDGE),
+            typeset.draw(shape, [("rrect", (0, 0, w - 1, h - 1), 8, (255, 255, 255), None)])
+            typeset.draw(pill, [("rrect", (0, 0, w - 1, h - 1), 8, HOME_FILL, HOME_EDGE, 2),
                                 ("text", (30, h // 2), HOME_ICON, typeset.font("SegoeIcons.ttf", 20), HOME_TEXT, "mm"),
-                                ("text", (52, h // 2), "HOME", typeset.font("seguisb.ttf", 15), HOME_TEXT, "lm")])
+                                ("text", (52, h // 2), "Home", typeset.font("seguisb.ttf", 17), HOME_TEXT, "lm")])
             cached = self._home_cache = ((x0, y0, x1, y1), pill, shape[:, :, 0] > 127)
         _, pill, inside = cached
         region = img[y0:y1, x0:x1]
@@ -635,22 +685,28 @@ class CanvasRenderer:
                      cv2.LINE_AA)
 
     def _hint(self, img: np.ndarray, controller) -> None:
-        """D56: why nothing is drawn, at the top of the canvas (left of the AI panel when it is open)."""
+        """D56: why nothing is drawn, at the top of the canvas (left of the AI panel when it is open). D95: a white
+        card with a thin edge, typeset once per hint."""
         right = self.size[0]
         if getattr(controller, "panel", None) is not None and controller.panel_layout is not None:
             right = controller.panel_layout.rect[0]
         hint = BLOCKED_HINT
         if getattr(controller, "blocked", None) == "zone":
             hint = ZONE_ERASE_HINT if getattr(controller, "tool", "") == "eraser" else ZONE_HINT
-        scale = 0.7
-        (tw, th), _ = cv2.getTextSize(hint, FONT, scale, 2)
-        if tw + 40 > right:
-            scale *= (right - 40) / (tw + 40)
-            (tw, th), _ = cv2.getTextSize(hint, FONT, scale, 2)
-        x0 = max((right - tw) // 2 - 16, 0)
-        cv2.rectangle(img, (x0, 8), (x0 + tw + 32, 8 + th + 24), (255, 255, 255), -1)
-        cv2.rectangle(img, (x0, 8), (x0 + tw + 32, 8 + th + 24), BLOCKED, 2)
-        cv2.putText(img, hint, (x0 + 16, 8 + 12 + th), FONT, scale, (40, 40, 40), 2, cv2.LINE_AA)
+        if self._hinted is None or self._hinted[0] != (hint, right):
+            size = 22
+            while size > 12 and typeset.width(hint, typeset.font(UI_SEMIBOLD, size)) + 40 > right:
+                size -= 1
+            f = typeset.font(UI_SEMIBOLD, size)
+            w, h = int(typeset.width(hint, f)) + 32, size + 24
+            patch, shape = np.zeros((h, w, 3), np.uint8), np.zeros((h, w, 3), np.uint8)
+            typeset.draw(patch, [("rrect", (0, 0, w - 1, h - 1), 8, (255, 255, 255), UI_EDGE, 2),
+                                 ("text", (16, h // 2), hint, f, UI_TEXT, "lm")])
+            typeset.draw(shape, [("rrect", (0, 0, w - 1, h - 1), 8, (255, 255, 255), None)])
+            self._hinted = ((hint, right), patch, shape[:, :, 0] > 127)
+        _, patch, shape = self._hinted
+        x0 = max((right - patch.shape[1]) // 2, 0)
+        np.copyto(img[8:8 + patch.shape[0], x0:x0 + patch.shape[1]], patch, where=shape[:, :, None])
 
     @staticmethod
     def _blocked_cursor(img: np.ndarray, cursor, radius: int) -> None:

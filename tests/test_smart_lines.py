@@ -69,15 +69,6 @@ def drawn_texts(monkeypatch, fn):
     return texts
 
 
-def put_texts(monkeypatch, module, fn):
-    """The texts drawn with OpenCV's putText in `module` while `fn` runs (the toolbar, hints and panels)."""
-    texts, real = [], cv2.putText
-    monkeypatch.setattr(module.cv2, "putText", lambda img, text, *a, **k: (texts.append(text), real(img, text, *a, **k))[1])
-    fn()
-    monkeypatch.setattr(module.cv2, "putText", real)
-    return texts
-
-
 # -- layout and configuration -------------------------------------------------------------------------------------
 
 def test_the_layout_fits_the_canvas_next_to_the_panels_and_matches_the_config():
@@ -313,9 +304,8 @@ def test_rendering_with_and_without_smart_lines(monkeypatch):
     assert (img[zy0:zy0 + 2, zx0 + 2:zx0 + 20] == 255).all()                # no corner guides
     ctl.press("lines")
     stroke(ctl, [(300, 150), (320, 150)], end=False)                        # refused outside the zone
-    texts = put_texts(monkeypatch, __import__("invisible_canvas.canvas.render", fromlist=["cv2"]),
-                      lambda: r.render(ctl.canvas, ctl, ctl.toolbar, mode=DRAW, cursor=(320, 150)))
-    assert ZONE_HINT in texts
+    texts = drawn_texts(monkeypatch, lambda: r.render(ctl.canvas, ctl, ctl.toolbar, mode=DRAW, cursor=(320, 150)))
+    assert ZONE_HINT in texts                                               # D95: the hint is typeset
 
 
 def test_a_line_stroke_that_reaches_complete_line_ends_there():

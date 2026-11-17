@@ -129,11 +129,11 @@ def test_switching_between_the_document_and_the_whiteboard_keeps_both(tmp_path):
     stroke(ctl, [(100, 300), (300, 300)])
     ctl.set_reference(ref)
     ctl.press("board:next")                               # PDF page 2
-    assert ctl.board_label("board:prev") == "< DOC" and ctl.board_label("board:view") == "SHOW BOARD"
+    assert ctl.board_label("board:prev") == "< Doc" and ctl.board_label("board:view") == "Show board"
     assert not ctl.board_enabled("board:add")             # no new whiteboard page from the document view
     ctl.press("board:view")                               # back to the whiteboard
     assert ctl.view == "board" and ctl.board.current == 1 and len(ctl.canvas.strokes) == 1
-    assert ctl.board_label("board:view") == "SHOW DOC" and ctl.background is None
+    assert ctl.board_label("board:view") == "Show doc" and ctl.background is None
     ctl.press("board:view")                               # and to the document, where it was
     assert ctl.view == "doc" and ref.current == 1 and ctl.background is not None
     ctl.press("board:closedoc")

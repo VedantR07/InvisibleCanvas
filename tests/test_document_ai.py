@@ -16,7 +16,8 @@ from invisible_canvas.ai.client import ACTIONS, DOCUMENT_ACTIONS, SYSTEM, SYSTEM
 from invisible_canvas.ai.local import LocalAssistant, build_local_request
 from invisible_canvas.ai.worker import AIWorker
 from invisible_canvas.canvas.model import Canvas
-from invisible_canvas.canvas.panel import PANEL_ACTIONS, QUESTION_MAX, AIPanel, clip_lines, wrap
+from invisible_canvas.canvas import text as typeset
+from invisible_canvas.canvas.panel import PANEL_ACTIONS, QUESTION_MAX, AIPanel, clip_lines, text_width, wrap
 from invisible_canvas.canvas.reference import Reference, ReferenceError
 from invisible_canvas.canvas.render import ASK_PROMPT, CanvasRenderer
 from invisible_canvas.canvas.selection import png_bytes
@@ -49,10 +50,12 @@ def type_text(ctl, text):
 
 
 def shown_texts(ctl, monkeypatch):
-    texts, real = [], cv2.putText
-    monkeypatch.setattr(cv2, "putText", lambda img, text, *a, **k: (texts.append(text), real(img, text, *a, **k))[1])
+    """The texts the frame shows (D95: the panels are typeset in Segoe UI)."""
+    texts, real = [], typeset.draw
+    monkeypatch.setattr(typeset, "draw", lambda img, ops: (texts.extend(op[2] for op in ops if op[0] == "text"),
+                                                          real(img, ops))[1])
     CanvasRenderer(SIZE).render(ctl.canvas, ctl, ctl.toolbar, mode=HOVER, cursor=None)
-    monkeypatch.setattr(cv2, "putText", real)
+    monkeypatch.setattr(typeset, "draw", real)
     return texts
 
 
@@ -153,9 +156,10 @@ def test_the_panel_shows_a_page_answer_readably(tmp_path, monkeypatch):
     page = "Photosynthesis " + "Plants make their own food using light energy. " * 6        # a page copied out
     ctl.ai_answer(AIAnswer("summarize", ok=True, transcription=page, result="Plants make food from light."))
     texts = shown_texts(ctl, monkeypatch)
-    assert "AI on PDF page 1 of 3" in texts and "PAGE:" in texts and "READ:" not in texts and "SUMMARIZE:" in texts
+    assert "AI on PDF page 1 of 3" in texts and "Page" in texts and "Read" not in texts and "Summarize" in texts
     assert "Plants make food from light." in " ".join(texts)
-    page_lines = [t for t in texts[texts.index("PAGE:") + 1:texts.index("SUMMARIZE:")] if t]   # not the spacer
+    after = texts.index("Page")
+    page_lines = [t for t in texts[after + 1:texts.index("Summarize", after)] if t]          # not the spacer
     assert len(page_lines) == 2 and page_lines[-1].endswith(" ...")                    # at most two lines
 
 
@@ -169,7 +173,7 @@ def test_an_answer_says_what_was_read_even_if_a_document_opened_meanwhile(tmp_pa
     assert ctl.ai_title() == "AI on the whole canvas"
     ctl.ai_answer(AIAnswer("explain", ok=True, transcription="hello", result="A greeting."))
     texts = shown_texts(ctl, monkeypatch)
-    assert "AI on the whole canvas" in texts and "READ:" in texts and "PAGE:" not in texts
+    assert "AI on the whole canvas" in texts and "Read" in texts and "Page" not in texts
     ctl.press("ai:close")
     ctl.press("ai")                                                                # a new request: the page
     assert ctl.ai_title() == "AI on PDF page 1 of 3"
@@ -227,7 +231,7 @@ def test_ask_takes_a_typed_question_shown_live_and_sends_it_with_enter(tmp_path,
     assert not ctl.typing and ctl.panel["state"] == "thinking"
     ctl.ai_answer(AIAnswer("ask", ok=True, transcription="Red page", result="Oxygen."))
     texts = shown_texts(ctl, monkeypatch)
-    assert "ASK: What gas?" in texts and "Oxygen." in texts
+    assert "Ask: What gas?" in texts and "Oxygen." in texts                  # D95: sentence case
 
 
 def test_escape_cancels_the_question_and_empty_or_long_questions_are_handled(tmp_path):
@@ -290,7 +294,7 @@ def test_clip_lines_keeps_at_most_n_lines_and_marks_the_cut():
     lines = wrap("word " * 80, 300, 0.62)
     clipped = clip_lines(lines, 2, 300, 0.62)
     assert len(clipped) == 2 and clipped[-1].endswith(" ...")
-    assert cv2.getTextSize(clipped[-1], cv2.FONT_HERSHEY_SIMPLEX, 0.62, 1)[0][0] <= 300
+    assert text_width(clipped[-1], 0.62) <= 300                           # D95: in the panel font
     assert clip_lines(lines[:2], 2, 300, 0.62) == lines[:2]
 
 
