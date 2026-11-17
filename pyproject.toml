@@ -33,6 +33,11 @@ dev = [
 ai = [
     "anthropic>=2.2,<3",
 ]
+# D93 (user, 2026-11-18): Google Gemini first, the local model (Ollama) when Gemini cannot answer. Google's official
+# SDK; free with a key from a Google project without billing (the free tier). Without it the local model answers.
+gemini = [
+    "google-genai>=3.4,<4",
+]
 # D75 voice writing (brain.md section 9.19): speech to text on this laptop, free and offline (MIT). The model folder
 # (models/whisper/base.en) is downloaded separately. sounddevice (the microphone) already comes with MediaPipe.
 voice = [

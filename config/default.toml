@@ -90,6 +90,14 @@ fallbacks = true           # server-side refusal fallbacks
 # D79: facts about this class the AI must use (the local model guessed the college "in Chennai, Tamil Nadu"); one
 # sentence each, given with every request. Edit freely.
 facts = ["Shri Shankaracharya Institute of Professional Management and Technology (SSIPMT) is in Raipur, Chhattisgarh, India."]
+# D93 (user): Google Gemini first (the free tier: no charge while the Google project has no billing), the local model
+# above when Gemini cannot answer (no internet, quota, a bad key, a timeout). "auto" (default) | "gemini" | "ollama".
+# The key goes ONLY in the environment or in .env (GEMINI_API_KEY=...; .env is git-ignored), never in this file.
+# AI_PROVIDER / GEMINI_MODEL / OLLAMA_MODEL / OLLAMA_BASE_URL there override the values here.
+provider = "auto"
+gemini_model = "gemini-3.8-flash"   # checked on Google's model list 2026-11-18: stable, reads images
+gemini_timeout_s = 30.0
+gemini_thinking = "low"
 
 [smart_lines]
 # D62 (brain.md section 9.15): Smart Lines, the LINES tool. Projector px on the 1280 x 720 canvas, above the toolbar

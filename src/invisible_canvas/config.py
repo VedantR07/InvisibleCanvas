@@ -85,6 +85,13 @@ class AIConfig:
     timeout_s: float
     fallbacks: bool                # server-side refusal fallbacks ("default", beta server-side-fallback-2026-07-01)
     facts: list = dataclasses.field(default_factory=list)   # D79: the teacher's facts given with every AI request
+    # D93 (user): Gemini first, the local model when Gemini cannot answer. "auto" | "gemini" (only) | "ollama" (only);
+    # AI_PROVIDER, GEMINI_MODEL, OLLAMA_MODEL, OLLAMA_BASE_URL in the environment or .env override these; the key
+    # (GEMINI_API_KEY) is read only from there
+    provider: str = "auto"
+    gemini_model: str = "gemini-3.8-flash"
+    gemini_timeout_s: float = 30.0
+    gemini_thinking: str = "low"   # minimal | low | medium | high (more: slower, sometimes better)
 
 
 @dataclass(frozen=True)
@@ -217,6 +224,12 @@ def _check(config: Config) -> None:
         raise ConfigError(f"[ai] effort must be one of {', '.join(AI_EFFORTS)}")
     if not ai.model.strip():
         raise ConfigError("[ai] model must not be empty")
+    if ai.provider not in ("auto", "gemini", "ollama"):
+        raise ConfigError('[ai] provider must be "auto", "gemini" or "ollama"')
+    if ai.gemini_thinking not in ("minimal", "low", "medium", "high") or not ai.gemini_model.strip():
+        raise ConfigError("[ai] gemini_thinking must be minimal / low / medium / high and gemini_model not empty")
+    if not 2.0 <= ai.gemini_timeout_s <= 300.0:
+        raise ConfigError("[ai] gemini_timeout_s must be 2-300 s")
     lines = config.smart_lines
     for name in ("zone", "notes"):
         rect = getattr(lines, name)
