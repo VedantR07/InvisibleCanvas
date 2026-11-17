@@ -58,6 +58,27 @@ def weather_kind(code: int) -> str:
     return "cloudy"
 
 
+GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"   # D96: Open-Meteo's free place search, no key
+
+
+def geocode(name: str, opener=urllib.request.urlopen) -> dict | None:
+    """D96 (Settings: the place typed on the laptop): {"name", "label", "latitude", "longitude"} of the best match,
+    or None (not found, no internet). Only the typed name is sent."""
+    query = urllib.parse.urlencode({"name": name.strip(), "count": 1, "language": "en", "format": "json"})
+    try:
+        with opener(urllib.request.Request(f"{GEOCODE_URL}?{query}", headers={"User-Agent": "InvisibleCanvas"}),
+                    timeout=TIMEOUT_S) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        r = (data.get("results") or [None])[0]
+        if not r:
+            return None
+        label = ", ".join(str(x) for x in (r.get("name"), r.get("admin1"), r.get("country")) if x)
+        return {"name": str(r["name"]), "label": label, "latitude": float(r["latitude"]),
+                "longitude": float(r["longitude"])}
+    except Exception:
+        return None
+
+
 class WeatherFeed:
     """Asks in a background thread; `latest` is the newest Weather or None."""
 

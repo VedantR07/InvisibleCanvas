@@ -29,6 +29,13 @@ DWELL_S = 1.0
 CLEAR_DWELL_S = 2.0
 
 
+def set_dwell(seconds: float) -> None:
+    """D96 (Settings: "Hold to press a button"): how long the cursor must rest on a button, for every app from now on
+    (read when a hold is timed, or when an app lays its buttons out); CLEAR keeps CLEAR_DWELL_S."""
+    global DWELL_S
+    DWELL_S = float(seconds)
+
+
 @dataclass(frozen=True)
 class Button:
     name: str                     # "black", "thin", "undo", ...

@@ -126,7 +126,8 @@ def test_a_wallpaper_is_chosen_from_the_thumbnails_and_pages_appear_with_many_pi
 
 def test_the_laptop_keys_and_the_hold_progress(tmp_path):
     s = screen(tmp_path)
-    assert s.key(9) is None and s.section == "wallpaper" and s.key(9) is None and s.section == "appearance"
+    seen = [s.section] + [s.key(9) or s.section for _ in range(6)]
+    assert seen == ["appearance", "wallpaper", "ai", "homescreen", "drawing", "system", "appearance"]   # Tab
     assert s.key(27) == "home"
     still = s.frame(cursor=centre(s, "theme:dark"))
     held = s.frame(cursor=centre(s, "theme:dark"), held="theme:dark", progress=0.5)
@@ -248,3 +249,150 @@ def test_the_apps_take_the_theme_chosen_in_settings(tmp_path):
     theme.use(store.load(store.path_for(".")).theme)
     cr.use_theme(store.load(store.path_for(".")).theme)
     assert theme.CURRENT == "dark" and cr.THEME == "dark"
+
+
+
+# -- stage 3: AI, home screen, drawing, system ------------------------------------------------------------------------
+
+def test_the_new_settings_are_checked_when_read(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text(json.dumps({"ai_provider": "groq", "ai_documents": True, "weather": False, "clock_24h": False,
+                                "place": {"name": "Bhopal", "latitude": 23.25, "longitude": 77.41},
+                                "pen_colour": "red", "pen_width": "thick", "dwell_s": 0.8}), encoding="utf-8")
+    s = store.load(path)
+    assert (s.ai_provider, s.ai_documents, s.weather, s.clock_24h, s.place["name"], s.pen_colour, s.pen_width,
+            s.dwell_s) == ("groq", True, False, False, "Bhopal", "red", "thick", 0.8)
+    path.write_text(json.dumps({"ai_provider": "claude", "ai_documents": "yes", "place": {"name": "X", "latitude": 400,
+                                "longitude": 0}, "pen_colour": "pink", "dwell_s": 0.1, "clock_24h": 1}), encoding="utf-8")
+    assert store.load(path) == store.Settings()                                    # every bad value ignored
+
+
+def test_the_ai_choices_win_over_env_and_an_unchosen_one_shows_what_env_decides(tmp_path):
+    from invisible_canvas.ai.env import EnvSettings
+    from invisible_canvas.ai.provider import AIProvider, shared_provider
+    from invisible_canvas.config import load_config
+    s = screen(tmp_path, effective={"ai_provider": "auto", "ai_documents": False, "keys": {"Gemini": True,
+                                                                                          "Groq": False}})
+    s.press("nav:ai")
+    assert s.value("ai_provider") == "auto" and s.settings.ai_provider == ""          # as .env says, not chosen
+    s.press("opt:ai_provider:2")
+    s.press("opt:ai_documents:1")
+    chosen = store.load(tmp_path / "settings.json")
+    assert chosen.ai_provider == "groq" and chosen.ai_documents is True
+    cfg = load_config().ai
+    env = EnvSettings(tmp_path, environ={"AI_PROVIDER": "ollama", "GEMINI_DOCUMENTS": "false"})
+    p = AIProvider(cfg, env=env, settings=chosen)
+    assert p.mode == "groq" and p.send_documents is True                           # Settings over .env
+    assert AIProvider(cfg, env=env).mode == "ollama"                               # without Settings: .env
+    store.save(store.path_for("."), store.Settings(ai_provider="gemini"))
+    first = shared_provider(cfg, ".")
+    assert first.mode == "gemini" and shared_provider(cfg, ".") is first
+    store.save(store.path_for("."), store.Settings(ai_provider="ollama"))
+    assert shared_provider(cfg, ".").mode == "ollama"                              # a new choice: a new provider
+    assert s.frame().shape == (720, 1280, 3)
+
+
+def test_the_place_is_typed_on_the_laptop_and_looked_up(tmp_path):
+    asked = []
+
+    def geocode(name):
+        asked.append(name)
+        if name.lower() != "bhopal":
+            return None
+        return {"name": "Bhopal", "label": "Bhopal, Madhya Pradesh, India", "latitude": 23.2599, "longitude": 77.4126}
+
+    s = screen(tmp_path, effective={"place": "Raipur", "weather": True}, geocode=geocode)
+    s.press("nav:homescreen")
+    assert "place:edit" in [t.name for t in s.targets()]
+    s.press("place:edit")
+    for ch in "Bhopaa":
+        s.key(ord(ch))
+    s.key(8)
+    s.key(ord("l"))
+    assert s.typing and s.typed == "Bhopal" and s.key(27) is None and not s.typing   # Esc only cancels the typing
+    s.press("place:edit")
+    for ch in "Bhopal":
+        s.key(ord(ch))
+    s.key(13)
+    assert asked == ["Bhopal"] and s.message.startswith("Found: Bhopal, Madhya Pradesh")
+    assert store.load(tmp_path / "settings.json").place == {"name": "Bhopal", "latitude": 23.2599, "longitude": 77.4126}
+    s.press("place:edit")
+    for ch in "Nowhereville":
+        s.key(ord(ch))
+    s.key(13)
+    assert "was not found" in s.message and store.load(tmp_path / "settings.json").place["name"] == "Bhopal"
+    s.press("opt:weather:1")
+    s.press("opt:clock_24h:1")
+    chosen = store.load(tmp_path / "settings.json")
+    assert chosen.weather is False and chosen.clock_24h is False
+    from invisible_canvas.config import load_config
+    cfg = load_config()
+    assert home_tool.home_place(cfg, chosen) == (False, "Bhopal", 23.2599, 77.4126)
+    assert home_tool.home_place(cfg, store.Settings())[1] == cfg.home.place          # unchosen: [home]'s
+
+
+def test_the_12_hour_clock_says_am_or_pm():
+    from invisible_canvas.canvas import text as typeset
+    texts, real = [], typeset.draw
+    try:
+        typeset.draw = lambda img, ops: (texts.extend(op[2] for op in ops if op[0] == "text"), real(img, ops))[1]
+        HomeScreen(SIZE, "Raipur", clock_24h=False).frame(datetime(2026, 11, 18, 15, 5), None, READY)
+    finally:
+        typeset.draw = real
+    assert "3:05" in texts and "PM" in texts
+
+
+def test_the_pen_and_the_hold_time_are_chosen_and_taken_by_the_apps(tmp_path):
+    from invisible_canvas.canvas import toolbar
+    from invisible_canvas.learning.layout import LearningLayout
+    s = screen(tmp_path)
+    s.press("nav:drawing")
+    s.press("opt:pen_colour:2")
+    s.press("opt:pen_width:2")
+    s.press("opt:dwell_s:1")
+    chosen = store.load(tmp_path / "settings.json")
+    assert (chosen.pen_colour, chosen.pen_width, chosen.dwell_s) == ("blue", "thick", 0.8)
+    toolbar.set_dwell(chosen.dwell_s)
+    tb = toolbar.Toolbar(SIZE, ai=True)
+    assert tb.dwell_s(tb.button("pen")) == 0.8 and tb.dwell_s(tb.button("clear")) == toolbar.CLEAR_DWELL_S
+    layout = LearningLayout(SIZE)
+    assert next(b for b in layout.tools if b.name == "pen").dwell_s == 0.8              # laid out after: 0.8 s
+    assert next(b for b in layout.tools if b.name == "clear").dwell_s == toolbar.CLEAR_DWELL_S
+
+
+def test_system_shows_the_status_and_the_keys_and_check_asks_the_home_loop(tmp_path):
+    from invisible_canvas.canvas import text as typeset
+    s = screen(tmp_path, status={"Camera": "ready", "AI": "missing", "Mic": "ready"},
+               effective={"keys": {"Gemini": True, "Groq": False}})
+    s.press("nav:system")
+    texts, real = [], typeset.draw
+    try:
+        typeset.draw = lambda img, ops: (texts.extend(op[2] for op in ops if op[0] == "text"), real(img, ops))[1]
+        s.frame()
+    finally:
+        typeset.draw = real
+    assert {"Camera and setup", "Local AI (Ollama)", "Gemini key", "Groq key", "missing", "not set"} <= set(texts)
+    assert s.press("system:check") == "check"
+
+
+def test_check_the_setup_again_from_settings_runs_the_check_in_the_home_loop(monkeypatch):
+    clock = iter(np.arange(0, 100, 0.1))
+    monkeypatch.setattr(home_tool.time, "perf_counter", lambda: next(clock))
+    probe = SettingsScreen(SIZE, ".", Path("unused.json"))
+    probe.press("nav:system")
+    nav = centre(probe, "nav:system")
+    check = centre(probe, "system:check")
+    cursors = [(200.0, 200.0), (100.0, 690.0)] + [nav] * 13 + [check] * 13
+    code, log = run_home(monkeypatch, cursors, [ord("3")] + [-1] * 30)
+    assert code == 0 and log["checks"] == 2 and log["launched"] == []              # checked again, no app
+
+
+def test_the_effective_settings_say_which_keys_are_set_and_never_the_keys(tmp_path, monkeypatch):
+    import dataclasses
+    from invisible_canvas.config import load_config
+    (tmp_path / ".env").write_text("GEMINI_API_KEY=AIzaSECRET\nGROQ_API_KEY=\nAI_PROVIDER=groq\n", encoding="utf-8")
+    monkeypatch.delenv("AI_PROVIDER")
+    cfg = dataclasses.replace(load_config(), root=tmp_path)
+    e = home_tool.effective_settings(cfg)
+    assert e["keys"] == {"Gemini": True, "Groq": False} and e["ai_provider"] == "groq"
+    assert "AIzaSECRET" not in repr(e)

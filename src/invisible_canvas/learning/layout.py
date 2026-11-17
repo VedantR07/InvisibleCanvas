@@ -19,9 +19,10 @@ reads the board's topic), and the lesson sheet at the right of the board while a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from ..canvas.toolbar import CLEAR_DWELL_S, DWELL_S
+from ..canvas import toolbar as _toolbar
+from ..canvas.toolbar import CLEAR_DWELL_S
 
 TOP, SIDE, BOTTOM = 56, 84, 76            # px: the top bar, the sidebar, the bottom row
 TOOL_W, TOOL_H, TOOL_GAP = 70, 60, 6      # a bottom-row button
@@ -60,7 +61,7 @@ class Button:
     label: str
     icon: str                              # a Segoe Fluent Icons code point, or "" (drawn by the renderer)
     rect: Rect
-    dwell_s: float = DWELL_S
+    dwell_s: float = field(default_factory=lambda: _toolbar.DWELL_S)    # D96: Settings' hold time
     round: bool = False                    # a colour swatch: a circle
     repeat_s: float = 0.0                  # D89: pressed again every repeat_s while still held (the sheet's arrows)
 
@@ -114,7 +115,7 @@ class LearningLayout:
                 self.tool_separators.append(x + SEP // 2 - TOOL_GAP // 2)
                 x += SEP
             self.tools.append(Button(name, label, ICONS.get(name, ""), Rect(x, y0, TOOL_W, TOOL_H),
-                                     CLEAR_DWELL_S if name == "clear" else DWELL_S))
+                                     CLEAR_DWELL_S if name == "clear" else _toolbar.DWELL_S))
             x += TOOL_W + TOOL_GAP
         last = self.tools[-1].rect
         self.tool_group = Rect(12, y0 - GROUP_PAD, last.right + GROUP_PAD - 12, TOOL_H + 2 * GROUP_PAD)

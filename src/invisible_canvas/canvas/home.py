@@ -133,11 +133,12 @@ class HomeScreen:
     """`frame(now, weather, status, cursor, progress)` -> the projector image of the home screen."""
 
     def __init__(self, size: tuple[int, int], place: str = "", wallpaper: np.ndarray | None = None,
-                 apps: tuple[str, ...] = APPS, theme: str = "light"):
+                 apps: tuple[str, ...] = APPS, theme: str = "light", clock_24h: bool = True):
         self.size = (int(size[0]), int(size[1]))
         self.place = place
         self.apps = tuple(apps)
         self.theme = theme
+        self.clock_24h = clock_24h                      # D96: Settings' "Clock"
         self.wallpaper = wallpaper if wallpaper is not None else plain_wallpaper(self.size, theme)
         w, h = self.size
         cy = int(h * 0.70)
@@ -220,7 +221,8 @@ class HomeScreen:
         img = self.wallpaper.copy()
         cx = w // 2
         ink, grey = (INK, GREY) if self.clock_dark else (WHITE, WHITE)    # D95 / D96: dark on a light picture
-        top = [("text", (cx, int(h * 0.30)), f"{now:%H:%M}", typeset.font(CLOCK_FONT, 150), ink, "mm"),
+        clock = f"{now:%H:%M}" if self.clock_24h else f"{now:%I:%M}".lstrip("0")
+        top = [("text", (cx, int(h * 0.30)), clock, typeset.font(CLOCK_FONT, 150), ink, "mm"),
                ("text", (cx, int(h * 0.30) + 98), date_text(now), typeset.font(TEXT_FONT, 30), ink, "mm")]
         temperature = temperature_text(self.place, weather)
         if temperature:
@@ -228,6 +230,10 @@ class HomeScreen:
             tw = typeset.width(temperature, f)
             ty = int(h * 0.30) + 146
             top.append(("text", (cx + 22, ty), temperature, f, grey, "mm"))
+        if not self.clock_24h:                           # D96: 12-hour: AM / PM beside the hour
+            cw = typeset.width(clock, typeset.font(CLOCK_FONT, 150))
+            top.append(("text", (int(cx + cw / 2 + 10), int(h * 0.30) + 40), f"{now:%p}", typeset.font(TEXT_FONT, 34),
+                        ink, "ls"))
         name_ink = INK if self.label_dark else WHITE
         names = [("text", (self.centre_of(i)[0], self.label_y), name, typeset.font(LABEL_FONT, 24), name_ink, "mm")
                  for i, name in enumerate(self.apps)]

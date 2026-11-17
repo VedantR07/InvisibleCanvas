@@ -108,6 +108,26 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
+## Settings (D96)
+
+The third app on the home screen (a gear; key **3** on the laptop). Point at a choice and hold, click it, or use the
+keys (Tab: the next section; the arrows: the wallpaper pages; Esc: back to the home screen). Every choice is saved at
+once in `data/settings.json` and used when the home screen and the apps open; a choice not made means what `.env` and
+`config/default.toml` say.
+
+- **Appearance:** Light or Dark. Dark makes the interface dark (the bars, the toolbar, the menus, Settings, the home
+  screen); the boards you write on stay white, because the projector's light is what lets the camera find your hand.
+- **Wallpaper** (the home screen): six mountain landscapes drawn by the app (Dawn peaks, Alpine day, Misty valley,
+  Mountain lake, Sunset ridge, Night peaks), the plain screen, or your own pictures (put PNG or JPG files in
+  `data\wallpapers`). The light landscapes keep their lower part pale, where the apps are pointed at.
+- **AI:** Auto (Gemini, then Groq, then the local AI), Gemini only, Groq only or Local only; whether opened
+  documents may go to the cloud AI; which keys are set (never the keys).
+- **Home screen:** the weather on or off, a 24- or 12-hour clock, the place for the weather (typed on the laptop and
+  looked up with Open-Meteo's free place search: only the name is sent).
+- **Drawing:** Invisible Canvas's pen colour and width when it opens; how long to hold a button (0.6-1.5 s; Clear
+  always 2 s).
+- **System:** the camera, the local AI and the microphone, the keys, and CHECK THE SETUP AGAIN.
+
 ## The look: white, one accent (D95)
 
 All three screens (the home screen, Invisible Canvas, AI Learning) share one look, chosen by the user from three

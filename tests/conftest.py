@@ -2,13 +2,15 @@
 project's .env holds the keys: every test runs with AI_PROVIDER=ollama unless it builds its own provider settings,
 and a cloud client that would open a real connection fails the test at once (a test hands in its own stand-in).
 D96: no test reads or writes the user's own settings (`data/settings.json`): each test has its own file, and
-the apps' theme is light again after every test (a test that switches to dark does not change the next)."""
+the apps' theme is light and the hold time 1 s again after every test (a test that changes them does not change
+the next)."""
 
 import pytest
 
 from invisible_canvas.ai.gemini import GeminiClient
 from invisible_canvas.ai.groq_client import GroqClient
 from invisible_canvas.canvas import render as canvas_render
+from invisible_canvas.canvas import toolbar as canvas_toolbar
 from invisible_canvas.learning import theme as learning_theme
 from invisible_canvas.settings import store
 
@@ -30,3 +32,4 @@ def _local_ai_only(monkeypatch, tmp_path):
     yield
     learning_theme.use("light")
     canvas_render.use_theme("light")
+    canvas_toolbar.set_dwell(1.0)                      # D96: Settings' hold time back to its default

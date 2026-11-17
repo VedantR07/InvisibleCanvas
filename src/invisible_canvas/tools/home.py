@@ -28,13 +28,13 @@ import cv2
 from ..calibration.store import CalibrationError, check_compatible, load_calibration
 from ..canvas import wallpapers
 from ..canvas.home import LEARN_NAME, SETTINGS_NAME, HomeScreen, image_wallpaper
-from ..canvas.toolbar import DWELL_S
+from ..canvas import toolbar
 from ..config import Config
 from ..display.handlight import HandLight, LightParams
 from ..settings import store
 from ..settings.screen import SettingsScreen
 from ..vision.hands import HandTracker, HandTrackingError
-from ..weather import WeatherFeed
+from ..weather import WeatherFeed, geocode
 from . import draw as draw_tool
 from . import learn as learn_tool
 from . import settings_app
@@ -85,6 +85,45 @@ def learn_args(args) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def home_place(config: Config, settings: store.Settings) -> tuple[bool, str, float, float]:
+    """D96: (weather on, the place's name, latitude, longitude): chosen in Settings, else `[home]`."""
+    on = config.home.weather if settings.weather is None else settings.weather
+    if settings.place:
+        p = settings.place
+        return on, p["name"], float(p["latitude"]), float(p["longitude"])
+    return on, config.home.place, config.home.latitude, config.home.longitude
+
+
+def effective_settings(config: Config) -> dict:
+    """D96: what a setting left unchosen in Settings means now (`.env` and the config), and whether each key is set
+    (never the key itself)."""
+    from ..ai.env import EnvSettings
+    env = EnvSettings(config.root)
+    mode = (env.get("AI_PROVIDER", config.ai.provider) or "auto").strip().lower()
+    documents = (env.get("GEMINI_DOCUMENTS", "") or "").strip().lower()
+    return {"ai_provider": mode if mode in store.AI_MODES else "auto",
+            "ai_documents": documents in ("1", "true", "yes", "on") if documents else bool(config.ai.gemini_documents),
+            "weather": config.home.weather, "place": config.home.place,
+            "keys": {"Gemini": bool(env.get("GEMINI_API_KEY", "").strip()),
+                     "Groq": bool(env.get("GROQ_API_KEY", "").strip())}}
+
+
+def weather_feed(config: Config, settings: store.Settings, feed=None):
+    """D96: the weather feed for the place and choice in Settings; the old one kept if nothing changed."""
+    on, _, lat, lon = home_place(config, settings)
+    wanted = (lat, lon) if on else None
+    if feed is not None and getattr(feed, "where", None) == wanted:
+        return feed
+    if feed is not None:
+        feed.stop()
+    if wanted is None:
+        return None
+    feed = WeatherFeed(lat, lon, config.home.weather_every_min * 60.0)
+    feed.where = wanted
+    feed.start()
+    return feed
+
+
 def home_screen(config: Config, size, settings: store.Settings) -> HomeScreen:
     """D96: the home screen in the theme and with the wallpaper chosen in Settings; with none chosen ("plain"),
     `[home] wallpaper` (D82) if it is set and can be read, else the theme's plain screen."""
@@ -95,7 +134,8 @@ def home_screen(config: Config, size, settings: store.Settings) -> HomeScreen:
         wallpaper = image_wallpaper(config.root / config.home.wallpaper, size)
         if wallpaper is None:
             print(f"[home] wallpaper {config.home.wallpaper} could not be read: the plain screen is used")
-    return HomeScreen(size, config.home.place, wallpaper, theme=settings.theme)
+    _, place, _, _ = home_place(config, settings)
+    return HomeScreen(size, place, wallpaper, theme=settings.theme, clock_24h=settings.clock_24h)
 
 
 class HandCursor:
@@ -197,10 +237,10 @@ def run(config: Config, args) -> int:
     except HandTrackingError as e:
         print(f"cannot start hand tracking: {e}")
         return 2
-    feed = None
-    if config.home.weather:
-        feed = WeatherFeed(config.home.latitude, config.home.longitude, config.home.weather_every_min * 60.0)
-        feed.start()
+    settings_file = store.path_for(config.root)             # D96: the choices made in Settings
+    chosen = store.load(settings_file)
+    toolbar.set_dwell(chosen.dwell_s)
+    feed = weather_feed(config, chosen)
     ai_on = config.ai.enabled and not getattr(args, "no_ai", False)
     voice_on = config.voice.enabled and not getattr(args, "no_voice", False)
     status = StatusWatch(config, getattr(args, "mic", None) or config.voice.device, ai_on, voice_on)
@@ -210,8 +250,7 @@ def run(config: Config, args) -> int:
     lit = not getattr(args, "no_light", False)
     with tracker, open_session(config, args) as s:      # D83: one session for the home screen and the app
         size = s.canvas_size
-        settings_file = store.path_for(config.root)         # D96
-        home = home_screen(config, size, store.load(settings_file))
+        home = home_screen(config, size, chosen)
         cv2.setMouseCallback(s.projector.NAME, lambda event, x, y, *_: clicks.append((x, y))
                              if event == cv2.EVENT_LBUTTONDOWN else None)
         prepared, message = prepare(config, s, tracker)  # the markers now, never after the app is chosen
@@ -231,7 +270,7 @@ def run(config: Config, args) -> int:
                 held_since = now if held_since is None else held_since
             else:
                 held_app, held_since = at, (now if at is not None else None)
-            progress = 0.0 if held_since is None else (now - held_since) / DWELL_S
+            progress = 0.0 if held_since is None else (now - held_since) / toolbar.DWELL_S
             weather = None if feed is None else feed.latest
             s.projector.show(home.frame(datetime.now(), weather, status.states, cursor, progress, light,
                                         message if now < message_until else "", app=held_app or 0))
@@ -269,11 +308,20 @@ def run(config: Config, args) -> int:
             if settings_chosen:                          # D96: Settings, in this loop; then the home screen anew
                 opened += 1
                 print(f"home: opening {SETTINGS_NAME} ({'held' if progress >= 1.0 else 'key / click'})")
-                settings_app.run(s, hand, clicks, SettingsScreen(size, config.root, settings_file,
-                                                                 store.load(settings_file)))
-                home = home_screen(config, size, store.load(settings_file))
+                result = settings_app.run(s, hand, clicks, SettingsScreen(
+                    size, config.root, settings_file, store.load(settings_file), effective_settings(config),
+                    status.states, geocode))
+                chosen = store.load(settings_file)
+                toolbar.set_dwell(chosen.dwell_s)
+                feed = weather_feed(config, chosen, feed)
+                home = home_screen(config, size, chosen)
                 held_app, held_since, message = None, None, ""
                 print("home: back on the home screen")
+                if result == "check":                    # System: CHECK THE SETUP AGAIN, as C does
+                    prepared, message = prepare(config, s, tracker, prepared)
+                    message_until = float("inf")
+                    status.states["Camera"] = "ready" if prepared is not None else "missing"
+                    hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, lit)
                 continue
             if launch:
                 opened += 1

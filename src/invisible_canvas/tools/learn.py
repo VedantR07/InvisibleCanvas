@@ -44,6 +44,7 @@ from ..display import patterns
 from ..display.handlight import HandLight, LightParams
 from ..interaction.engine import InteractionEngine
 from ..learning import theme
+from ..canvas.toolbar import set_dwell
 from ..settings import store as settings_store
 from ..ai.provider import shared_provider
 from ..learning.ai import LearningAI, board_png
@@ -215,10 +216,12 @@ def run(config: Config, args, prepared=None) -> int:
             return 1
         mapper, calibration, setup_info = checked
         size = s.canvas_size
+        chosen = settings_store.load(settings_store.path_for(config.root))   # D96: the Settings app's choices
+        theme.use(chosen.theme)
+        set_dwell(chosen.dwell_s)                      # before the buttons are laid out: they take the hold time
         layout = LearningLayout(size)
         controller = LearningController(layout)
         controller.ai = ai_on
-        theme.use(settings_store.load(settings_store.path_for(config.root)).theme)    # D96: the Settings app's
         renderer = LearningRenderer(size)
 
         def load(p) -> None:

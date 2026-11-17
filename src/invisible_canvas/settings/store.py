@@ -1,7 +1,10 @@
 """The user's settings (brain.md D96): chosen in the Settings app, saved at once in `data/settings.json` (git-ignored:
 runtime state, like the boards), read when the home screen and the apps open. A missing or broken file means the
 defaults; an unknown or wrong value is ignored (that setting keeps its default), so a bad file never stops the app.
-`IC_SETTINGS_FILE` in the environment puts the file elsewhere (the tests: never the user's own)."""
+`IC_SETTINGS_FILE` in the environment puts the file elsewhere (the tests: never the user's own).
+
+A setting left at None (or "" for the AI) means "as configured": `.env` and `config/default.toml` decide, as before
+the Settings app. A setting chosen here wins over them."""
 
 from __future__ import annotations
 
@@ -13,19 +16,50 @@ from pathlib import Path
 from ..style import THEMES
 
 ENV = "IC_SETTINGS_FILE"
+AI_MODES = ("auto", "gemini", "groq", "ollama")
+PEN_COLOURS = ("black", "red", "blue", "green")     # Invisible Canvas's (canvas/toolbar.py COLOURS)
+PEN_WIDTHS = ("thin", "medium", "thick")
+DWELL_CHOICES = (0.6, 0.8, 1.0, 1.5)                 # seconds to hold the cursor on a button
 
 
 @dataclass
 class Settings:
     theme: str = "light"            # "light" | "dark" (D96: the interface; the boards stay white)
     wallpaper: str = "plain"        # the home screen's: a built-in id (`canvas/wallpapers.py`) or "file:<name>"
+    ai_provider: str = ""           # "" = as configured (AI_PROVIDER in .env) | auto | gemini | groq | ollama
+    ai_documents: bool | None = None    # an opened document's pages to the cloud AI; None = as configured
+    weather: bool | None = None     # the temperature on the home screen; None = `[home] weather`
+    clock_24h: bool = True
+    place: dict | None = None       # {"name", "latitude", "longitude"} for the weather; None = `[home]`'s
+    pen_colour: str = "black"       # Invisible Canvas's pen when it opens
+    pen_width: str = "medium"
+    dwell_s: float = 1.0            # holding the cursor on a button presses it after this long (CLEAR: 2 s)
 
     def valid(self, name: str, value) -> bool:
         if name == "theme":
             return value in THEMES
         if name == "wallpaper":
             return isinstance(value, str) and bool(value.strip())
+        if name == "ai_provider":
+            return value == "" or value in AI_MODES
+        if name in ("ai_documents", "weather"):
+            return value is None or isinstance(value, bool)
+        if name == "clock_24h":
+            return isinstance(value, bool)
+        if name == "place":
+            return value is None or (isinstance(value, dict) and isinstance(value.get("name"), str)
+                                     and _number(value.get("latitude"), 90) and _number(value.get("longitude"), 180))
+        if name == "pen_colour":
+            return value in PEN_COLOURS
+        if name == "pen_width":
+            return value in PEN_WIDTHS
+        if name == "dwell_s":
+            return isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) in DWELL_CHOICES
         return False
+
+
+def _number(value, limit: float) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and -limit <= float(value) <= limit
 
 
 def path_for(root) -> Path:

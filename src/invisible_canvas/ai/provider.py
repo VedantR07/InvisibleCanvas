@@ -105,12 +105,14 @@ class _Cloud:
 
 class AIProvider:
     def __init__(self, cfg: AIConfig, env: EnvSettings | None = None, gemini=None, groq=None,
-                 opener=urllib.request.urlopen, clock=time.monotonic, root=None):
+                 opener=urllib.request.urlopen, clock=time.monotonic, root=None, settings=None):
         if env is None:
             env = EnvSettings(root if root is not None else ".")
         self.cfg = cfg
         mode = (env.get("AI_PROVIDER", cfg.provider) or "auto").strip().lower()
         self.mode = mode if mode in MODES else "auto"
+        if settings is not None and getattr(settings, "ai_provider", "") in MODES:     # D96: chosen in Settings
+            self.mode = settings.ai_provider
         self.ollama_model = env.get("OLLAMA_MODEL", cfg.local_model) or cfg.local_model
         self.ollama_url = (env.get("OLLAMA_BASE_URL", cfg.local_url) or cfg.local_url).rstrip("/")
         self.gemini_model = env.get("GEMINI_MODEL", cfg.gemini_model) or cfg.gemini_model
@@ -118,6 +120,8 @@ class AIProvider:
         self.groq_vision_model = (env.get("GROQ_VISION_MODEL", cfg.groq_vision_model) or "").strip()
         documents = (env.get("GEMINI_DOCUMENTS", "") or "").strip().lower()
         self.send_documents = documents in ("1", "true", "yes", "on") if documents else bool(cfg.gemini_documents)
+        if settings is not None and getattr(settings, "ai_documents", None) is not None:   # D96: chosen in Settings
+            self.send_documents = bool(settings.ai_documents)
         gemini_key, groq_key = env.get("GEMINI_API_KEY", "").strip(), env.get("GROQ_API_KEY", "").strip()
         self.has_key, self.has_groq_key = bool(gemini_key), bool(groq_key)
         self.gemini = gemini if gemini is not None else GeminiClient(gemini_key, self.gemini_model,
@@ -304,9 +308,12 @@ _shared: dict = {}
 
 
 def shared_provider(cfg: AIConfig, root) -> AIProvider:
-    """One provider per process (Invisible Canvas and AI Learning share what they learnt, e.g. a used-up quota)."""
-    key = (id(cfg), str(root))
+    """One provider per process (Invisible Canvas and AI Learning share what they learnt, e.g. a used-up quota); a new
+    one when the AI's choices in Settings changed (D96: they win over AI_PROVIDER and GEMINI_DOCUMENTS in .env)."""
+    from ..settings import store
+    chosen = store.load(store.path_for(root))
+    key = (id(cfg), str(root), chosen.ai_provider, chosen.ai_documents)
     if key not in _shared:
         _shared.clear()
-        _shared[key] = AIProvider(cfg, root=root)
+        _shared[key] = AIProvider(cfg, root=root, settings=chosen)
     return _shared[key]

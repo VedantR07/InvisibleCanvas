@@ -68,6 +68,7 @@ from ..canvas.lines import LinesLayout, render_sheet
 from ..canvas.model import Canvas
 from ..canvas.reference import Reference, ReferenceError, annotations_dict, annotations_from
 from ..canvas.render import CanvasRenderer, use_theme
+from ..canvas.toolbar import set_dwell
 from ..settings import store as settings_store
 from ..canvas.toolbar import Toolbar
 from ..canvas.voice_text import VoiceLayout
@@ -397,8 +398,10 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
         board, board_data = load_board(config, args, size)
         # D75: VOICE on the toolbar only with voice writing (without it, the toolbar is built exactly as before)
         toolbar = Toolbar(size, ai=ai_on, **({"voice": True} if voice is not None else {}))
-        ui_theme = settings_store.load(settings_store.path_for(config.root)).theme    # D96: the Settings app's
+        chosen = settings_store.load(settings_store.path_for(config.root))   # D96: the Settings app's choices
+        ui_theme = chosen.theme
         use_theme(ui_theme)
+        set_dwell(chosen.dwell_s)
         renderer = CanvasRenderer(size)
         sl = config.smart_lines
         try:                                           # D62: checked against this canvas, its toolbar (D65: panels)
@@ -411,6 +414,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
             print(f"[smart_lines] in the config: {e}")
             return 2
         controller.voice_commands, controller.voice_gate_dbfs = config.voice.commands, config.voice.gate_dbfs
+        controller.colour, controller.width = chosen.pen_colour, chosen.pen_width       # D96: Settings' pen
         if not typeset.available(sl.font):
             print(f"[smart_lines] font {sl.font} not found in {typeset.FONT_DIR}: the notes use Pillow's own font")
         controller.recognition = line_worker is not None
