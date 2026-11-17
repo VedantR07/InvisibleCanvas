@@ -5,9 +5,12 @@ Everything that changes only when the board or a setting changes is drawn once i
 copies it and adds the moving parts (the stroke being drawn, the loop, the press progress, the cursor, the light, a
 turning arc by what the AI is still writing).
 
-D91 (the user's picture): dark bars and a dark navy workspace; the board is a WHITE card with rounded corners (the
-ink is drawn on a white layer and shown through the card's shape); selected tools, the mode in use, LEARN and
-UNDERSTAND are filled blue; separators between groups of buttons; Title Case labels; the title "Board n - topic"."""
+D91 (the user's picture): the board is a WHITE card (the ink is drawn on a white layer and shown through the card's
+shape); separators between groups of buttons; Title Case labels; the title "Board n - topic".
+D95 (the user: "visually good and not ai generated ... stay with white"): off-white bars and a light grey workspace,
+thin grey lines; what is in use (a tool, the mode, LEARN / RECENT) is a light ink-blue tint with its icon and label
+in ink blue; only UNDERSTAND, the main action, is filled; the AI status is a dot and a
+word, not a pill; a notice is a dark toast."""
 
 from __future__ import annotations
 
@@ -95,9 +98,6 @@ class LearningRenderer:
             draw_stroke(layer, s)
         mask = self.card_mask(card)
         img[mask] = layer[mask]
-        if c.sheet_shown:                                # D91b: a light strip joins the board and the AI panel, so
-            full = c.layout.card(c.board_rect)           # the watch sees one bright region, panel or not
-            img[full.y:full.bottom, card.right:c.sheet_geo().rect.x] = theme.CARD_EDGE
         ops = []
         if c.sidebar_open:
             cv2.line(img, (lay.sidebar.right - 1, lay.sidebar.y), (lay.sidebar.right - 1, lay.sidebar.bottom - 1),
@@ -108,18 +108,18 @@ class LearningRenderer:
         cv2.line(img, (0, lay.top_bar.bottom - 1), (w - 1, lay.top_bar.bottom - 1), theme.EDGE, 1)
         cv2.line(img, (0, lay.bottom_bar.y), (w - 1, lay.bottom_bar.y), theme.EDGE, 1)
         ops += self._top_bar(c)
-        ops.append(_rrect(lay.tool_group, 14, theme.PANEL, theme.EDGE))
+        ops.append(_rrect(lay.tool_group, 10, theme.PANEL, theme.EDGE))
         for t in lay.tools:
             ops += self._tool(c, t)
         if c.ai:                                         # D89: the three modes, in their own group
-            ops.append(_rrect(lay.mode_group, 14, theme.PANEL, theme.EDGE))
+            ops.append(_rrect(lay.mode_group, 10, theme.PANEL, theme.EDGE))
             for m in lay.modes:
                 ops += self._mode(c, m)
         if c.panel == "recent":
             ops += self._recent(c)
         typeset.draw(img, ops)
         for x in lay.tool_separators + (lay.mode_separators if c.ai else []):    # D91: between groups
-            cv2.line(img, (x, lay.tool_group.y + 14), (x, lay.tool_group.bottom - 15), theme.EDGE, 2)
+            cv2.line(img, (x, lay.tool_group.y + 14), (x, lay.tool_group.bottom - 15), theme.EDGE, 1)
         if c.sheet_shown:
             geo, content = c.sheet_geo(), c.content()
             scroll = c.scroll[c.mode]
@@ -156,12 +156,11 @@ class LearningRenderer:
         if c.ai and c.ai_status:                         # D93: which AI answers now, small, before Understand
             label = STATUS_TEXT[c.ai_status]           # D94: "Gemini – Connected", "Groq – Active", ...
             dot = {"gemini": theme.GOOD, "groq": theme.BLUE, "ollama": theme.WARN, "unavailable": theme.BAD}[c.ai_status]
-            f = _font(theme.UI_SEMIBOLD, 14)
+            f = _font(theme.UI_FONT, 15)
             tw = int(typeset.width(label, f))
-            ops.append(("rrect", (right - tw - 34, mid - 13, right, mid + 13), 13, theme.PANEL, theme.EDGE))
-            ops.append(("rrect", (right - tw - 24, mid - 5, right - tw - 14, mid + 5), 5, dot, None))
-            ops.append(("text", (right - tw - 8, mid), label, f, theme.TEXT, "lm"))
-            right -= tw + 46
+            ops.append(("rrect", (right - tw - 22, mid - 5, right - tw - 12, mid + 5), 5, dot, None))   # D95: no pill
+            ops.append(("text", (right - tw, mid), label, f, theme.MUTED, "lm"))
+            right -= tw + 36
         if title:
             x += int(typeset.width("AI Learning", big)) + 24
             room = right - 4 - x
@@ -170,17 +169,18 @@ class LearningRenderer:
         buttons = ([(u, True)] if c.ai else []) + [(check, False), (home, False)]
         for b, primary in buttons:
             label = "Reading..." if (primary and c.reading) else b.label
-            ops.append(_rrect(b.rect, 10, theme.BLUE if primary else theme.PANEL, None if primary else theme.EDGE,
+            ops.append(_rrect(b.rect, 8, theme.BLUE if primary else theme.PANEL, None if primary else theme.EDGE,
                               pad=-8))
-            ops.append(("text", (b.rect.x + 34, int(b.centre[1])), b.icon, _font(theme.ICON_FONT, 20), WHITE, "mm"))
-            ops.append(("text", (b.rect.x + 54, int(b.centre[1])), label, _font(theme.UI_SEMIBOLD, 17), WHITE, "lm"))
+            colour = WHITE if primary else theme.TEXT      # D95: the plain buttons dark on white
+            ops.append(("text", (b.rect.x + 34, int(b.centre[1])), b.icon, _font(theme.ICON_FONT, 20), colour, "mm"))
+            ops.append(("text", (b.rect.x + 54, int(b.centre[1])), label, _font(theme.UI_SEMIBOLD, 17), colour, "lm"))
         return ops
 
     def _nav(self, b: Button, on: bool) -> list:
         ops = []
-        if on:
-            ops.append(_rrect(b.rect, 12, theme.BLUE, None, pad=-8))
-        colour = WHITE if on else theme.MUTED
+        if on:                                           # D95: a tint, the icon and label in the accent
+            ops.append(_rrect(b.rect, 8, theme.BLUE_LIGHT, None, pad=-8))
+        colour = theme.BLUE if on else theme.MUTED
         ops.append(("text", (int(b.centre[0]), b.rect.y + 30), b.icon, _font(theme.ICON_FONT, ICON_PX + 2), colour,
                     "mm"))
         ops.append(("text", (int(b.centre[0]), b.rect.y + 57), b.label, _font(theme.UI_SEMIBOLD, NAV_LABEL_PX),
@@ -191,8 +191,8 @@ class LearningRenderer:
         selected = b.name == c.tool or (b.name == "colour" and c.palette_open)
         greyed = (b.name == "undo" and not c.history.can_undo and not c.selection) or \
                  (b.name == "redo" and not c.history.can_redo) or (b.name == "clear" and not c.canvas.strokes)
-        ops = [_rrect(b.rect, 10, theme.BLUE, None)] if selected else []
-        colour = WHITE if selected else theme.DISABLED if greyed else theme.TEXT
+        ops = [_rrect(b.rect, 8, theme.BLUE_LIGHT, None)] if selected else []        # D95: a tint, not a block
+        colour = theme.BLUE if selected else theme.DISABLED if greyed else theme.TEXT
         if b.icon:
             ops.append(("text", (int(b.centre[0]), b.rect.y + 21), b.icon, _font(theme.ICON_FONT, ICON_PX), colour,
                         "mm"))
@@ -201,17 +201,17 @@ class LearningRenderer:
         return ops
 
     def _mode(self, c: LearningController, b: Button) -> list:
-        """D89: one of the three modes; D91: the one in use filled blue (as in the user's picture)."""
+        """D89: one of the three modes; D95: the one in use tinted, its icon and label in the accent."""
         on = b.name == "mode:" + c.mode
-        colour = WHITE if on else theme.TEXT
-        ops = [_rrect(b.rect, 10, theme.BLUE, None)] if on else []
+        colour = theme.BLUE if on else theme.TEXT
+        ops = [_rrect(b.rect, 8, theme.BLUE_LIGHT, None)] if on else []
         return ops + [
             ("text", (int(b.centre[0]), b.rect.y + 21), b.icon, _font(theme.ICON_FONT, ICON_PX), colour, "mm"),
             ("text", (int(b.centre[0]), b.rect.y + 46), b.label, _font(theme.UI_SEMIBOLD, LABEL_PX + 1), colour, "mm")]
 
     def _palette(self, img: np.ndarray, c: LearningController) -> None:
         frame, swatches = c.palette()
-        typeset.draw(img, [_rrect(frame, 16, theme.SHEET, theme.CARD_EDGE)])
+        typeset.draw(img, [_rrect(frame, 10, theme.SHEET, theme.EDGE)])
         for s in swatches:
             cx, cy = (int(v) for v in s.centre)
             name = s.name[4:]
@@ -221,14 +221,14 @@ class LearningRenderer:
 
     def _recent(self, c: LearningController) -> list:
         panel, buttons = c.recent()
-        ops = [_rrect(panel, 14, theme.SHEET, theme.CARD_EDGE),
+        ops = [_rrect(panel, 10, theme.SHEET, theme.EDGE),
                ("text", (panel.x + 20, panel.y + 26), "Recent boards", _font(theme.UI_BOLD, 18), theme.SHEET_TEXT,
                 "lm")]
         rows = [b for b in buttons if not b.name.startswith("delete:")]
         current = c.project_id or None
         for r in rows:
             on = current is not None and r.name == f"project:{current}"
-            ops.append(_rrect(r.rect, 10, theme.BLUE_LIGHT if on else theme.CARD_HEAD, None))
+            ops.append(_rrect(r.rect, 8, theme.BLUE_LIGHT if on else theme.CARD_HEAD, None))
             if r.icon:
                 ops.append(("text", (r.rect.x + 28, int(r.centre[1])), r.icon, _font(theme.ICON_FONT, 20), theme.BLUE,
                             "mm"))
@@ -237,7 +237,7 @@ class LearningRenderer:
                         theme.SHEET_TEXT, "lm"))
         for d in buttons:
             if d.name.startswith("delete:"):           # D91 (the user): x deletes the board (held 2 s)
-                ops.append(_rrect(d.rect, 10, theme.BAD_BG, None))
+                ops.append(_rrect(d.rect, 8, theme.BAD_BG, None))
                 ops.append(("text", (int(d.centre[0]), int(d.centre[1])), d.icon, _font(theme.ICON_FONT, 18), theme.BAD,
                             "mm"))
         if len(rows) == 1:
@@ -270,8 +270,8 @@ class LearningRenderer:
             f = _font(theme.UI_SEMIBOLD, 18)
             tw = min(int(typeset.width(text, f)), card.w - 60)
             x0 = card.x + (card.w - tw) // 2 - 18
-            typeset.draw(img, [("rrect", (x0, card.y + 12, x0 + tw + 36, card.y + 52), 14, theme.PANEL, None),
-                               ("text", (x0 + 18, card.y + 32), typeset.fit(text, f, tw), f, theme.TEXT, "lm")])
+            typeset.draw(img, [("rrect", (x0, card.y + 12, x0 + tw + 36, card.y + 52), 8, theme.TOAST, None),   # D95
+                               ("text", (x0 + 18, card.y + 32), typeset.fit(text, f, tw), f, WHITE, "lm")])
         if light is not None:
             paint(img, light)
         if cursor is not None:

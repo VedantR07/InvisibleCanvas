@@ -3,6 +3,7 @@ the `learn` tool end to end with a fake session (the real setup check, engine, c
 
 import json
 
+import cv2
 import numpy as np
 import pytest
 from test_draw_tool import run_tool
@@ -12,7 +13,7 @@ from invisible_canvas.canvas.toolbar import CLEAR_DWELL_S, DWELL_S
 from invisible_canvas.interaction.engine import Event
 from invisible_canvas.learning import theme
 from invisible_canvas.learning.controller import LearningController
-from invisible_canvas.learning.layout import BOTTOM, SIDE, TOP, LearningLayout
+from invisible_canvas.learning.layout import BOTTOM, SIDE, TOP, LearningLayout, Rect
 from invisible_canvas.learning.project import ProjectError, ProjectStore
 from invisible_canvas.learning.render import LearningRenderer
 from invisible_canvas.tools import learn as learn_tool
@@ -390,3 +391,25 @@ def test_learn_continues_the_last_board_or_starts_a_new_one(tmp_path, monkeypatc
     assert len(store.load_board(p, SIZE).strokes) == 2                  # the same board, continued
     run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--new", "--seconds", "1"], schedule)
     assert len(store.projects()) == 2
+
+
+def test_d95_the_white_screen_is_one_bright_region_the_setup_watch_finds_whatever_is_open():
+    """D95: light bars and workspace: the whole projection is the bright region (as in Invisible Canvas), so the
+    watch watches its outline, the same with the panel, the sidebar or RECENT open."""
+    from synthetic_camera import CAMERA, H_REAL, truth, warp
+
+    from invisible_canvas.calibration.watch import canvas_corners, canvas_quad, moved_by
+    from invisible_canvas.tools.learn import watched
+    c = controller()
+    c.ai = True
+    assert watched(c) == Rect(0, 0, *SIZE)
+    expected = truth(H_REAL, canvas_corners(SIZE))
+    rng = np.random.default_rng(0)
+    for state in ({}, {"sheet_open": True}, {"sidebar_open": True, "panel": "recent"}):
+        for k, v in state.items():
+            setattr(c, k, v)
+        screen = LearningRenderer(SIZE).render(c)
+        frame = np.clip(55 + 0.6 * warp(screen, H_REAL) + rng.normal(0, 2, (CAMERA[1], CAMERA[0])), 0, 255)
+        corners = canvas_quad(frame.astype(np.uint8))
+        assert corners is not None and np.abs(corners - expected).max() < 4.5 and moved_by(expected, corners) is None
+        assert watched(c) == Rect(0, 0, *SIZE)

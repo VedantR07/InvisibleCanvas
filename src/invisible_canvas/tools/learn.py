@@ -148,9 +148,12 @@ def watch_trust(s, mapper, rect, frames: int = 5) -> dict:
 
 
 def watched(controller):
-    """D91b: what the setup watch sees as the bright region: the whole white area (the board card and, joined to it
-    by a light strip, the AI panel), so opening the panel does not change it; only the sidebar does."""
-    return controller.layout.card(controller.board_rect)
+    """What the setup watch sees as the bright region. D95: the bars and the workspace are light too, so the whole
+    projection is one bright region, as in Invisible Canvas (D58): its outline is watched, the same whatever is open.
+    (D91b watched the white card, the bars then dark.)"""
+    from ..learning.layout import Rect
+    w, h = controller.layout.size
+    return Rect(0, 0, w, h)
 
 
 def _busy_fps(records: list, busy: list, state: bool) -> float | None:

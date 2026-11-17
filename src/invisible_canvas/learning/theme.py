@@ -3,7 +3,15 @@
 D91 (the user's picture, 2026-11-17): a WHITE board card with dark blue ink on a dark navy workspace, dark bars,
 filled blue for what is selected and for the main actions, and a white AI panel of cards with coloured callouts.
 White replaces D87's dark slate: the hand was found on white at every target in M1 run 3, and the in-session setup
-watch (D58) can see a bright board again (M1: white seen 6/6, corners 3.7-5.1 camera px)."""
+watch (D58) can see a bright board again (M1: white seen 6/6, corners 3.7-5.1 camera px).
+
+D95 (the user, 2026-11-18: "make the interface look visually good and not ai generated, use proper colour and stay
+with white"; ink blue chosen from three previews): white throughout. Off-white bars and a light grey workspace with
+thin grey lines, no dark bars; one accent, a deep ink blue, only for what is in use (a light tint with blue icon and
+label), the one main action (Understand, filled) and the press progress; near-black text. Green, red and amber keep
+meaning right, wrong and partly right. The whole projection is bright, so the setup watch watches its outline, as in
+Invisible Canvas (`tools/learn.py` `watched`). Tints are a little stronger than a monitor needs: a projector washes
+pale colours out."""
 
 from __future__ import annotations
 
@@ -14,35 +22,36 @@ def bgr(r: int, g: int, b: int) -> tuple[int, int, int]:
 
 # -- the workspace, the bars and the board ----------------------------------------------------------------------------
 BOARD = bgr(255, 255, 255)           # D91: the board card
-WORK = bgr(22, 30, 46)               # the workspace round the board and the AI panel
-CHROME = bgr(14, 20, 33)             # the top bar, the sidebar and the bottom row
-PANEL = bgr(29, 38, 56)              # raised parts on the bars (the tool groups, unselected buttons)
-EDGE = bgr(50, 62, 86)               # thin borders and separators on the dark parts
-TEXT = bgr(236, 240, 247)            # text on the dark parts
-MUTED = bgr(150, 162, 186)
-DISABLED = bgr(84, 94, 116)
-BLUE = bgr(31, 111, 219)             # D91: selected buttons, UNDERSTAND, the AI panel's main buttons
-BLUE_LIGHT = bgr(190, 216, 250)      # the AI panel's selected tab, formula boxes
+WORK = bgr(228, 231, 236)            # D95: the light grey workspace round the board and the AI panel
+CHROME = bgr(246, 247, 249)          # D95: the top bar, the sidebar and the bottom row: off-white
+PANEL = bgr(255, 255, 255)           # raised parts on the bars (the tool groups, the plain top-bar buttons)
+EDGE = bgr(200, 206, 216)            # thin borders and separators
+TEXT = bgr(27, 34, 48)               # near-black ink-blue text
+MUTED = bgr(91, 100, 116)
+DISABLED = bgr(174, 181, 192)
+BLUE = bgr(30, 79, 163)              # D95: the one accent (ink blue): in use, Understand, the cursor
+BLUE_LIGHT = bgr(221, 230, 246)      # its tint: what is in use, the selected level, the current board
 ACCENT = BLUE                        # the selection, the hold-to-press progress
-ACCENT_2 = bgr(96, 165, 250)
+ACCENT_2 = bgr(61, 111, 196)
 SELECTED_FILL = BLUE
-SELECTION_GLOW = bgr(191, 219, 254)  # behind selected strokes on the white board
-WARN = bgr(234, 88, 12)
+SELECTION_GLOW = bgr(211, 224, 245)  # behind selected strokes on the white board
+WARN = bgr(194, 65, 12)
+TOAST = bgr(27, 34, 48)              # D95: a notice on the board: dark, white text (it reads over white ink space)
 
-# -- the AI panel (white cards) -----------------------------------------------------------------------------------
+# -- the AI panel (white, sections on hairlines) ---------------------------------------------------------------------
 SHEET = bgr(255, 255, 255)
-SHEET_TEXT = bgr(24, 32, 52)
-SHEET_MUTED = bgr(96, 106, 128)
-CARD_HEAD = bgr(228, 233, 241)       # the grey header strip of a card ("Suggestion" in the picture)
-CARD_EDGE = bgr(214, 220, 230)
-BOX = bgr(226, 237, 253)             # formulas and code: light blue
-BOX_TEXT = bgr(23, 50, 120)
-BAD_BG, BAD = bgr(253, 228, 228), bgr(200, 30, 40)        # a wrong answer: light red, red title
-GOOD_BG, GOOD = bgr(220, 246, 228), bgr(21, 128, 61)      # a right answer
-PARTLY_BG, PARTLY = bgr(254, 243, 199), bgr(161, 98, 7)   # partly right; "Revise"
+SHEET_TEXT = bgr(27, 34, 48)
+SHEET_MUTED = bgr(91, 100, 116)
+CARD_HEAD = bgr(239, 242, 246)       # quiet fills: the scroll track, RECENT's rows
+CARD_EDGE = bgr(216, 221, 229)       # hairlines between sections, button and box edges
+BOX = bgr(238, 243, 250)             # formulas and code: a faint blue
+BOX_TEXT = bgr(22, 59, 122)
+BAD_BG, BAD = bgr(252, 232, 232), bgr(180, 35, 24)        # a wrong answer: light red, red title
+GOOD_BG, GOOD = bgr(227, 244, 234), bgr(26, 127, 69)      # a right answer
+PARTLY_BG, PARTLY = bgr(253, 241, 216), bgr(154, 91, 5)   # partly right; "Revise"
 
 # -- ink ------------------------------------------------------------------------------------------------------------
-INKS = {                             # D91: dark blue by default, then marking colours that read on white
+INKS = {                             # D91: dark ink by default, then marking colours that read on white
     "navy": bgr(26, 42, 108),
     "red": bgr(214, 31, 38),
     "blue": bgr(29, 108, 214),

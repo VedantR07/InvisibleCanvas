@@ -5,12 +5,14 @@ coordinates (x from the content's left, y from its top); `draw(...)` paints the 
 (the content scrolls). Both the renderer and the controller use the same layout, so a practice button is pressed
 exactly where it is drawn.
 
-D91 (the user's picture): a white card on the dark workspace, the mode as a light-blue tab at its top, the content
-as cards with a grey header strip, coloured callouts (red with a warning sign for a wrong answer, green for a right
-one, amber to revise), formulas and code in light-blue boxes, and the main actions as filled blue buttons with ">".
+D91 (the user's picture): coloured callouts (red with a warning sign for a wrong answer, green for a right one, amber
+to revise), formulas and code in light-blue boxes, the main actions as filled blue buttons with ">".
+D95 (the user: "visually good and not ai generated ... stay with white"): the mode's name in ink blue over a hairline
+(no tab); the content as sections, each a hairline and its name in ink blue, flush, not boxed cards with grey
+strips; the title in Segoe UI (not handwriting); a selected choice tinted, not filled; smaller corners.
 
-- AI CORE CONCEPTS: the title in handwriting, the full form, then cards: Definition, Purpose, Used for, Key points,
-  Example (with its code), At a glance (a small step diagram only when the AI gave one).
+- AI CORE CONCEPTS: the title, the full form, then sections: Definition, Purpose, Used for, Key points, Example
+  (with its code), At a glance (a small step diagram only when the AI gave one).
 - DEEP LEARNING: the lesson's contents, then each section as it arrives (headings, paragraphs, points, code,
   formulas, worked examples, step diagrams), and what is still being written.
 - PRACTICE: EASY / MEDIUM / HARD, the question, its options (MCQ: held to answer, marked at once) or TYPE MY ANSWER
@@ -38,7 +40,7 @@ OPTION_LETTERS = "ABCD"
 
 def fonts() -> dict:
     return {"body": typeset.font(theme.UI_FONT, 17), "bold": typeset.font(theme.UI_SEMIBOLD, 17),
-            "heading": typeset.font(theme.UI_BOLD, 20), "title": typeset.font(theme.CHALK_FONT, 32),
+            "heading": typeset.font(theme.UI_BOLD, 20), "title": typeset.font(theme.UI_BOLD, 28),
             "label": typeset.font(theme.UI_SEMIBOLD, 15), "code": typeset.font(theme.MONO_FONT, 15),
             "small": typeset.font(theme.UI_FONT, 15), "button": typeset.font(theme.UI_SEMIBOLD, 16),
             "box": typeset.font(theme.UI_SEMIBOLD, 15), "icon": typeset.font(theme.ICON_FONT, 20),
@@ -135,25 +137,27 @@ class Builder:
             self.gap(2)
 
     def begin(self, fill, edge, inset: int = 14) -> int:
-        """Start a box (a card or a callout): its background row, sized by `end`."""
-        self.rows.append(Row("box", self.y, 0, fill=fill, edge=edge))
+        """Start a box (a callout, a typing field) or, with no fill and no edge, a section: its row, sized by `end`
+        (the row keeps its inset in `x`)."""
+        self.rows.append(Row("box", self.y, 0, fill=fill, edge=edge, x=inset))
         self.indent += inset
-        self.y += 10
+        self.y += 10 if (fill is not None or edge is not None) else 0
         return len(self.rows) - 1
 
-    def end(self, index: int, inset: int = 14) -> None:
-        self.y += 10
-        self.rows[index].h = self.y - self.rows[index].y
-        self.indent -= inset
+    def end(self, index: int) -> None:
+        row = self.rows[index]
+        self.y += 10 if (row.fill is not None or row.edge is not None) else 4
+        row.h = self.y - row.y
+        self.indent -= row.x
         self.y += 10
 
     def card(self, title: str) -> int:
-        """D91: a card with a grey header strip (the picture's "Suggestion")."""
-        i = self.begin(theme.SHEET, theme.CARD_EDGE)
-        self.y -= 10
-        self.rows.append(Row("head", self.y, 34, title, self.f["label"], theme.SHEET_TEXT, fill=theme.CARD_HEAD))
-        self.y += 34 + 8
-        return i
+        """D95: a section: a hairline, its name in ink blue, the content flush below it (no box, no grey strip)."""
+        self.rows.append(Row("rule", self.y, 1))
+        self.y += 12
+        self.text(title, "label", theme.BLUE)
+        self.y += 4
+        return self.begin(None, None, inset=0)
 
     def callout(self, title: str, kind: str) -> int:
         """D91: a coloured callout with an icon and a title in the callout's colour (the picture's warning)."""
@@ -218,7 +222,7 @@ def core_content(b: Builder, lesson: Lesson, busy: bool) -> None:
         else:
             b.status(f"Finding the core concepts of {lesson.topic}..." if busy else "Press AI Core Concepts.")
         return
-    b.text(c["title"] or lesson.topic, "title", theme.INKS["navy"])
+    b.text(c["title"] or lesson.topic, "title", theme.SHEET_TEXT)
     if c["full_form"]:
         b.text(c["full_form"], "bold", theme.SHEET_MUTED)
     b.gap(8)
@@ -263,7 +267,7 @@ def deep_content(b: Builder, lesson: Lesson, busy: bool) -> None:
         else:
             b.status(f"Planning a full lesson on {lesson.topic}..." if busy else "Press Deep Learning.")
         return
-    b.text(lesson.topic, "title", theme.INKS["navy"])
+    b.text(lesson.topic, "title", theme.SHEET_TEXT)
     i = b.card(f"In this lesson ({o['subject']})")
     for k, s in enumerate(o["sections"]):
         done = k < len(lesson.sections)
@@ -271,7 +275,7 @@ def deep_content(b: Builder, lesson: Lesson, busy: bool) -> None:
     b.end(i)
     for k, s in enumerate(lesson.sections):
         b.gap(10)
-        b.text(f"{k + 1}. {s['heading']}", "heading", theme.BLUE)
+        b.text(f"{k + 1}. {s['heading']}", "heading", theme.SHEET_TEXT)
         b.gap(4)
         for block in s["blocks"]:
             kind, text, items = block["type"], block["text"], block["items"]
@@ -486,8 +490,8 @@ def visible_buttons(content: Content, geo: SheetGeometry, scroll: int) -> list:
 
 
 BUTTON_STYLE = {   # fill, edge, text
-    "normal": (theme.SHEET, theme.CARD_EDGE, theme.SHEET_TEXT),
-    "selected": (theme.BLUE, theme.BLUE, theme.bgr(255, 255, 255)),
+    "normal": (theme.SHEET, theme.EDGE, theme.SHEET_TEXT),
+    "selected": (theme.BLUE_LIGHT, theme.BLUE, theme.BLUE),          # D95: tinted, not filled
     "primary": (theme.BLUE, theme.BLUE, theme.bgr(255, 255, 255)),
     "right": (theme.GOOD_BG, theme.GOOD, theme.SHEET_TEXT),
     "wrong": (theme.BAD_BG, theme.BAD, theme.SHEET_TEXT),
@@ -498,18 +502,18 @@ def draw(img: np.ndarray, geo: SheetGeometry, content: Content, scroll: int, mod
          can_up: bool, can_down: bool) -> None:
     r, f = geo.rect, fonts()
     typeset.draw(img, [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 3, theme.SHEET, None)])   # D91b
-    title = MODE_TITLES[mode]                         # the mode as the selected tab (the picture's "AI Feedback")
-    tw = int(typeset.width(title, f["label"])) + 64
-    tab = (r.x + 10, r.y + 8, r.x + 10 + tw, r.y + HEADER - 6)
-    ops = [("rrect", tab, 10, theme.BLUE_LIGHT, None),
-           ("text", (tab[0] + 22, (tab[1] + tab[3]) // 2), MODE_ICONS[mode], f["icon"], theme.BOX_TEXT, "mm"),
-           ("text", (tab[0] + 40, (tab[1] + tab[3]) // 2), title, f["label"], theme.BOX_TEXT, "lm")]
+    title = MODE_TITLES[mode]                         # D95: the mode's name in ink blue over a hairline, no tab
+    mid = r.y + HEADER // 2 + 2
+    ops = [("text", (r.x + 28, mid), MODE_ICONS[mode], f["icon"], theme.BLUE, "mm"),
+           ("text", (r.x + 46, mid), title, f["bold"], theme.BLUE, "lm"),
+           ("rrect", (r.x + 16, r.y + HEADER - 1, r.right - 17, r.y + HEADER - 1), 0, theme.CARD_EDGE, None)]
     if topic:
-        x = tab[2] + 14
-        ops.append(("text", (x, (tab[1] + tab[3]) // 2), typeset.fit(topic, f["bold"], r.right - 14 - x), f["bold"],
+        x = r.x + 46 + int(typeset.width(title, f["bold"])) + 16
+        ops.append(("rrect", (x - 8, mid - 9, x - 8, mid + 9), 0, theme.CARD_EDGE, None))
+        ops.append(("text", (x + 6, mid), typeset.fit(topic, f["body"], r.right - 20 - x), f["body"],
                     theme.SHEET_MUTED, "lm"))
     for btn, on, glyph in ((geo.up, can_up, ""), (geo.down, can_down, "")):
-        ops += [("rrect", (btn.x, btn.y, btn.right - 1, btn.bottom - 1), 12, theme.CARD_HEAD, None),
+        ops += [("rrect", (btn.x, btn.y, btn.right - 1, btn.bottom - 1), 8, theme.SHEET, theme.CARD_EDGE),
                 ("text", (int(btn.centre[0]), int(btn.centre[1])), glyph, typeset.font(theme.ICON_FONT, 22),
                  theme.SHEET_TEXT if on else theme.CARD_EDGE, "mm")]
     typeset.draw(img, ops)
@@ -537,7 +541,10 @@ def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll:
             for k, line in enumerate(row.text.split("\n")):
                 ops.append(("text", (row.x, top + 12 + 24 * k), line, row.font, row.colour, "lm"))
         elif row.kind == "box":
-            ops.append(("rrect", (0, top, c.w - 1, top + row.h - 1), 12, row.fill, row.edge))
+            if row.fill is not None or row.edge is not None:       # a section (D95) has neither: nothing to draw
+                ops.append(("rrect", (0, top, c.w - 1, top + row.h - 1), 8, row.fill, row.edge))
+        elif row.kind == "rule":                                   # D95: the hairline above a section
+            ops.append(("rrect", (0, top, c.w - 1, top), 0, theme.CARD_EDGE, None))
         elif row.kind == "head":
             ops.append(("rrect", (1, top + 1, c.w - 2, top + row.h), 11, row.fill, None))
             ops.append(("poly", [(1, top + row.h - 10), (c.w - 2, top + row.h - 10), (c.w - 2, top + row.h),
@@ -545,7 +552,7 @@ def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll:
             ops.append(("text", (14, top + row.h // 2 + 1), row.text, row.font, row.colour, "lm"))
         elif row.kind == "code":
             x0 = row.x
-            ops.append(("rrect", (x0, top, c.w - 1 - x0, top + row.h - 1), 10, theme.BOX, None))
+            ops.append(("rrect", (x0, top, c.w - 1 - x0, top + row.h - 1), 6, theme.BOX, None))
             y = top + 10
             if row.text:
                 ops.append(("text", (x0 + 12, y + 8), row.text.upper(), f["label"], theme.SHEET_MUTED, "lm"))
@@ -558,7 +565,7 @@ def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll:
             x0 = (c.w - bw) // 2
             for k, step in enumerate(row.items):
                 y = top + k * 62
-                ops.append(("rrect", (x0, y, x0 + bw, y + 40), 12, theme.BOX, theme.BLUE))
+                ops.append(("rrect", (x0, y, x0 + bw, y + 40), 6, theme.BOX, theme.BLUE))
                 ops.append(("text", (x0 + bw // 2, y + 20), typeset.fit(step, row.font, bw - 20), row.font,
                             theme.BOX_TEXT, "mm"))
                 if k < n - 1:
@@ -569,7 +576,7 @@ def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll:
         if top + b.h < 0 or top > c.h:
             continue
         fill, edge, colour = BUTTON_STYLE[b.style]
-        ops.append(("rrect", (b.x, top, b.x + b.w - 1, top + b.h - 1), 12, fill, edge, 2))
+        ops.append(("rrect", (b.x, top, b.x + b.w - 1, top + b.h - 1), 8, fill, edge, 2))
         lh = 22
         y0 = top + (b.h - lh * len(b.lines)) // 2 + lh // 2
         centred = b.name.startswith(("level:", "practice:", "alt:", "topic:"))
