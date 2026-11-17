@@ -576,7 +576,10 @@ def test_the_panel_and_the_text_are_drawn_and_the_text_stays_after_voice_writing
     img = renderer.render(ctl.canvas, ctl, ctl.toolbar, mode=HOVER, cursor=None)
     changed = (img[AREA[1] + 20:AREA[3] - 20, AREA[0] + 20:left] != text_area).any(axis=2)
     assert (text_area < 120).any() and changed.sum() < 120          # the text still there; only the writing mark gone
-    assert (img[y0 + 5:y1 - 5, x0 + 5:x1 - 5] == 255).all()                   # no panel
+    hx0, hy0, hx1, hy1 = ctl.home_button.rect                                  # D88: HOME is back in its corner
+    place = img.copy()
+    place[hy0:hy1, hx0:hx1] = 255
+    assert (place[y0 + 5:y1 - 5, x0 + 5:x1 - 5] == 255).all()                 # no panel
     assert tuple(int(v) for v in img[AREA[1], (AREA[0] + AREA[2]) // 2]) == (255, 255, 255)   # no frame
     ink = Stroke(1, (25, 25, 25), 8.0, [(100.0, 100.0), (200.0, 100.0)])
     ctl.canvas.add(ink)

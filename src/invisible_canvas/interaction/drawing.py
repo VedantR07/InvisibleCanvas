@@ -147,6 +147,12 @@ class DrawingController:
         self.active: Stroke | None = None              # pen stroke being drawn
         self.selected: int | None = None               # stroke being moved
         self.dwell: dict | None = None                 # {"button", "since", "fired"}
+        # D88 (user): HOME at the top right, above the Smart Lines column (y >= 48) and under the panels that open
+        # there (AI, PAGES, voice: hidden while one is open); held 1 s it does what Esc does (save, back to the home
+        # screen); a stroke stops at it as at the toolbar (D56)
+        w = canvas.size[0]
+        self.home_button = Button("home", "action", (w - 140, 4, w - 12, 46))
+        self.home_requested = False
         self.log: Counter = Counter()
         self._erase_group: dict | None = None          # D78: per layer erased: {id: {"layer", "removed", "created"}}
         self._erase_told = False                       # D78: the notes-area notice given in this eraser stroke
@@ -448,11 +454,21 @@ class DrawingController:
                 or (self.voice_open and point is not None and self.voice_rect[0] <= point[0] < self.voice_rect[2]
                     and self.voice_rect[1] <= point[1] < self.voice_rect[3]))                  # D75: as shown
 
+    @property
+    def home_shown(self) -> bool:
+        """D88: HOME is on the wall unless a panel opened in the top right covers its place."""
+        return self.panel is None and not self.board_open and not self.voice_open
+
+    def _on_home(self, point) -> bool:
+        return point is not None and self.home_shown and self.home_button.contains(point)
+
     def _ui_at(self, point) -> str | None:
         """The UI area a point lies on, where nothing is drawn: "toolbar" (the band, D46) or "panel" (D51; D62: the
-        Smart Lines buttons while LINES is in use)."""
+        Smart Lines buttons while LINES is in use; D88: HOME)."""
         if self.toolbar.in_band(point):
             return "toolbar"
+        if self._on_home(point):
+            return "panel"
         if self._on_voice_column(point):              # D75: the typed text's scroll column
             return "panel"
         if self._on_panel(point) or (self.lines_active and (self.lines_controls.on_control(point) or (
@@ -671,7 +687,7 @@ class DrawingController:
                           if self.voice_open else None))                                   # D75: the shown buttons
         elif cursor is not None:
             button = ((self._lines_hit(cursor) if self.lines_active else None) or self._voice_arrow_at(cursor)
-                      or self.toolbar.hit(cursor))
+                      or (self.home_button if self._on_home(cursor) else None) or self.toolbar.hit(cursor))
         d = self.dwell
         if button is None:
             self.dwell = None
@@ -686,6 +702,9 @@ class DrawingController:
 
     def press(self, name: str) -> None:
         self.log[f"press:{name}"] += 1
+        if name == "home":                             # D88: the app's loop ends as with Esc (and saves)
+            self.home_requested = True
+            return
         if name.startswith("ai:"):
             self._panel_action(name[3:])
             return

@@ -77,6 +77,8 @@ VOICE_STATES = {"off": ("Starting...", (110, 110, 110)), "loading": ("Loading sp
                 "unavailable": ("Microphone unavailable", (40, 40, 200)), "error": ("Error", (40, 40, 200))}
 LIVE_VOICE = ("listening", "hearing", "writing", "silent")     # the microphone is open: loudness bar, PAUSE
 VOICE_TRACK, VOICE_LEVEL = (225, 220, 216), (40, 150, 40)
+HOME_FILL, HOME_EDGE, HOME_TEXT = (40, 24, 20), (84, 54, 46), (246, 239, 236)   # D88: AI Learning's (BGR)
+HOME_ICON = "\ue80f"                                                   # Segoe Fluent Icons: a house
 VOICE_TEXT = (80, 60, 50)              # the microphone line and reasons (wall test 1: the grey was faint)
 
 
@@ -246,6 +248,8 @@ class CanvasRenderer:
             self._board_panel(img, controller)
         elif board is not None:                        # D59 / D60: what is shown, small, top left
             self._view_label(img, controller.view_label())
+        if getattr(controller, "home_shown", False):                    # D88
+            self._home_button(img, controller)
         notice = getattr(controller, "notice", None)
         if notice is not None and controller.now < notice["until"]:    # D60: e.g. a file that could not be opened
             self._notice(img, notice["text"])
@@ -608,6 +612,27 @@ class CanvasRenderer:
         cv2.rectangle(img, (x0, y0), (x0 + w, y0 + step * len(lines) + 16), PANEL_ERROR, 2)
         for k, line in enumerate(lines):
             cv2.putText(img, line, (x0 + 16, y0 + 8 + step * (k + 1) - 4), FONT, 0.65, (30, 30, 30), 2, cv2.LINE_AA)
+
+    def _home_button(self, img: np.ndarray, controller) -> None:
+        """D88: HOME, a dark pill with a house and its name, as AI Learning's HOME (same icon, colours and type).
+        Typeset once (D71) and copied in through its rounded shape each frame."""
+        x0, y0, x1, y1 = controller.home_button.rect
+        cached = getattr(self, "_home_cache", None)
+        if cached is None or cached[0] != (x0, y0, x1, y1):
+            w, h = x1 - x0, y1 - y0
+            pill, shape = np.zeros((h, w, 3), np.uint8), np.zeros((h, w, 3), np.uint8)
+            typeset.draw(shape, [("rrect", (0, 0, w - 1, h - 1), 12, (255, 255, 255), None)])
+            typeset.draw(pill, [("rrect", (0, 0, w - 1, h - 1), 12, HOME_FILL, HOME_EDGE),
+                                ("text", (30, h // 2), HOME_ICON, typeset.font("SegoeIcons.ttf", 20), HOME_TEXT, "mm"),
+                                ("text", (52, h // 2), "HOME", typeset.font("seguisb.ttf", 15), HOME_TEXT, "lm")])
+            cached = self._home_cache = ((x0, y0, x1, y1), pill, shape[:, :, 0] > 127)
+        _, pill, inside = cached
+        region = img[y0:y1, x0:x1]
+        region[inside] = pill[inside]
+        progress = controller.dwell_progress
+        if progress is not None and progress[0] == "home" and progress[1] > 0.02:
+            cv2.line(img, (x0 + 10, y1 - 5), (x0 + 10 + int((x1 - x0 - 20) * progress[1]), y1 - 5), TOOL_SELECTED, 4,
+                     cv2.LINE_AA)
 
     def _hint(self, img: np.ndarray, controller) -> None:
         """D56: why nothing is drawn, at the top of the canvas (left of the AI panel when it is open)."""

@@ -604,6 +604,8 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
                 break
             if handle_keys(keys, controller, now, clear_armed, saved_paths, save_all, toggle_light, size_light):
                 break
+            if controller.home_requested:                  # D88: HOME, held 1 s: as Esc (everything saved below)
+                break
         if trace is not None:
             trace.close()
         if last_t is not None:          # end an open stroke / erase / pinch cleanly (no hand, after the hold)
@@ -628,6 +630,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
         "calibration_created_at": calibration.created_at,
         "setup_check": setup_info,
         "brightness": brightness,
+        "home_pressed": controller.home_requested,     # D88
         "duration_s": duration,
         "frames": len(records),
         "processing_fps": (len(records) - 1) / duration if duration > 0 else 0.0,
