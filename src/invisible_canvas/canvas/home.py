@@ -3,9 +3,12 @@ clock), the temperature of a place, and the apps (D84: nothing else, nothing at 
 since §9.20 AI Learning beside it, each opened by pointing at it and holding (as a toolbar button), with a key, or
 with a click. Pure: no camera, no window; `tools/home.py` runs it.
 
-- The wallpaper is a soft blue-to-pink gradient made here, or an image file (`[home] wallpaper`). It stays bright:
-  the projection is the hand's only light, and a dark canvas stopped hand detection (D34: grey 40 -> 0 %, 80+ ->
-  100 %); the white text gets a soft shadow instead.
+- D95 (the user: "visually good and not ai generated ... stay with white"): the screen off-white (AI Learning's
+  bars), the clock, the date and the names near-black, the temperature grey, the apps flat ink-blue tiles with white
+  icons, the hold-to-open ring ink blue. Bright, as it must be: the projection is the hand's only light, and a dark
+  canvas stopped hand detection (D34: grey 40 -> 0 %, 80+ -> 100 %).
+- An image file (`[home] wallpaper`) instead: white text over a soft shadow, as before (D82); the soft blue-to-pink
+  gradient of D82 is kept (`gradient_wallpaper`) but no longer the default.
 - Everything but the cursor and the hold-to-open ring is drawn once a minute (or when the weather or the status
   changes) and copied over each frame.
 """
@@ -28,14 +31,25 @@ APP_GAP = 260                              # px between the apps' centres
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
 WHITE = (255, 255, 255)
 SHADOW = 0.45                      # how much the soft shadow darkens the wallpaper under white text
+# D95: AI Learning's palette (BGR)
+PAPER = (249, 247, 246)            # the screen: off-white (RGB 246, 247, 249)
+INK = (48, 34, 27)                 # the clock, the date, the apps' names (RGB 27, 34, 48)
+GREY = (116, 100, 91)              # the temperature and its icon (RGB 91, 100, 116)
+ACCENT = (163, 79, 30)             # ink blue (RGB 30, 79, 163): the apps' tiles, the hold-to-open ring
+ACCENT_TINT = (246, 230, 221)      # the stroke on the board icon
+TOAST = INK
 TILE = 112                         # px: the app icon's side
 TILE_REACH = 24                    # px around the icon (and over its name) that still opens it: easy to point at
 CURSOR_RADIUS = 38                 # the ring cursor, as the app's (D50 RING_RADIUS): outside the light
-TILE_TOP, TILE_BOTTOM = (242, 101, 88), (230, 90, 155)       # BGR: the icon's blue -> violet
-LEARN_TOP, LEARN_BOTTOM = (129, 46, 49), (237, 58, 124)      # BGR: AI Learning's indigo -> violet (its dark board)
 ICON_FONT, CAP = "SegoeIcons.ttf", ""                   # Segoe Fluent Icons: a graduation cap
 # The gradient's four corners (RGB), pastel and bright (D34): the mean luma ~165
 CORNERS_RGB = {"tl": (150, 172, 232), "tr": (92, 122, 214), "bl": (238, 182, 200), "br": (176, 150, 226)}
+
+
+def plain_wallpaper(size: tuple[int, int]) -> np.ndarray:
+    """D95: the default screen, off-white (BGR)."""
+    w, h = size
+    return np.full((h, w, 3), PAPER, np.uint8)
 
 
 def gradient_wallpaper(size: tuple[int, int]) -> np.ndarray:
@@ -122,7 +136,8 @@ class HomeScreen:
         self.size = (int(size[0]), int(size[1]))
         self.place = place
         self.apps = tuple(apps)
-        self.wallpaper = wallpaper if wallpaper is not None else gradient_wallpaper(self.size)
+        self.light = wallpaper is None                  # D95: the plain off-white screen, dark text
+        self.wallpaper = wallpaper if wallpaper is not None else plain_wallpaper(self.size)
         w, h = self.size
         cy = int(h * 0.70)
         first = w // 2 - APP_GAP * (len(self.apps) - 1) // 2
@@ -169,15 +184,9 @@ class HomeScreen:
         typeset.draw(img, ops)
 
     def _tile(self, img: np.ndarray, app: int = 0) -> None:
+        """D95: a flat ink-blue tile (D82: a blue-violet gradient) with the app's white icon."""
         x0, y0, x1, y1 = self.tiles[app]
-        top, bottom = (TILE_TOP, TILE_BOTTOM) if self.apps[app] == APP_NAME else (LEARN_TOP, LEARN_BOTTOM)
-        t = np.linspace(0, 1, y1 - y0, dtype=np.float32)[:, None, None]
-        grad = (np.array(top, np.float32) * (1 - t) + np.array(bottom, np.float32) * t)
-        grad = np.repeat(grad, x1 - x0, axis=1).astype(np.uint8)
-        mask = np.zeros((y1 - y0, x1 - x0, 3), np.uint8)
-        typeset.draw(mask, [("rrect", (0, 0, x1 - x0 - 1, y1 - y0 - 1), 28, (255, 255, 255), None)])
-        region = img[y0:y1, x0:x1]
-        np.copyto(region, grad, where=mask > 127)
+        typeset.draw(img, [("rrect", (x0, y0, x1 - 1, y1 - 1), 26, ACCENT, None)])
         cx, cy = self.centre_of(app)
         if self.apps[app] != APP_NAME:                   # AI Learning: a graduation cap
             typeset.draw(img, [("text", (cx, cy + 2), CAP, typeset.font(ICON_FONT, 64), WHITE, "mm")])
@@ -189,7 +198,7 @@ class HomeScreen:
         xs = np.linspace(cx - 24, cx + 22, 40)
         ys = cy - 8 + 9 * np.sin((xs - xs[0]) / 7.5)
         cv2.polylines(img, [np.round(np.column_stack([xs, ys])).astype(np.int32).reshape(-1, 1, 2)], False,
-                      TILE_TOP, 4, cv2.LINE_AA)
+                      ACCENT, 4, cv2.LINE_AA)
 
     def static(self, now: datetime, weather: Weather | None, status: dict) -> np.ndarray:
         """Everything but the cursor and the hold-to-open ring; drawn again only when it changes. D84 (user: "remove
@@ -201,19 +210,23 @@ class HomeScreen:
         w, h = self.size
         img = self.wallpaper.copy()
         cx = w // 2
-        ops = [("text", (cx, int(h * 0.30)), f"{now:%H:%M}", typeset.font(CLOCK_FONT, 150), WHITE, "mm"),
-               ("text", (cx, int(h * 0.30) + 98), date_text(now), typeset.font(TEXT_FONT, 30), WHITE, "mm")]
+        ink, grey = (INK, GREY) if self.light else (WHITE, WHITE)     # D95: dark on the off-white screen
+        ops = [("text", (cx, int(h * 0.30)), f"{now:%H:%M}", typeset.font(CLOCK_FONT, 150), ink, "mm"),
+               ("text", (cx, int(h * 0.30) + 98), date_text(now), typeset.font(TEXT_FONT, 30), ink, "mm")]
         temperature = temperature_text(self.place, weather)
         if temperature:
             f = typeset.font(TEXT_FONT, 26)
             tw = typeset.width(temperature, f)
             ty = int(h * 0.30) + 146
-            ops.append(("text", (cx + 22, ty), temperature, f, WHITE, "mm"))
+            ops.append(("text", (cx + 22, ty), temperature, f, grey, "mm"))
         for i, name in enumerate(self.apps):
-            ops.append(("text", (self.centre_of(i)[0], self.label_y), name, typeset.font(LABEL_FONT, 24), WHITE, "mm"))
-        self._with_shadow(img, ops)
+            ops.append(("text", (self.centre_of(i)[0], self.label_y), name, typeset.font(LABEL_FONT, 24), ink, "mm"))
+        if self.light:
+            typeset.draw(img, ops)
+        else:
+            self._with_shadow(img, ops)                  # white text on an image wallpaper (D82)
         if temperature:
-            weather_icon(img, weather_kind(weather.code), int(cx + 22 - tw / 2 - 26), ty)
+            weather_icon(img, weather_kind(weather.code), int(cx + 22 - tw / 2 - 26), ty, grey)
         for i in range(len(self.apps)):
             self._tile(img, i)
         self._static = (key, img)
@@ -227,12 +240,12 @@ class HomeScreen:
             f = typeset.font(TEXT_FONT, 22)
             half, y = int(typeset.width(message, f)) // 2 + 22, int(self.size[1] * 0.88)
             cx = self.size[0] // 2
-            typeset.draw(img, [("rrect", (cx - half, y - 22, cx + half, y + 22), 22, (70, 45, 35), None),
+            typeset.draw(img, [("rrect", (cx - half, y - 22, cx + half, y + 22), 8, TOAST, None),   # D95: a toast
                                ("text", (cx, y), message, f, WHITE, "mm")])
         cx, cy = self.centre_of(app)
         if progress > 0:                                 # the hold-to-open ring round the app being held
-            cv2.ellipse(img, (cx, cy), (TILE // 2 + 16, TILE // 2 + 16), -90, 0, 360 * min(progress, 1.0), WHITE, 6,
-                        cv2.LINE_AA)
+            cv2.ellipse(img, (cx, cy), (TILE // 2 + 16, TILE // 2 + 16), -90, 0, 360 * min(progress, 1.0),
+                        ACCENT if self.light else WHITE, 6, cv2.LINE_AA)
         if light is not None:                            # D50 / D70: the hand lit plain white, as in the app
             from ..display.handlight import paint
             paint(img, light)

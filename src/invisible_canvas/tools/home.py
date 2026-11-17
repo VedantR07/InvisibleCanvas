@@ -195,7 +195,7 @@ def run(config: Config, args) -> int:
         if config.home.wallpaper:
             wallpaper = image_wallpaper(config.root / config.home.wallpaper, size)
             if wallpaper is None:
-                print(f"[home] wallpaper {config.home.wallpaper} could not be read: the built-in gradient is used")
+                print(f"[home] wallpaper {config.home.wallpaper} could not be read: the plain screen is used")
         home = HomeScreen(size, config.home.place, wallpaper)
         cv2.setMouseCallback(s.projector.NAME, lambda event, x, y, *_: clicks.append((x, y))
                              if event == cv2.EVENT_LBUTTONDOWN else None)

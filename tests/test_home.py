@@ -11,7 +11,8 @@ import cv2
 import numpy as np
 import pytest
 
-from invisible_canvas.canvas.home import TILE_REACH, HomeScreen, gradient_wallpaper, image_wallpaper, temperature_text
+from invisible_canvas.canvas.home import (TILE_REACH, HomeScreen, gradient_wallpaper, image_wallpaper, plain_wallpaper,
+                                          temperature_text)
 from invisible_canvas.config import ConfigError, load_config
 from invisible_canvas.tools import home as home_tool
 from invisible_canvas.weather import Weather, WeatherFeed, parse_weather, weather_kind, weather_url
@@ -25,6 +26,8 @@ def test_the_wallpaper_is_bright_enough_for_the_hand_tracker():
     # D34: the projection is the hand's only light; grey 40 stopped hand detection, 80 and more found it every time
     grey = cv2.cvtColor(gradient_wallpaper(SIZE), cv2.COLOR_BGR2GRAY)
     assert grey.shape == (720, 1280) and grey.mean() > 140 and grey.min() > 110
+    plain = cv2.cvtColor(HomeScreen(SIZE).wallpaper, cv2.COLOR_BGR2GRAY)      # D95: the default, off-white
+    assert plain.min() > 240 and np.array_equal(HomeScreen(SIZE).wallpaper, plain_wallpaper(SIZE))
 
 
 def test_a_wallpaper_image_covers_the_screen_and_a_bad_one_is_none(tmp_path):
@@ -52,7 +55,7 @@ def test_the_clock_date_and_temperature_and_the_drawing_once_a_minute():
     home.frame(NOW.replace(minute=9), Weather(20.5, 0, 0.0), READY)
     assert home.redraws == 2
     clock = first[150:290, 470:810]
-    assert (clock.min(axis=2) > 235).sum() > 3000                              # the big white clock
+    assert (clock.max(axis=2) < 90).sum() > 3000                               # D95: the big dark clock
     assert (again != first).any()                                             # the cursor and the ring drawn
     assert temperature_text("Raipur", Weather(20.5, 0, 0.0)) == "Raipur   20°C" and temperature_text("Raipur", None) == ""
     with_message = home.frame(NOW.replace(minute=9), None, READY, message="The app could not start: see the laptop")

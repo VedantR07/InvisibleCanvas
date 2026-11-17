@@ -73,11 +73,11 @@ python -m pytest                          # unit tests
 
 ## The home screen (`home`, D82)
 
-Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisible_canvas home`). The projector shows a smart-board home screen: a soft gradient wallpaper (or your own image, `[home] wallpaper`), the clock and date from this laptop, the temperature of `[home] place` (Raipur) from Open-Meteo (free, no account; only the place's coordinates are sent, every 15 minutes; without internet the temperature is simply not shown; `[home] weather = false` turns it off), and one app, **Invisible Canvas**. Point at the app and hold for a second (as a toolbar button), press Enter on the laptop, or click it: the app opens and runs exactly as `draw` (its setup check first). Esc in the app saves and comes back to the home screen; Esc on the home screen closes everything. **Start it before the audience arrives (D83):** the camera opens and the setup check (the markers, and a recalibration if something moved) runs once, before the home screen appears; after that the app opens in about a second, with no markers. If the projector or camera is moved while the home screen is shown, press `c` on the laptop to check the setup again. Nothing else is on the wall (D84); whether the camera, the AI (Ollama) and the microphone are ready is shown in the camera window on the laptop. The laptop's camera window always shows the live camera (D85); if the setup check failed it says SETUP CHECK FAILED (the reason is in the terminal): keep the projection clear and press `c`, or close with Esc and run `calibrate`. The camera picture looks dark around the projection on purpose: its exposure is fixed low so the projection is not washed out. Options passed on to the app: `--mic`, `--no-ai`, `--no-voice`, `--no-light`, `--resume`.
+Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisible_canvas home`). The projector shows a smart-board home screen: a plain off-white screen with a dark clock and flat ink-blue app tiles (D95; or your own image, `[home] wallpaper`, with white text), the clock and date from this laptop, the temperature of `[home] place` (Raipur) from Open-Meteo (free, no account; only the place's coordinates are sent, every 15 minutes; without internet the temperature is simply not shown; `[home] weather = false` turns it off), and one app, **Invisible Canvas**. Point at the app and hold for a second (as a toolbar button), press Enter on the laptop, or click it: the app opens and runs exactly as `draw` (its setup check first). Esc in the app saves and comes back to the home screen; Esc on the home screen closes everything. **Start it before the audience arrives (D83):** the camera opens and the setup check (the markers, and a recalibration if something moved) runs once, before the home screen appears; after that the app opens in about a second, with no markers. If the projector or camera is moved while the home screen is shown, press `c` on the laptop to check the setup again. Nothing else is on the wall (D84); whether the camera, the AI (Ollama) and the microphone are ready is shown in the camera window on the laptop. The laptop's camera window always shows the live camera (D85); if the setup check failed it says SETUP CHECK FAILED (the reason is in the terminal): keep the projection clear and press `c`, or close with Esc and run `calibrate`. The camera picture looks dark around the projection on purpose: its exposure is fixed low so the projection is not washed out. Options passed on to the app: `--mic`, `--no-ai`, `--no-voice`, `--no-light`, `--resume`.
 
 ## AI Learning (`learn`, brain.md §9.20)
 
-The second app on the home screen, beside Invisible Canvas: a white learning board in a dark frame (D91, the user's picture). Write a topic or a question
+The second app on the home screen, beside Invisible Canvas: a white learning board (D91, the user's picture) in a white frame (D95). Write a topic or a question
 on the board (or loop SELECT round part of it) and choose one of the **three modes** at the right of the bottom row
 (D89); the first one reads the board with the local AI (or press **UNDERSTAND** in the top bar to read new writing):
 
@@ -107,6 +107,16 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
+
+## The look: white, one accent (D95)
+
+All three screens (the home screen, Invisible Canvas, AI Learning) share one look, chosen by the user from three
+previews: white boards, off-white bars and thin grey lines, near-black text in Segoe UI, and one accent, a deep ink
+blue (#1E4FA3), used only for what is in use (a light tint with the icon and label in ink blue), the one main action
+(Understand), the selection and the hold-to-press progress. Green, red and amber keep meaning right, wrong and partly
+right. No dark bars, gradients or glows; the AI panels are sections on hairlines, not boxed cards. Every button is
+where it was. Because the whole projection is now bright, AI Learning's setup watch watches its outline, as
+Invisible Canvas always has.
 
 ## The AI: Google Gemini first, then Groq, then the local model (D93, D94)
 
