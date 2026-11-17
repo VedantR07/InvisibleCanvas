@@ -108,33 +108,42 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
-## The AI: Google Gemini first, the local model when Gemini cannot answer (D93)
+## The AI: Google Gemini first, then Groq, then the local model (D93, D94)
 
 Every AI request of both apps (AI Learning's reading of the board and its three modes; Invisible Canvas's AI panel on
-writing) goes through one provider (`ai/provider.py`): **Gemini** (`gemini-3.5-flash-lite`, Google's official SDK
-`google-genai`) when it can answer, else the **local model** (Ollama, `qwen3-vl:8b-instruct`) at once. No internet, a
-timeout (15-30 s per request), Gemini overloaded, a used-up quota, or a refused key: the local model answers, and
-Gemini is tried again later (overloaded 20 s, no internet 30 s, a timeout 60 s, a used-up quota 15 min, a refused key
-or an unknown model not this session; never retried in a loop). If both fail, the wall says why. Without internet
-everything works with the local model, as before; the app never needs internet to start.
+writing) goes through one provider (`ai/provider.py`), which asks, in order:
+1. **Gemini** (`gemini-3.5-flash-lite`, Google's official SDK `google-genai`);
+2. **Groq** (`openai/gpt-oss-120b`, Groq's official SDK `groq`), when Gemini cannot answer;
+3. the **local model** (Ollama, `qwen3-vl:8b-instruct`), when neither can.
+
+No internet, a timeout (15-30 s per request), an overloaded service, a used-up quota, a refused key or an unusable
+answer: the next one answers that request at once, and the one that failed is tried again later (overloaded 20 s, no
+internet 30 s, a timeout 60 s, a used-up quota as long as its `retry-after` says or 15 min, a refused key or an unknown
+model not this session; never retried in a loop). If all three fail, the wall says why. Without internet everything
+works with the local model, as before; the app never needs internet to start. **Images** (the board's writing, the AI
+panel's selections) go from Gemini to the local model: Groq's only model reading images is a preview, so Groq answers
+text only unless `GROQ_VISION_MODEL` names one. A switch loses nothing: each AI gets the same request (the topic, the
+mode's task, the lesson plan, the practice question and the student's answer, the image).
 
 **Set it up (once):**
-1. Get a free key at https://aistudio.google.com/apikey (sign in with a Google account). Keep its Google project
-   **without billing**: it stays on the free tier and is never charged.
-2. In this folder copy `.env.example` to `.env` and put the key after `GEMINI_API_KEY=` (no quotes needed). `.env`
-   is git-ignored; never put the key anywhere else (not in `.env.example`, which is committed).
+1. Gemini: a free key at https://aistudio.google.com/apikey; keep its Google project **without billing** (the free
+   tier, never charged). Groq: a free key at https://console.groq.com/keys (the free plan; stay on it).
+2. In this folder copy `.env.example` to `.env` and put the keys after `GEMINI_API_KEY=` and `GROQ_API_KEY=` (no
+   quotes needed). `.env` is git-ignored; never put a key anywhere else (not in `.env.example`, which is committed).
 3. Start the app as usual (`Invisible Canvas.bat`, or `.venv\Scripts\python -m invisible_canvas home`). Without a
-   key (or `AI_PROVIDER=ollama` in `.env`) only the local model is used.
+   key that AI is skipped; with `AI_PROVIDER=ollama` in `.env` only the local model is used.
 
-`AI_PROVIDER=auto` (default) | `gemini` (Gemini only) | `ollama` (the local model only); `GEMINI_MODEL`,
-`OLLAMA_MODEL`, `OLLAMA_BASE_URL` too. `GEMINI_MODEL=gemini-3.8-flash` is Google's strongest Flash (on 2026-11-18 it
-was overloaded: "503 high demand" and timeouts, while 3.5 Flash-Lite answered in 1-3 s). **Who answered:** AI
-Learning shows *Gemini Online* / *Ollama Offline* / *AI Unavailable* in its top bar and "By Gemini" / "By the local AI
-(Ollama): no internet" above each answer; Invisible Canvas's AI panel says "(Gemini)" or "(local AI)" in its title.
-Smart Lines' line reading and the voice fix stay on the local model (fast, nothing leaves the laptop). **Documents
-stay on the laptop:** the AI on an opened document's page is the local model's, unless `GEMINI_DOCUMENTS=true` in
-`.env`. **Privacy:** on the free tier Google may use what is sent (the image of the selected writing, the question,
-the topic, typed answers) to improve its products; with `AI_PROVIDER=ollama` nothing leaves the laptop.
+`AI_PROVIDER=auto` (default) | `gemini` | `groq` | `ollama` (each alone); `GEMINI_MODEL`, `GROQ_MODEL`,
+`GROQ_VISION_MODEL`, `OLLAMA_MODEL`, `OLLAMA_BASE_URL` too. `GEMINI_MODEL=gemini-3.8-flash` is Google's strongest
+Flash (on 2026-11-18 it was overloaded). **Who answered:** AI Learning shows *Gemini – Connected* / *Groq – Active* /
+*Ollama – Offline Mode* / *AI – Unavailable* in its top bar and "By Gemini" / "By Groq: Gemini is busy or down" / "By
+the local AI (Ollama): no internet" above each answer; Invisible Canvas's AI panel says "(Gemini)", "(Groq)" or
+"(local AI)" in its title. Smart Lines' line reading and the voice fix stay on the local model. **Documents stay on
+the laptop:** the AI on an opened document's page is the local model's, unless `GEMINI_DOCUMENTS=true` in `.env`.
+**Privacy:** on Gemini's free tier Google may use what is sent (the image of the selected writing, the question, the
+topic, typed answers) to improve its products; Groq states it does not retain inference data by default (logs up to 30
+days only for troubleshooting or abuse; can be switched off in its Data Controls). With `AI_PROVIDER=ollama` nothing
+leaves the laptop.
 
 ## Pages, documents and the AI on documents (`draw`)
 

@@ -91,9 +91,10 @@ fallbacks = true           # server-side refusal fallbacks
 # sentence each, given with every request. Edit freely.
 facts = ["Shri Shankaracharya Institute of Professional Management and Technology (SSIPMT) is in Raipur, Chhattisgarh, India."]
 # D93 (user): Google Gemini first (the free tier: no charge while the Google project has no billing), the local model
-# above when Gemini cannot answer (no internet, quota, a bad key, a timeout). "auto" (default) | "gemini" | "ollama".
-# The key goes ONLY in the environment or in .env (GEMINI_API_KEY=...; .env is git-ignored), never in this file.
-# AI_PROVIDER / GEMINI_MODEL / OLLAMA_MODEL / OLLAMA_BASE_URL there override the values here.
+# above when Gemini cannot answer (no internet, quota, a bad key, a timeout); D94: Groq between the two.
+# "auto" (default: Gemini, Groq, the local model) | "gemini" | "groq" | "ollama" (each alone).
+# The keys go ONLY in the environment or in .env (GEMINI_API_KEY=..., GROQ_API_KEY=...; .env is git-ignored), never
+# in this file. AI_PROVIDER / GEMINI_MODEL / GROQ_MODEL / OLLAMA_MODEL / OLLAMA_BASE_URL there override the values here.
 provider = "auto"
 # Google's model list 2026-11-18: gemini-3.5-flash-lite and gemini-3.8-flash both Stable, both read images. Live the
 # same night 3.8 Flash answered "503 high demand" / timed out while 3.5 Flash-Lite answered in 1.5-4.5 s: Flash-Lite
@@ -104,6 +105,14 @@ gemini_thinking = "low"
 # An opened document's pages (PDF, slides) stay on this laptop: the AI on a document is the local model's, unless
 # this is true (or GEMINI_DOCUMENTS=true in .env). Writing on the board goes to Gemini either way.
 gemini_documents = false
+# D94 (user): Groq, the second cloud AI: asked when Gemini cannot answer, before the local model. The key goes ONLY in
+# the environment or .env (GROQ_API_KEY=...). Groq's model list read 2026-11-18 with the user's key (the free plan):
+# openai/gpt-oss-120b is a production reasoning model, text only (live: 1-2 s, valid JSON). Images do not go to Groq
+# (its only image model, qwen/qwen3.8-27b, is a preview) unless groq_vision_model / GROQ_VISION_MODEL is set.
+groq_model = "openai/gpt-oss-120b"
+groq_vision_model = ""
+groq_timeout_s = 20.0
+groq_reasoning = "low"
 
 [smart_lines]
 # D62 (brain.md section 9.15): Smart Lines, the LINES tool. Projector px on the 1280 x 720 canvas, above the toolbar

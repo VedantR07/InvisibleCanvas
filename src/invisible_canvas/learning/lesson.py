@@ -24,7 +24,7 @@ class Lesson:
     written: str = ""                     # what the board said (the question as written)
     kind: str = ""                        # "topic" or "question"
     alternatives: list = field(default_factory=list)   # D92: other readings of the writing, to choose from
-    by: dict = field(default_factory=dict)             # D93: mode -> {"provider", "fallback"} (who wrote it, why)
+    by: dict = field(default_factory=dict)             # D93: mode -> {"provider", "fallback", "skipped"} (who, why)
     core: dict | None = None
     outline: dict | None = None
     sections: list = field(default_factory=list)

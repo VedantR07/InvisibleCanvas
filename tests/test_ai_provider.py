@@ -1,11 +1,13 @@
 """D93: Gemini first, the local model (Ollama) when Gemini cannot answer: the .env settings, the error kinds, the
 fallback and when Gemini is tried again, the modes, and that the key never appears in a message. No test reaches
-the internet or a real Ollama."""
+the internet or a real Ollama. (D94's Groq between the two: `test_ai_chain.py`; here Groq has no key.)"""
 
 import io
 import json
 import socket
+import tempfile
 import urllib.error
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +17,7 @@ from invisible_canvas.ai.provider import AIProvider
 from invisible_canvas.config import load_config
 
 KEY = "AIzaTESTKEY-0123456789"
+NO_ENV = Path(tempfile.mkdtemp(prefix="ic-noenv-"))      # D94: never the project's .env (it holds the real keys)
 
 
 class FakeGemini:
@@ -53,7 +56,7 @@ def ollama(reply=None, error=None, calls=None):
 
 
 def provider(gemini, opener=None, mode="auto", clock=None, tmp_path=None):
-    env = EnvSettings(tmp_path or ".", environ={"AI_PROVIDER": mode})
+    env = EnvSettings(tmp_path or NO_ENV, environ={"AI_PROVIDER": mode})
     return AIProvider(load_config().ai, env=env, gemini=gemini, opener=opener or ollama(), clock=clock or Clock())
 
 
@@ -99,7 +102,7 @@ def test_gemini_answers_first_and_the_local_model_is_not_asked():
     p = provider(FakeGemini(), ollama(calls=calls))
     r = ask(p)
     assert r.ok and r.provider == "gemini" and json.loads(r.text) == {"answer": "from gemini"} and not calls
-    assert p.status == "gemini" and p.status_text == "Gemini Online"
+    assert p.status == "gemini" and p.status_text == "Gemini – Connected"
 
 
 def test_no_internet_falls_back_at_once_and_gemini_is_tried_again_30_s_later():
@@ -108,7 +111,7 @@ def test_no_internet_falls_back_at_once_and_gemini_is_tried_again_30_s_later():
     p = provider(g, clock=clock)
     r = ask(p)
     assert r.ok and r.provider == "ollama" and r.fallback == "offline" and g.calls == 1
-    assert p.status == "ollama" and p.status_text == "Ollama Offline"
+    assert p.status == "ollama" and p.status_text == "Ollama – Offline Mode"
     ask(p)
     assert g.calls == 1                                                    # not again within 30 s
     clock.t += 31
@@ -146,7 +149,7 @@ def test_when_both_fail_the_wall_is_told_why_and_nothing_is_empty():
     p = provider(FakeGemini(ProviderError("offline")), ollama(error=urllib.error.URLError("refused")))
     r = ask(p)
     assert not r.ok and not r.text and r.error.startswith("The AI is unavailable: no internet, and")
-    assert "not running" in r.error and p.status == "unavailable" and p.status_text == "AI Unavailable"
+    assert "not running" in r.error and p.status == "unavailable" and p.status_text == "AI – Unavailable"
 
 
 def test_the_modes_gemini_only_and_ollama_only():
@@ -216,7 +219,7 @@ def test_gemini_documents_setting(value, allowed, tmp_path):
 def test_a_request_s_own_gemini_timeout_reaches_gemini():
     g = FakeGemini()
     p = provider(g)
-    p.chat("read", "s", "u", None, gemini_timeout_s=15.0)
+    p.chat("read", "s", "u", None, cloud_timeout_s=15.0)
     assert g.timeout_s == 15.0
     ask(p)
     assert g.timeout_s is None                                            # otherwise the client's own (30 s)

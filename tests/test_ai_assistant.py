@@ -15,7 +15,7 @@ ANSWER = '{"transcription": "WHAT IS SQL", "result": "SQL is a language for data
 
 
 class FakeProvider:
-    gemini_model, ollama_model = "gemini-3.8-flash", "qwen3-vl:8b-instruct"
+    gemini_model, groq_model, ollama_model = "gemini-3.8-flash", "openai/gpt-oss-120b", "qwen3-vl:8b-instruct"
 
     def __init__(self, reply, send_documents=False):
         self.reply, self.asked, self.options, self.send_documents = reply, [], [], send_documents

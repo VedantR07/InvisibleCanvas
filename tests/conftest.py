@@ -1,9 +1,23 @@
-"""D93: no test may reach Google Gemini (the network, the user's quota), even when the project's .env holds a key:
-every test runs with AI_PROVIDER=ollama unless it builds its own provider settings."""
+"""D93, D94: no test may reach a cloud AI (Google Gemini, Groq: the network, the user's quota), even when the
+project's .env holds the keys: every test runs with AI_PROVIDER=ollama unless it builds its own provider settings,
+and a cloud client that would open a real connection fails the test at once (a test hands in its own stand-in)."""
 
 import pytest
+
+from invisible_canvas.ai.gemini import GeminiClient
+from invisible_canvas.ai.groq_client import GroqClient
+
+
+def _guarded(original):
+    def _sdk(self):
+        if self._client is None and self.api_key:
+            pytest.fail("a test reached a cloud AI with a real key (the network, the user's quota)")
+        return original(self)
+    return _sdk
 
 
 @pytest.fixture(autouse=True)
 def _local_ai_only(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "ollama")
+    monkeypatch.setattr(GeminiClient, "_sdk", _guarded(GeminiClient._sdk))
+    monkeypatch.setattr(GroqClient, "_sdk", _guarded(GroqClient._sdk))

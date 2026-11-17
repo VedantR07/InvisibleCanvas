@@ -95,6 +95,14 @@ class AIConfig:
     # the master prompt: "Do not silently send user documents to cloud services": an opened document's pages go to
     # the local model only, unless this (or GEMINI_DOCUMENTS=true in .env) allows Gemini to read them
     gemini_documents: bool = False
+    # D94 (user): Groq, the second cloud AI (after Gemini, before the local model); GROQ_API_KEY only in the
+    # environment or .env; GROQ_MODEL / GROQ_VISION_MODEL there override these. Groq's model list read 2026-11-18 with
+    # the user's key: gpt-oss-120b production, text only; the only model reading images (qwen/qwen3.8-27b) a preview:
+    # images do not go to Groq unless a vision model is set (the user's choice)
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_vision_model: str = ""
+    groq_timeout_s: float = 20.0
+    groq_reasoning: str = "low"    # low | medium | high (gpt-oss: these three)
 
 
 @dataclass(frozen=True)
@@ -227,12 +235,16 @@ def _check(config: Config) -> None:
         raise ConfigError(f"[ai] effort must be one of {', '.join(AI_EFFORTS)}")
     if not ai.model.strip():
         raise ConfigError("[ai] model must not be empty")
-    if ai.provider not in ("auto", "gemini", "ollama"):
-        raise ConfigError('[ai] provider must be "auto", "gemini" or "ollama"')
+    if ai.provider not in ("auto", "gemini", "groq", "ollama"):
+        raise ConfigError('[ai] provider must be "auto", "gemini", "groq" or "ollama"')
     if ai.gemini_thinking not in ("minimal", "low", "medium", "high") or not ai.gemini_model.strip():
         raise ConfigError("[ai] gemini_thinking must be minimal / low / medium / high and gemini_model not empty")
     if not 10.0 <= ai.gemini_timeout_s <= 300.0:                        # Google refuses a deadline under 10 s
         raise ConfigError("[ai] gemini_timeout_s must be 10-300 s")
+    if ai.groq_reasoning not in ("low", "medium", "high") or not ai.groq_model.strip():
+        raise ConfigError("[ai] groq_reasoning must be low / medium / high and groq_model not empty")
+    if not 2.0 <= ai.groq_timeout_s <= 300.0:
+        raise ConfigError("[ai] groq_timeout_s must be 2-300 s")
     lines = config.smart_lines
     for name in ("zone", "notes"):
         rect = getattr(lines, name)

@@ -17,6 +17,7 @@ import time
 import cv2
 import numpy as np
 
+from ..ai.provider import STATUS_TEXT
 from ..canvas import text as typeset
 from ..canvas.render import RING_RADIUS, draw_stroke
 from ..display.handlight import paint
@@ -153,8 +154,8 @@ class LearningRenderer:
         title = title_text(c)
         right = (u.rect.x if c.ai else check.rect.x) - 16
         if c.ai and c.ai_status:                         # D93: which AI answers now, small, before Understand
-            label = {"gemini": "Gemini Online", "ollama": "Ollama Offline", "unavailable": "AI Unavailable"}[c.ai_status]
-            dot = {"gemini": theme.GOOD, "ollama": theme.WARN, "unavailable": theme.BAD}[c.ai_status]
+            label = STATUS_TEXT[c.ai_status]           # D94: "Gemini – Connected", "Groq – Active", ...
+            dot = {"gemini": theme.GOOD, "groq": theme.BLUE, "ollama": theme.WARN, "unavailable": theme.BAD}[c.ai_status]
             f = _font(theme.UI_SEMIBOLD, 14)
             tw = int(typeset.width(label, f))
             ops.append(("rrect", (right - tw - 34, mid - 13, right, mid + 13), 13, theme.PANEL, theme.EDGE))

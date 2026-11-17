@@ -148,7 +148,8 @@ class LessonRunner:
         if r.get("ok") and r.get("provider"):           # D93: who wrote it (and why not Gemini)
             mode = {"read": "read", "core": "core", "outline": "deep", "section": "deep", "practice": "practice",
                     "evaluate": "practice"}[kind]
-            self.lesson.by[mode] = {"provider": r["provider"], "fallback": r.get("fallback", "")}
+            self.lesson.by[mode] = {"provider": r["provider"], "fallback": r.get("fallback", ""),
+                                    "skipped": r.get("skipped", [])}
         return event
 
     def _apply_answer(self, name: str, kind: str, r: dict) -> str | None:

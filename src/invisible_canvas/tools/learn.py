@@ -377,7 +377,7 @@ def run(config: Config, args, prepared=None) -> int:
                     controller.show_notice(text, 8.0)
                 runner.notices.clear()
                 controller.busy = {m: runner.busy(m) for m in MODES}
-                controller.ai_status = provider.status          # D93: Gemini Online / Ollama Offline / AI Unavailable
+                controller.ai_status = provider.status          # D93, D94: Gemini / Groq / Ollama / unavailable
                 controller.reading = runner.reading
                 if controller.sheet_shown:
                     runner.ensure(controller.mode)       # e.g. the rest of a lesson after a retry
@@ -483,7 +483,9 @@ def run(config: Config, args, prepared=None) -> int:
         "deleted": deleted,
         "ai": None if runner is None else {                       # D89
             "provider": {"mode": provider.mode, "status_at_end": provider.status, "gemini_model": provider.gemini_model,
-                         "has_key": provider.has_key, "calls": dict(provider.log)},   # D93 (never the key)
+                         "has_key": provider.has_key, "groq_model": provider.groq_model,
+                         "groq_vision_model": provider.groq_vision_model, "has_groq_key": provider.has_groq_key,
+                         "calls": dict(provider.log), "errors": list(provider.recent)},   # D93, D94 (never a key)
             "by": dict(runner.lesson.by),
             "topic": runner.lesson.topic, "written": runner.lesson.written, "mode_at_end": controller.mode,
             "requests": dict(runner.log), "latency_s": dict(runner.latency),

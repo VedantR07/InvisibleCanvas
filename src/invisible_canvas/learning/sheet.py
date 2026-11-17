@@ -405,12 +405,13 @@ def practice_content(b: Builder, lesson: Lesson, busy: bool, typing: bool, typed
 
 
 def by_text(by: dict) -> str:
-    """D93: "By Gemini", or "By the local AI (Ollama): no internet" (why Gemini did not answer)."""
-    from ..ai.provider import gemini_reason
-    if by.get("provider") == "gemini":
-        return "By Gemini"
-    reason = by.get("fallback", "")
-    return "By the local AI (Ollama)" + (f": {gemini_reason(reason)}" if reason and reason != "off" else "")
+    """D93, D94: "By Gemini"; "By Groq: Gemini is busy or down"; "By the local AI (Ollama): no internet" (why the
+    cloud AIs before it did not answer). A lesson saved before D94 has only Gemini's reason ("fallback")."""
+    from ..ai.provider import NAMES, why_text
+    provider = by.get("provider", "")
+    skipped = [tuple(s) for s in by.get("skipped") or []] or ([("gemini", by["fallback"])] if by.get("fallback") else [])
+    why = why_text(skipped) if provider != "gemini" else ""
+    return f"By {NAMES.get(provider, provider)}" + (f": {why}" if why else "")
 
 
 def read_as(b: Builder, lesson: Lesson, typing_topic: bool, typed: str, mode: str = "core") -> None:
@@ -427,7 +428,7 @@ def read_as(b: Builder, lesson: Lesson, typing_topic: bool, typed: str, mode: st
         return
     by = lesson.by.get(mode)                           # D93: who wrote what is shown
     if by:
-        b.text(by_text(by), "small", theme.BLUE if by["provider"] == "gemini" else theme.PARTLY)
+        b.text(by_text(by), "small", theme.BLUE if by["provider"] in ("gemini", "groq") else theme.PARTLY)
     if lesson.written:
         b.text(f"Read from the board: \u201c{lesson.written}\u201d", "small", theme.SHEET_MUTED)
     chips = [(f"alt:{k}", f"{a}?") for k, a in enumerate(lesson.alternatives[:2])] + [("topic:type", "Type it")]

@@ -2,17 +2,7 @@
 
 `GeminiClient.generate(system, user, schema, png, max_tokens)` asks for a JSON answer that follows `schema` (the
 same schemas as the local model's) and returns its text; an image (PNG) can go with it (Gemini Flash reads images).
-Every failure is raised as `ProviderError` with a kind the provider acts on:
-
-    offline      no connection (DNS, connection refused, no network)
-    timeout      no answer within the timeout
-    auth         the key is missing, invalid, expired, reported as leaked, or the project is not allowed (401, 403)
-    quota        a rate limit or the daily quota (429)
-    not_found    the model does not exist (404)
-    unavailable  the service is overloaded or failing (5xx)
-    bad_request  the request was refused (400), e.g. a schema the model does not take
-    bad_response no usable text came back
-    no_sdk / no_key
+Every failure is raised as `ProviderError` with a kind the provider acts on (`ai/errors.py`, shared with Groq: D94).
 
 Retries are left to the provider (one attempt here: the SDK's own retries would hold a worker for up to a minute on
 an exhausted quota). The key is never put in a message: errors are reduced to their kind, code and a short text with
@@ -20,54 +10,13 @@ the key removed."""
 
 from __future__ import annotations
 
-import socket
 import time
+
+from .errors import KINDS, ProviderError, _clean, classify  # noqa: F401  (D93's names, kept here)
 
 # 2026-11-18, the real API: "400 INVALID_ARGUMENT Manually set deadline 9s is too short. Minimum allowed deadline is
 # 10s." (the SDK's timeout is sent to Google as the request's deadline)
 MIN_TIMEOUT_S = 10.0
-
-KINDS = ("offline", "timeout", "auth", "quota", "not_found", "unavailable", "bad_request", "bad_response", "no_sdk",
-         "no_key")
-
-
-class ProviderError(Exception):
-    def __init__(self, kind: str, detail: str = "", code: int | None = None):
-        super().__init__(f"{kind}: {detail}" if detail else kind)
-        self.kind, self.detail, self.code = kind, detail, code
-
-
-def _clean(text: str, key: str) -> str:
-    text = " ".join(str(text).split())[:200]
-    return text.replace(key, "[key]") if key else text
-
-
-def classify(exc: Exception, key: str = "") -> ProviderError:
-    """Any exception from the SDK or the network -> ProviderError (no key in the text)."""
-    if isinstance(exc, ProviderError):
-        return exc
-    code = getattr(exc, "code", None)
-    if isinstance(code, int) and code >= 100:
-        status = str(getattr(exc, "status", "") or "")
-        detail = _clean(f"{code} {status} {getattr(exc, 'message', '') or ''}", key)
-        if code in (401, 403) or (code == 400 and "api key" in detail.lower()):
-            # 2026-11-18, the real API: an invalid key came back as 400 INVALID_ARGUMENT "API key not valid", not 401
-            return ProviderError("auth", detail, code)
-        if code == 429:
-            return ProviderError("quota", detail, code)
-        if code == 404:
-            return ProviderError("not_found", detail, code)
-        if code in (408, 504):
-            return ProviderError("timeout", detail, code)
-        if code >= 500:
-            return ProviderError("unavailable", detail, code)
-        return ProviderError("bad_request", detail, code)
-    name = type(exc).__name__.lower()
-    if "timeout" in name or isinstance(exc, (TimeoutError, socket.timeout)):
-        return ProviderError("timeout", _clean(type(exc).__name__, key))
-    if "connect" in name or "network" in name or isinstance(exc, (ConnectionError, socket.gaierror, OSError)):
-        return ProviderError("offline", _clean(type(exc).__name__, key))
-    return ProviderError("unavailable", _clean(f"{type(exc).__name__}", key))
 
 
 class GeminiClient:

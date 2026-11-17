@@ -220,9 +220,25 @@ def board_png(strokes) -> bytes | None:
 
 # D93: what the local model gets besides the request (Gemini ignores temperature on 3.6+ and has its own limits)
 OLLAMA_OPTIONS = {"num_ctx": 8192, "repeat_penalty": 1.15}     # a section ran on, repeating itself (D89)
-# D93: how long Gemini may take per request before the local model answers instead (live 2026-11-18: reading 4.5 s,
+# D93: how long a cloud AI (Gemini, Groq: D94) may take per request before the next one answers instead (live 2026-11-18: reading 4.5 s,
 # core 2.1 s when it answered; a hanging model ended only at the deadline)
-GEMINI_TIMEOUT_S = {"read": 15.0, "core": 20.0, "outline": 20.0, "section": 25.0, "practice": 30.0, "evaluate": 15.0}
+CLOUD_TIMEOUT_S = {"read": 15.0, "core": 20.0, "outline": 20.0, "section": 25.0, "practice": 30.0, "evaluate": 15.0}
+
+
+# D94: Groq's gpt-oss writes "Light‑Dependent" (a non-breaking hyphen) and narrow no-break spaces, which the board's
+# handwriting font (Ink Free, the titles) cannot draw: plain ones instead, in every text of every answer (`tidy`)
+_PLAIN_CHARS = str.maketrans({"‑": "-", "‐": "-", " ": " ", " ": " "})
+
+
+def tidy(value):
+    """An answer with plain hyphens and spaces in all its texts (`_PLAIN_CHARS`), whichever AI wrote it."""
+    if isinstance(value, str):
+        return value.translate(_PLAIN_CHARS)
+    if isinstance(value, list):
+        return [tidy(v) for v in value]
+    if isinstance(value, dict):
+        return {k: tidy(v) for k, v in value.items()}
+    return value
 
 
 def plain(text) -> str:
@@ -311,7 +327,7 @@ def clean_practice(d: dict) -> list[dict]:
 
 
 class LearningAI:
-    """Blocking calls through the AI provider (D93: Google Gemini first, the local model when Gemini cannot answer):
+    """Blocking calls through the AI provider (D93, D94: Google Gemini, then Groq, then the local model):
     run them in the learning worker's thread (`learning/worker.py`). `provider`: an `ai.provider.AIProvider` (one per
     app); `opener`: a test's stand-in for Ollama, which then is the only AI asked."""
 
@@ -326,22 +342,23 @@ class LearningAI:
     def _ask(self, kind: str, system: str, user: str, schema: dict, png: bytes | None = None) -> dict:
         r = self.provider.chat(kind, system + facts_text(self.cfg.facts), user, schema, png, MAX_TOKENS[kind],
                                ollama_options=OLLAMA_OPTIONS | {"temperature": TEMPERATURE.get(kind, 0)},
-                               gemini_timeout_s=GEMINI_TIMEOUT_S[kind])
-        base = {"latency_s": r.latency_s, "provider": r.provider, "fallback": r.fallback, **r.usage}
+                               cloud_timeout_s=CLOUD_TIMEOUT_S[kind])
+        base = {"latency_s": r.latency_s, "provider": r.provider, "fallback": r.fallback,
+                "skipped": [list(s) for s in r.skipped], **r.usage}
         if not r.ok:                                     # every failure is a sentence on the wall, never a crash
             return {"ok": False, "error": r.error, **base}
         if r.truncated:
             kept = salvage(r.text, SALVAGE.get(kind, ""))
             if kept is None:
                 return {"ok": False, "error": "The AI's answer was cut off: try again.", **base}
-            return {"ok": True, "data": kept, "cut_off": True, **base}
+            return {"ok": True, "data": tidy(kept), "cut_off": True, **base}
         try:
             content = json.loads(r.text or "")
             if not isinstance(content, dict):
                 raise ValueError("not an object")
         except ValueError:
             return {"ok": False, "error": "The AI's answer could not be read: try again.", **base}
-        return {"ok": True, "data": content, **base}
+        return {"ok": True, "data": tidy(content), **base}
 
     def warm_up(self) -> bool:
         """Load the local model now (best effort) and check Gemini's key and model (no answer generated)."""

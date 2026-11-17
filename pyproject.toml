@@ -38,6 +38,11 @@ ai = [
 gemini = [
     "google-genai>=3.4,<4",
 ]
+# D94 (user, 2026-11-18): Groq, the second cloud AI (after Gemini, before the local model). Groq's official SDK; its
+# free plan with a key from console.groq.com. Without it (or without a key) Gemini and the local model answer.
+groq = [
+    "groq>=1.7,<2",
+]
 # D75 voice writing (brain.md section 9.19): speech to text on this laptop, free and offline (MIT). The model folder
 # (models/whisper/base.en) is downloaded separately. sounddevice (the microphone) already comes with MediaPipe.
 voice = [
