@@ -144,6 +144,11 @@ def run_home(monkeypatch, cursors, keys, check=True):
         log["launched"].append((args, prepared))
         return 0
 
+    def learn(config, args, prepared):                  # §9.20: the second app
+        log["events"].append("learn")
+        log["launched"].append((args, prepared))
+        return 0
+
     monkeypatch.setattr(home_tool, "HandTracker", lambda **options: FakeTracker())
     monkeypatch.setattr(home_tool, "open_session", session)
     monkeypatch.setattr(home_tool, "prepare", prepare)
@@ -155,6 +160,7 @@ def run_home(monkeypatch, cursors, keys, check=True):
     monkeypatch.setattr(home_tool.cv2, "pollKey", lambda: keys.pop(0) if keys else 27)
     monkeypatch.setattr(home_tool.time, "sleep", lambda s: None)
     monkeypatch.setattr(home_tool.draw_tool, "run", app)
+    monkeypatch.setattr(home_tool.learn_tool, "run", learn)
     args = SimpleNamespace(windowed=False, mic=None, no_ai=False, no_voice=False, no_light=False, resume=False,
                            seconds=0.0)
     return home_tool.run(cfg, args), log
@@ -172,6 +178,45 @@ def test_the_setup_is_checked_before_the_home_screen_and_holding_opens_the_app_a
     args, prepared = log["launched"][0]
     assert args.command == "draw" and prepared.mapper == "mapper"       # the checked setup handed to the app
     assert log["events"] == ["session opened", "check", "app", "session closed", "tracker closed"]
+
+
+def test_two_apps_side_by_side_each_opened_on_its_own_icon():
+    # §9.20: AI Learning beside Invisible Canvas
+    home = HomeScreen(SIZE, "Raipur")
+    assert home.apps == ("Invisible Canvas", "AI Learning") and len(home.tiles) == 2
+    (a, ay), (b, by) = home.centre_of(0), home.centre_of(1)
+    assert ay == by and b - a >= 200 and abs((a + b) / 2 - 640) <= 1          # one row, centred
+    assert home.app_at((a, ay)) == 0 and home.app_at((b, by)) == 1 and home.app_at(((a + b) / 2, ay)) is None
+    assert home.app_at((b, home.label_y + 10)) == 1 and home.app_at((640, 200)) is None
+    img = home.frame(NOW, None, READY, progress=0.5, app=1)
+    plain = home.frame(NOW, None, READY)
+    ring = (img != plain).any(axis=2)
+    ys, xs = np.nonzero(ring)
+    assert xs.min() > a + 60                                                  # the ring round the held app only
+
+
+def test_holding_on_ai_learning_opens_it_with_the_checked_setup(monkeypatch):
+    centre = HomeScreen(SIZE).centre_of(1)
+    clock = iter(np.arange(0, 100, 0.1))
+    monkeypatch.setattr(home_tool.time, "perf_counter", lambda: next(clock))
+    code, log = run_home(monkeypatch, [centre] * 13, [-1] * 14)
+    assert code == 0 and log["events"] == ["session opened", "check", "learn", "session closed", "tracker closed"]
+    args, prepared = log["launched"][0]
+    assert args.command == "learn" and prepared.mapper == "mapper"
+
+
+def test_keys_1_and_2_open_either_app_and_enter_still_opens_invisible_canvas(monkeypatch):
+    code, log = run_home(monkeypatch, [], [-1, ord("2"), -1, 13, -1, ord("1"), -1])
+    assert code == 0 and [e for e in log["events"] if e in ("app", "learn")] == ["learn", "app", "app"]
+
+
+def test_moving_from_one_app_to_the_other_starts_the_hold_again(monkeypatch):
+    home = HomeScreen(SIZE)
+    clock = iter(np.arange(0, 100, 0.1))
+    monkeypatch.setattr(home_tool.time, "perf_counter", lambda: next(clock))
+    cursors = [home.centre_of(0)] * 8 + [home.centre_of(1)] * 8               # 0.8 s on each: neither opens
+    code, log = run_home(monkeypatch, cursors, [-1] * 17)
+    assert code == 0 and not log["launched"]
 
 
 def test_enter_opens_the_app_and_c_checks_the_setup_again(monkeypatch):

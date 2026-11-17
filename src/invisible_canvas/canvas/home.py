@@ -1,6 +1,7 @@
 """The home screen (brain.md D82, the user's smart-board picture): a wallpaper, the clock and the date (this laptop's
-clock), the temperature of a place, and one app (D84: nothing else, nothing at the bottom), Invisible Canvas, opened by pointing at it and holding (as a toolbar
-button), with Enter, or with a click. Pure: no camera, no window; `tools/home.py` runs it.
+clock), the temperature of a place, and the apps (D84: nothing else, nothing at the bottom): Invisible Canvas, and
+since §9.20 AI Learning beside it, each opened by pointing at it and holding (as a toolbar button), with a key, or
+with a click. Pure: no camera, no window; `tools/home.py` runs it.
 
 - The wallpaper is a soft blue-to-pink gradient made here, or an image file (`[home] wallpaper`). It stays bright:
   the projection is the hand's only light, and a dark canvas stopped hand detection (D34: grey 40 -> 0 %, 80+ ->
@@ -21,6 +22,9 @@ from ..weather import Weather, weather_kind
 from . import text as typeset
 
 APP_NAME = "Invisible Canvas"
+LEARN_NAME = "AI Learning"                 # §9.20: the second app
+APPS = (APP_NAME, LEARN_NAME)
+APP_GAP = 260                              # px between the apps' centres
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
 WHITE = (255, 255, 255)
 SHADOW = 0.45                      # how much the soft shadow darkens the wallpaper under white text
@@ -28,6 +32,8 @@ TILE = 112                         # px: the app icon's side
 TILE_REACH = 24                    # px around the icon (and over its name) that still opens it: easy to point at
 CURSOR_RADIUS = 38                 # the ring cursor, as the app's (D50 RING_RADIUS): outside the light
 TILE_TOP, TILE_BOTTOM = (242, 101, 88), (230, 90, 155)       # BGR: the icon's blue -> violet
+LEARN_TOP, LEARN_BOTTOM = (129, 46, 49), (237, 58, 124)      # BGR: AI Learning's indigo -> violet (its dark board)
+ICON_FONT, CAP = "SegoeIcons.ttf", ""                   # Segoe Fluent Icons: a graduation cap
 # The gradient's four corners (RGB), pastel and bright (D34): the mean luma ~165
 CORNERS_RGB = {"tl": (150, 172, 232), "tr": (92, 122, 214), "bl": (238, 182, 200), "br": (176, 150, 226)}
 
@@ -111,13 +117,18 @@ def weather_icon(img: np.ndarray, kind: str, cx: int, cy: int, colour=WHITE) -> 
 class HomeScreen:
     """`frame(now, weather, status, cursor, progress)` -> the projector image of the home screen."""
 
-    def __init__(self, size: tuple[int, int], place: str = "", wallpaper: np.ndarray | None = None):
+    def __init__(self, size: tuple[int, int], place: str = "", wallpaper: np.ndarray | None = None,
+                 apps: tuple[str, ...] = APPS):
         self.size = (int(size[0]), int(size[1]))
         self.place = place
+        self.apps = tuple(apps)
         self.wallpaper = wallpaper if wallpaper is not None else gradient_wallpaper(self.size)
         w, h = self.size
-        cx, cy = w // 2, int(h * 0.70)
-        self.tile = (cx - TILE // 2, cy - TILE // 2, cx + TILE // 2, cy + TILE // 2)
+        cy = int(h * 0.70)
+        first = w // 2 - APP_GAP * (len(self.apps) - 1) // 2
+        self.tiles = [(cx - TILE // 2, cy - TILE // 2, cx + TILE // 2, cy + TILE // 2)
+                      for cx in (first + i * APP_GAP for i in range(len(self.apps)))]
+        self.tile = self.tiles[0]                        # Invisible Canvas (D82's one app)
         self.label_y = self.tile[3] + 40
         self._static: tuple | None = None
         self.redraws = 0
@@ -126,16 +137,25 @@ class HomeScreen:
 
     @property
     def tile_centre(self) -> tuple[int, int]:
-        x0, y0, x1, y1 = self.tile
+        return self.centre_of(0)
+
+    def centre_of(self, app: int) -> tuple[int, int]:
+        x0, y0, x1, y1 = self.tiles[app]
         return (x0 + x1) // 2, (y0 + y1) // 2
 
-    def on_app(self, point) -> bool:
-        """Whether a point (projector px) opens the app: the icon, its name, and TILE_REACH px around them."""
+    def app_at(self, point) -> int | None:
+        """The app a point (projector px) opens: its icon, its name, and TILE_REACH px around them; else None."""
         if point is None:
-            return False
-        x0, y0, x1, y1 = self.tile
+            return None
         x, y = point
-        return x0 - TILE_REACH <= x <= x1 + TILE_REACH and y0 - TILE_REACH <= y <= self.label_y + 18
+        for i, (x0, y0, x1, _) in enumerate(self.tiles):
+            if x0 - TILE_REACH <= x <= x1 + TILE_REACH and y0 - TILE_REACH <= y <= self.label_y + 18:
+                return i
+        return None
+
+    def on_app(self, point) -> bool:
+        """Whether a point opens an app (any of them)."""
+        return self.app_at(point) is not None
 
     # -- drawing ---------------------------------------------------------------------------------------------------
 
@@ -148,16 +168,20 @@ class HomeScreen:
         img[:] = (img.astype(np.float32) * (1.0 - SHADOW * np.clip(soft * 1.6, 0, 1))).astype(np.uint8)
         typeset.draw(img, ops)
 
-    def _tile(self, img: np.ndarray) -> None:
-        x0, y0, x1, y1 = self.tile
+    def _tile(self, img: np.ndarray, app: int = 0) -> None:
+        x0, y0, x1, y1 = self.tiles[app]
+        top, bottom = (TILE_TOP, TILE_BOTTOM) if self.apps[app] == APP_NAME else (LEARN_TOP, LEARN_BOTTOM)
         t = np.linspace(0, 1, y1 - y0, dtype=np.float32)[:, None, None]
-        grad = (np.array(TILE_TOP, np.float32) * (1 - t) + np.array(TILE_BOTTOM, np.float32) * t)
+        grad = (np.array(top, np.float32) * (1 - t) + np.array(bottom, np.float32) * t)
         grad = np.repeat(grad, x1 - x0, axis=1).astype(np.uint8)
         mask = np.zeros((y1 - y0, x1 - x0, 3), np.uint8)
         typeset.draw(mask, [("rrect", (0, 0, x1 - x0 - 1, y1 - y0 - 1), 28, (255, 255, 255), None)])
         region = img[y0:y1, x0:x1]
         np.copyto(region, grad, where=mask > 127)
-        cx, cy = self.tile_centre
+        cx, cy = self.centre_of(app)
+        if self.apps[app] != APP_NAME:                   # AI Learning: a graduation cap
+            typeset.draw(img, [("text", (cx, cy + 2), CAP, typeset.font(ICON_FONT, 64), WHITE, "mm")])
+            return
         # the icon: a board on its stand with a stroke on it
         cv2.rectangle(img, (cx - 32, cy - 30), (cx + 32, cy + 14), WHITE, -1, cv2.LINE_AA)
         cv2.line(img, (cx - 18, cy + 14), (cx - 26, cy + 34), WHITE, 4, cv2.LINE_AA)
@@ -185,17 +209,19 @@ class HomeScreen:
             tw = typeset.width(temperature, f)
             ty = int(h * 0.30) + 146
             ops.append(("text", (cx + 22, ty), temperature, f, WHITE, "mm"))
-        ops.append(("text", (cx, self.label_y), APP_NAME, typeset.font(LABEL_FONT, 24), WHITE, "mm"))
+        for i, name in enumerate(self.apps):
+            ops.append(("text", (self.centre_of(i)[0], self.label_y), name, typeset.font(LABEL_FONT, 24), WHITE, "mm"))
         self._with_shadow(img, ops)
         if temperature:
             weather_icon(img, weather_kind(weather.code), int(cx + 22 - tw / 2 - 26), ty)
-        self._tile(img)
+        for i in range(len(self.apps)):
+            self._tile(img, i)
         self._static = (key, img)
         self.redraws += 1
         return img
 
     def frame(self, now: datetime, weather: Weather | None, status: dict, cursor=None, progress: float = 0.0,
-              light: np.ndarray | None = None, message: str = "") -> np.ndarray:
+              light: np.ndarray | None = None, message: str = "", app: int = 0) -> np.ndarray:
         img = self.static(now, weather, status).copy()
         if message:                                      # e.g. the app could not start: on a dark pill
             f = typeset.font(TEXT_FONT, 22)
@@ -203,8 +229,8 @@ class HomeScreen:
             cx = self.size[0] // 2
             typeset.draw(img, [("rrect", (cx - half, y - 22, cx + half, y + 22), 22, (70, 45, 35), None),
                                ("text", (cx, y), message, f, WHITE, "mm")])
-        cx, cy = self.tile_centre
-        if progress > 0:                                 # the hold-to-open ring round the app
+        cx, cy = self.centre_of(app)
+        if progress > 0:                                 # the hold-to-open ring round the app being held
             cv2.ellipse(img, (cx, cy), (TILE // 2 + 16, TILE // 2 + 16), -90, 0, 360 * min(progress, 1.0), WHITE, 6,
                         cv2.LINE_AA)
         if light is not None:                            # D50 / D70: the hand lit plain white, as in the app

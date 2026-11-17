@@ -9,6 +9,8 @@ here closes everything.
   the app is still caught by the app's own setup watch (D58).
 - Background threads: the weather (`weather.WeatherFeed`, if `[home] weather`) and the status of the AI (Ollama) and
   the microphone, every few seconds; the loop only reads them.
+- §9.20: a second app, AI Learning (`learn`), beside Invisible Canvas, opened the same way on the same session.
+  Enter (or the space bar) still opens Invisible Canvas; 1 and 2 on the laptop open the first or the second app.
 """
 
 from __future__ import annotations
@@ -22,18 +24,20 @@ from datetime import datetime
 import cv2
 
 from ..calibration.store import CalibrationError, check_compatible, load_calibration
-from ..canvas.home import HomeScreen, image_wallpaper
+from ..canvas.home import LEARN_NAME, HomeScreen, image_wallpaper
 from ..canvas.toolbar import DWELL_S
 from ..config import Config
 from ..display.handlight import HandLight, LightParams
 from ..vision.hands import HandTracker, HandTrackingError
 from ..weather import WeatherFeed
 from . import draw as draw_tool
+from . import learn as learn_tool
 from .common import add_device_args, open_session
 from .tracking_session import (TRACKER_OPTIONS, HandPoints, checked_mapper, draw_skeleton,
                                projector_landmarks)
 
-ENTER_KEYS = (13, 10, 32)          # Enter (and the space bar) open the app from the laptop
+ENTER_KEYS = (13, 10, 32)          # Enter (and the space bar) open Invisible Canvas from the laptop
+APP_KEYS = {ord("1"): 0, ord("2"): 1}   # §9.20: 1 Invisible Canvas, 2 AI Learning
 STATUS_EVERY_S = 8.0               # how often the AI and the microphone are checked
 
 
@@ -63,6 +67,14 @@ def draw_args(args) -> argparse.Namespace:
             argv.append("--" + flag.replace("_", "-"))
     if getattr(args, "mic", None):
         argv += ["--mic", args.mic]
+    return parser.parse_args(argv)
+
+
+def learn_args(args) -> argparse.Namespace:
+    """AI Learning's arguments (§9.20), as from its own command line."""
+    parser = argparse.ArgumentParser()
+    learn_tool.add_parser(parser.add_subparsers(dest="command"))
+    argv = ["learn"] + [("--" + flag.replace("_", "-")) for flag in ("windowed", "no_light") if getattr(args, flag, False)]
     return parser.parse_args(argv)
 
 
@@ -189,22 +201,24 @@ def run(config: Config, args) -> int:
         prepared, message = prepare(config, s, tracker)  # the markers now, never after the app is chosen
         status.states["Camera"] = "ready" if prepared is not None else "missing"
         hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, lit)
-        print("home: point at the app and hold, or press Enter, to open Invisible Canvas; C checks the setup again; "
-              "Esc closes the home screen")
+        print("home: point at an app and hold, or press Enter / 1 for Invisible Canvas, 2 for AI Learning; "
+              "C checks the setup again; Esc closes the home screen")
         start, held_since, message_until, last_operator = time.perf_counter(), None, float("inf"), 0.0
+        held_app = None                                  # §9.20: which app the cursor is held on
         while True:
             cursor, light = hand.read() if hand is not None else (None, None)
             if hand is None:
                 time.sleep(1 / 30)
             now = time.perf_counter()
-            if cursor is not None and home.on_app(cursor):
+            at = home.app_at(cursor)
+            if at is not None and at == held_app:
                 held_since = now if held_since is None else held_since
             else:
-                held_since = None
+                held_app, held_since = at, (now if at is not None else None)
             progress = 0.0 if held_since is None else (now - held_since) / DWELL_S
             weather = None if feed is None else feed.latest
             s.projector.show(home.frame(datetime.now(), weather, status.states, cursor, progress, light,
-                                        message if now < message_until else ""))
+                                        message if now < message_until else "", app=held_app or 0))
             key = cv2.pollKey()
             # the laptop's view: the live camera, also when the setup check failed (D85: it was left on the check's
             # last, mostly black frame, and the camera looked dead)
@@ -215,10 +229,12 @@ def run(config: Config, args) -> int:
                 if hand is not None and hand.landmarks is not None:
                     draw_skeleton(view, hand.landmarks)
                 ready = "   ".join(f"{name}: {state}" for name, state in status.states.items())   # D84: here only
-                todo = ("point at the app and hold, or Enter: open Invisible Canvas" if hand is not None else
-                        "SETUP CHECK FAILED: keep the projection clear, then c (details in the terminal)")
+                todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning" if hand is not None
+                        else "SETUP CHECK FAILED: keep the projection clear, then c (details in the terminal)")
                 s.operator.show(view, lines=["HOME", ready, todo, "c: check the setup again   ESC: close"])
-            launch = progress >= 1.0 or key in ENTER_KEYS or any(home.on_app(c) for c in clicks)
+            clicked = next((home.app_at(c) for c in clicks if home.app_at(c) is not None), None)
+            choice = (held_app if progress >= 1.0 else 0 if key in ENTER_KEYS else APP_KEYS.get(key, clicked))
+            launch = choice is not None and choice < len(home.apps)
             clicks.clear()
             if key == 27:
                 break
@@ -234,8 +250,11 @@ def run(config: Config, args) -> int:
                     continue
             if launch:
                 opened += 1
-                print(f"home: opening Invisible Canvas ({'held' if progress >= 1.0 else 'Enter / click'})")
-                code = draw_tool.run(config, draw_args(args), prepared)
+                print(f"home: opening {home.apps[choice]} ({'held' if progress >= 1.0 else 'key / click'})")
+                if home.apps[choice] == LEARN_NAME:     # §9.20
+                    code = learn_tool.run(config, learn_args(args), prepared)
+                else:
+                    code = draw_tool.run(config, draw_args(args), prepared)
                 hand = HandCursor(s, tracker, prepared.mapper, lit)
                 held_since, message = None, ""
                 if code:

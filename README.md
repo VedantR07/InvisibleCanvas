@@ -41,9 +41,12 @@ python -m invisible_canvas detect         # cross-detector diagnostic (read-only
 python -m invisible_canvas setupcheck     # repeated automatic setup checks (read-only)
 python -m invisible_canvas gestures       # Phase 2: guided recording, pointing vs not (G1'; --angles: G1'',
                                           #          --video: save the camera video for replay; --busy --light ab: G8)
-python -m invisible_canvas home           # the home screen (D82): clock, date, temperature, the app; point
-                                          #          at the app and hold (or Enter) to open it; Esc in the
-                                          #          app comes back; also "Invisible Canvas.bat"
+python -m invisible_canvas home           # the home screen (D82): clock, date, temperature, the apps; point
+                                          #          at an app and hold (or Enter / 1: Invisible Canvas, 2: AI
+                                          #          Learning) to open it; Esc in the app comes back; also
+                                          #          "Invisible Canvas.bat"
+python -m invisible_canvas learn          # AI Learning (brain.md §9.20), phase 1: the learning blackboard;
+                                          #          --new: a new board, --project ID: a given one
 python -m invisible_canvas draw           # Phase 2: index finger = use the tool (pen / eraser / move),
                                           #          open hand or fist = cursor; hold on a button 1 s to press;
                                           #          a stroke stops at the toolbar; a slashed ring = not drawing:
@@ -70,6 +73,20 @@ python -m pytest                          # unit tests
 ## The home screen (`home`, D82)
 
 Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisible_canvas home`). The projector shows a smart-board home screen: a soft gradient wallpaper (or your own image, `[home] wallpaper`), the clock and date from this laptop, the temperature of `[home] place` (Raipur) from Open-Meteo (free, no account; only the place's coordinates are sent, every 15 minutes; without internet the temperature is simply not shown; `[home] weather = false` turns it off), and one app, **Invisible Canvas**. Point at the app and hold for a second (as a toolbar button), press Enter on the laptop, or click it: the app opens and runs exactly as `draw` (its setup check first). Esc in the app saves and comes back to the home screen; Esc on the home screen closes everything. **Start it before the audience arrives (D83):** the camera opens and the setup check (the markers, and a recalibration if something moved) runs once, before the home screen appears; after that the app opens in about a second, with no markers. If the projector or camera is moved while the home screen is shown, press `c` on the laptop to check the setup again. Nothing else is on the wall (D84); whether the camera, the AI (Ollama) and the microphone are ready is shown in the camera window on the laptop. The laptop's camera window always shows the live camera (D85); if the setup check failed it says SETUP CHECK FAILED (the reason is in the terminal): keep the projection clear and press `c`, or close with Esc and run `calibrate`. The camera picture looks dark around the projection on purpose: its exposure is fixed low so the projection is not washed out. Options passed on to the app: `--mic`, `--no-ai`, `--no-voice`, `--no-light`, `--resume`.
+
+## AI Learning (`learn`, brain.md §9.20)
+
+The second app on the home screen, beside Invisible Canvas: a dark learning blackboard. **Phase 1 (built):** the
+board with its bars: PEN (white chalk; COLOUR opens six neon inks), SIZE (thin / medium / thick, also the eraser's
+reach), ERASER (rubs out only what it touches), SELECT (a loop round strokes; UNDO right after it, or a loop round
+nothing, deselects), UNDO, REDO, CLEAR (hold 2 s). The menu button folds the sidebar away; RECENT lists the boards
+(each board is a learning project, saved in `data/learning/projects/<id>/` a few seconds after every change, when
+another board is opened and on exit) and NEW BOARD starts one; HOME (or Esc on the laptop) goes back to the home
+screen. Keys: `z` undo, `y` redo, `s` save. The same gestures as Invisible Canvas (index finger = use the tool,
+open hand or fist = cursor, hold 1 s on a button to press it) and the light on the hand. Coming next, phase by
+phase: UNDERSTAND and the four tabs (ANALYSE, CORE CONCEPTS, DEEP, PRACTICE), My Materials, the question bar.
+**Open:** the board's colour is still to be chosen from a wall measurement with a hand (M1): on the dark slate
+board the setup watch cannot see the projection in a lit room (§9.20).
 
 ## Pages, documents and the AI on documents (`draw`)
 
