@@ -179,3 +179,72 @@ def test_settings_opens_without_a_checked_setup_and_is_left_with_esc(monkeypatch
     code, log = run_home(monkeypatch, [], [ord("3"), 9, 27], check=False)
     assert code == 0 and log["checks"] == 1 and log["launched"] == []             # not checked again for Settings
     assert store.load(store.path_for(".")) == store.Settings()                      # nothing chosen
+
+
+# -- stage 2: the dark theme in the apps (the interface dark, the boards white) -----------------------------------------
+
+def test_dark_ai_learning_keeps_the_board_and_panel_white_and_the_watch_finds_them():
+    from synthetic_camera import CAMERA, H_REAL, truth, warp
+
+    from invisible_canvas.calibration.watch import canvas_quad, moved_by
+    from invisible_canvas.learning import theme
+    from invisible_canvas.learning.controller import LearningController
+    from invisible_canvas.learning.layout import LearningLayout
+    from invisible_canvas.learning.render import LearningRenderer
+    from invisible_canvas.tools.learn import board_corners, watched
+    theme.use("dark")
+    c = LearningController(LearningLayout(SIZE))
+    c.ai, c.sheet_open = True, True
+    img = LearningRenderer(SIZE).render(c)
+    card = c.board_card
+    assert tuple(img[5, 640]) == theme.CHROME and sum(theme.CHROME) < 120                # dark bars
+    assert tuple(img[card.y + 20, card.x + 20]) == theme.BOARD == (255, 255, 255)        # the board white
+    rect = watched(c)
+    assert rect == c.layout.card(c.board_rect)                                     # the white area, as D91b
+    rng = np.random.default_rng(0)
+    frame = np.clip(55 + 0.6 * warp(img, H_REAL) + rng.normal(0, 2, (CAMERA[1], CAMERA[0])), 0, 255).astype(np.uint8)
+    expected = truth(H_REAL, np.array([[rect.x, rect.y], [rect.right - 1, rect.y], [rect.right - 1, rect.bottom - 1],
+                                       [rect.x, rect.bottom - 1]], float))
+    corners = canvas_quad(frame)
+    assert corners is not None and np.abs(corners - expected).max() < 4.5 and moved_by(expected, corners) is None
+    theme.use("light")
+    assert watched(c).w == SIZE[0] and board_corners is not None                  # light: the whole projection
+
+
+def test_dark_invisible_canvas_has_a_dark_toolbar_a_white_board_and_watches_the_board_above_it():
+    from synthetic_camera import CAMERA, H_REAL, truth, warp
+
+    from invisible_canvas.calibration.watch import canvas_quad, moved_by
+    from invisible_canvas.canvas import render as cr
+    from invisible_canvas.canvas.model import Canvas
+    from invisible_canvas.canvas.toolbar import Toolbar
+    from invisible_canvas.interaction.drawing import DrawingController
+    from invisible_canvas.interaction.engine import HOVER
+    from invisible_canvas.tools.draw import watch_corners
+    cr.use_theme("dark")
+    tb = Toolbar(SIZE, ai=True)
+    ctl = DrawingController(Canvas(SIZE), tb)
+    img = cr.CanvasRenderer(SIZE).render(ctl.canvas, ctl, tb, mode=HOVER, cursor=None)
+    assert tuple(img[tb.top + 3, 5]) == cr.TOOLBAR_BG and sum(cr.TOOLBAR_BG) < 120      # the band dark
+    assert tuple(img[300, 300]) == (255, 255, 255)                                     # the board white
+
+    class Mapper:
+        def projector_to_camera(self, pts):
+            return truth(H_REAL, np.asarray(pts, float))
+
+    expected = watch_corners(Mapper(), SIZE, tb.top, "dark")
+    rng = np.random.default_rng(1)
+    frame = np.clip(55 + 0.6 * warp(img, H_REAL) + rng.normal(0, 2, (CAMERA[1], CAMERA[0])), 0, 255).astype(np.uint8)
+    corners = canvas_quad(frame)
+    assert corners is not None and np.abs(corners - expected).max() < 4.5 and moved_by(expected, corners) is None
+    assert not np.allclose(watch_corners(Mapper(), SIZE, tb.top, "light"), expected)   # light: the whole canvas
+
+
+def test_the_apps_take_the_theme_chosen_in_settings(tmp_path):
+    from invisible_canvas.canvas import render as cr
+    from invisible_canvas.learning import theme
+    store.save(store.path_for("."), store.Settings(theme="dark"))
+    assert store.load(store.path_for(".")).theme == "dark"
+    theme.use(store.load(store.path_for(".")).theme)
+    cr.use_theme(store.load(store.path_for(".")).theme)
+    assert theme.CURRENT == "dark" and cr.THEME == "dark"

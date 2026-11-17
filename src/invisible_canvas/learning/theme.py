@@ -34,6 +34,8 @@ BLUE_LIGHT = bgr(221, 230, 246)      # its tint: what is in use, the selected le
 ACCENT = BLUE                        # the selection, the hold-to-press progress
 ACCENT_2 = bgr(61, 111, 196)
 SELECTED_FILL = BLUE
+TINT = BLUE_LIGHT                    # D96: behind what is in use ON THE BARS (BLUE_LIGHT: on the white panels)
+SELECTED_TEXT = BLUE                 # D96: the icon and label of what is in use on the bars
 SELECTION_GLOW = bgr(211, 224, 245)  # behind selected strokes on the white board
 WARN = bgr(194, 65, 12)
 TOAST = bgr(27, 34, 48)              # D95: a notice on the board: dark, white text (it reads over white ink space)
@@ -63,6 +65,27 @@ DEFAULT_INK = "navy"
 SIZES = {"thin": 4.0, "medium": 8.0, "thick": 14.0}      # px, as the Invisible Canvas widths
 SIZE_ORDER = ("thin", "medium", "thick")
 ERASER_RADIUS = {"thin": 16.0, "medium": 28.0, "thick": 44.0}
+
+# -- D96: the dark theme ----------------------------------------------------------------------------------------------
+# The user's choice: the interface dark, the boards one writes on white (the projector's light is what lets the camera
+# find the hand, D34). Dark here: the bars, the workspace and the buttons on them (much as D91's picture); the board
+# card, the AI panel and the pop-ups stay white. `use(name)` switches before an app draws (`tools/learn.py`).
+_SWITCHED = ("WORK", "CHROME", "PANEL", "EDGE", "TEXT", "MUTED", "DISABLED", "BLUE", "ACCENT", "ACCENT_2",
+             "SELECTED_FILL", "TINT", "SELECTED_TEXT")
+_LIGHT = {name: globals()[name] for name in _SWITCHED}
+_DARK = {"WORK": bgr(30, 35, 44), "CHROME": bgr(21, 25, 32), "PANEL": bgr(38, 44, 54), "EDGE": bgr(62, 70, 82),
+         "TEXT": bgr(236, 240, 244), "MUTED": bgr(154, 164, 176), "DISABLED": bgr(88, 96, 108),
+         "BLUE": bgr(61, 123, 224), "ACCENT": bgr(61, 123, 224), "ACCENT_2": bgr(110, 168, 254),
+         "SELECTED_FILL": bgr(61, 123, 224), "TINT": bgr(36, 54, 84), "SELECTED_TEXT": bgr(150, 190, 255)}
+CURRENT = "light"
+
+
+def use(name: str) -> None:
+    """D96: the light (D95) or the dark theme for what is drawn from now on."""
+    global CURRENT
+    CURRENT = "dark" if name == "dark" else "light"
+    globals().update(_DARK if CURRENT == "dark" else _LIGHT)
+
 
 # -- type -----------------------------------------------------------------------------------------------------------
 UI_FONT, UI_BOLD, UI_SEMIBOLD, UI_LIGHT = "segoeui.ttf", "segoeuib.ttf", "seguisb.ttf", "segoeuisl.ttf"

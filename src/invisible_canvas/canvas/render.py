@@ -94,6 +94,24 @@ LIVE_VOICE = ("listening", "hearing", "writing", "silent")     # the microphone 
 VOICE_TRACK, VOICE_LEVEL = (225, 220, 216), (40, 150, 40)
 HOME_FILL, HOME_EDGE, HOME_TEXT = (255, 255, 255), UI_EDGE, UI_TEXT   # D88; D95: white, as AI Learning's HOME
 HOME_ICON = "\ue80f"                                                   # Segoe Fluent Icons: a house
+# D96: the dark theme (the user's choice: the interface dark, the board and its panels white, D34): the toolbar band,
+# the page label and HOME charcoal, light labels, the tool in use a dark-blue tint with a light-blue edge.
+# `use_theme(name)` switches before an app draws (`tools/draw.py`).
+_THEMED = ("TOOLBAR_BG", "TOOL_LABEL", "TOOL_EDGE", "BAR_EDGE", "SELECTED_FILL", "TOOL_SELECTED", "PAGE_FILL",
+           "PAGE_TEXT", "HOME_FILL", "HOME_EDGE", "HOME_TEXT")
+_LIGHT_UI = {name: globals()[name] for name in _THEMED}
+_DARK_UI = {"TOOLBAR_BG": (39, 31, 27), "TOOL_LABEL": (244, 240, 236), "TOOL_EDGE": (84, 72, 64),
+            "BAR_EDGE": (84, 72, 64), "SELECTED_FILL": (84, 56, 38), "TOOL_SELECTED": (254, 168, 110),
+            "PAGE_FILL": (51, 42, 36), "PAGE_TEXT": (244, 240, 236), "HOME_FILL": (51, 42, 36),
+            "HOME_EDGE": (84, 72, 64), "HOME_TEXT": (244, 240, 236)}
+THEME = "light"
+
+
+def use_theme(name: str) -> None:
+    """D96: the light (D95) or the dark theme for what is drawn from now on."""
+    global THEME
+    THEME = "dark" if name == "dark" else "light"
+    globals().update(_DARK_UI if THEME == "dark" else _LIGHT_UI)
 VOICE_TEXT = (80, 60, 50)              # the microphone line and reasons (wall test 1: the grey was faint)
 
 
@@ -349,11 +367,15 @@ class CanvasRenderer:
             cx, cy = (x0 + x1) // 2, (y0 + y1) // 2 - top
             if b.kind == "colour":
                 cv2.circle(band, (cx, cy), 15, COLOURS[b.name], -1, cv2.LINE_AA)
+                if THEME == "dark":                     # D96: black must not vanish into the dark band
+                    cv2.circle(band, (cx, cy), 16, (150, 150, 150), 1, cv2.LINE_AA)
                 if current[b.name]:
                     cv2.circle(band, (cx, cy), 20, TOOL_SELECTED, 3, cv2.LINE_AA)
             elif b.kind == "width":
-                cv2.line(band, (x0 + 14, cy), (x1 - 15, cy), COLOURS[controller.colour], int(WIDTHS[b.name]),
-                         cv2.LINE_AA)
+                ink = COLOURS[controller.colour]
+                if THEME == "dark" and sum(ink) < 150:          # D96: a black sample in the label's colour
+                    ink = TOOL_LABEL
+                cv2.line(band, (x0 + 14, cy), (x1 - 15, cy), ink, int(WIDTHS[b.name]), cv2.LINE_AA)
             else:
                 toolbar_icon(band, b.name, cx, y0 - top + 20, TOOL_SELECTED if current[b.name] else TOOL_LABEL)
         return band

@@ -98,6 +98,9 @@ class LearningRenderer:
             draw_stroke(layer, s)
         mask = self.card_mask(card)
         img[mask] = layer[mask]
+        if theme.CURRENT == "dark" and c.sheet_shown:    # D96 (as D91b): on dark bars a light strip joins the board
+            full = c.layout.card(c.board_rect)           # and the panel, so the watch sees one bright region
+            img[full.y:full.bottom, card.right:c.sheet_geo().rect.x] = theme.CARD_EDGE
         ops = []
         if c.sidebar_open:
             cv2.line(img, (lay.sidebar.right - 1, lay.sidebar.y), (lay.sidebar.right - 1, lay.sidebar.bottom - 1),
@@ -179,8 +182,8 @@ class LearningRenderer:
     def _nav(self, b: Button, on: bool) -> list:
         ops = []
         if on:                                           # D95: a tint, the icon and label in the accent
-            ops.append(_rrect(b.rect, 8, theme.BLUE_LIGHT, None, pad=-8))
-        colour = theme.BLUE if on else theme.MUTED
+            ops.append(_rrect(b.rect, 8, theme.TINT, None, pad=-8))
+        colour = theme.SELECTED_TEXT if on else theme.MUTED
         ops.append(("text", (int(b.centre[0]), b.rect.y + 30), b.icon, _font(theme.ICON_FONT, ICON_PX + 2), colour,
                     "mm"))
         ops.append(("text", (int(b.centre[0]), b.rect.y + 57), b.label, _font(theme.UI_SEMIBOLD, NAV_LABEL_PX),
@@ -191,8 +194,8 @@ class LearningRenderer:
         selected = b.name == c.tool or (b.name == "colour" and c.palette_open)
         greyed = (b.name == "undo" and not c.history.can_undo and not c.selection) or \
                  (b.name == "redo" and not c.history.can_redo) or (b.name == "clear" and not c.canvas.strokes)
-        ops = [_rrect(b.rect, 8, theme.BLUE_LIGHT, None)] if selected else []        # D95: a tint, not a block
-        colour = theme.BLUE if selected else theme.DISABLED if greyed else theme.TEXT
+        ops = [_rrect(b.rect, 8, theme.TINT, None)] if selected else []              # D95: a tint, not a block
+        colour = theme.SELECTED_TEXT if selected else theme.DISABLED if greyed else theme.TEXT
         if b.icon:
             ops.append(("text", (int(b.centre[0]), b.rect.y + 21), b.icon, _font(theme.ICON_FONT, ICON_PX), colour,
                         "mm"))
@@ -203,8 +206,8 @@ class LearningRenderer:
     def _mode(self, c: LearningController, b: Button) -> list:
         """D89: one of the three modes; D95: the one in use tinted, its icon and label in the accent."""
         on = b.name == "mode:" + c.mode
-        colour = theme.BLUE if on else theme.TEXT
-        ops = [_rrect(b.rect, 8, theme.BLUE_LIGHT, None)] if on else []
+        colour = theme.SELECTED_TEXT if on else theme.TEXT
+        ops = [_rrect(b.rect, 8, theme.TINT, None)] if on else []
         return ops + [
             ("text", (int(b.centre[0]), b.rect.y + 21), b.icon, _font(theme.ICON_FONT, ICON_PX), colour, "mm"),
             ("text", (int(b.centre[0]), b.rect.y + 46), b.label, _font(theme.UI_SEMIBOLD, LABEL_PX + 1), colour, "mm")]

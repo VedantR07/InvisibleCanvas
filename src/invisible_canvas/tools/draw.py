@@ -67,7 +67,8 @@ from ..canvas.board import Board
 from ..canvas.lines import LinesLayout, render_sheet
 from ..canvas.model import Canvas
 from ..canvas.reference import Reference, ReferenceError, annotations_dict, annotations_from
-from ..canvas.render import CanvasRenderer
+from ..canvas.render import CanvasRenderer, use_theme
+from ..settings import store as settings_store
 from ..canvas.toolbar import Toolbar
 from ..canvas.voice_text import VoiceLayout
 from ..config import Config
@@ -336,6 +337,16 @@ class Prepared:
     setup_info: dict
 
 
+def watch_corners(mapper, size, toolbar_top: int, ui_theme: str):
+    """What the setup watch (D58) sees as the bright region: the whole canvas; D96, the dark theme: the canvas above
+    the dark toolbar band (camera px, TL, TR, BR, BL)."""
+    if ui_theme != "dark":
+        return expected_corners(mapper, size)
+    w = size[0]
+    corners = np.array([[0, 0], [w - 1, 0], [w - 1, toolbar_top - 1], [0, toolbar_top - 1]], dtype=np.float64)
+    return np.asarray(mapper.projector_to_camera(corners), dtype=np.float64)
+
+
 def run(config: Config, args, prepared: Prepared | None = None) -> int:
     calibration = prepared.calibration if prepared is not None else load_calibration(config.calibration_dir)
     ai_on = bool(getattr(args, "ai", False) or config.ai.enabled) and not getattr(args, "no_ai", False)
@@ -386,6 +397,8 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
         board, board_data = load_board(config, args, size)
         # D75: VOICE on the toolbar only with voice writing (without it, the toolbar is built exactly as before)
         toolbar = Toolbar(size, ai=ai_on, **({"voice": True} if voice is not None else {}))
+        ui_theme = settings_store.load(settings_store.path_for(config.root)).theme    # D96: the Settings app's
+        use_theme(ui_theme)
         renderer = CanvasRenderer(size)
         sl = config.smart_lines
         try:                                           # D62: checked against this canvas, its toolbar (D65: panels)
@@ -407,7 +420,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
         light = None if getattr(args, "no_light", False) else HandLight(light_params)   # D69: on by default
         brightness = brightness_check(s, mapper, renderer.render(controller.canvas, controller, toolbar, mode=IDLE, cursor=None))
         diag = DrawDiagnostics(size, toolbar.top)       # §9.12 item 1: observation only
-        watch = SetupWatch(expected_corners(mapper, size))   # D58: did the projector or camera move meanwhile?
+        watch = SetupWatch(watch_corners(mapper, size, toolbar.top, ui_theme))   # D58: did the setup move?
         setup_events, warning, watch_from = [], None, 0.0
         if args.trace:
             save_dir.mkdir(parents=True, exist_ok=True)
@@ -591,7 +604,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
                         warning = None
                         if info["recovery"]:                   # recalibrated: watch against the new calibration
                             event["status"] = "recalibrated"
-                            watch.reset(expected_corners(mapper, size))
+                            watch.reset(watch_corners(mapper, size, toolbar.top, ui_theme))
                         else:                                  # the setup check found no move: watch from what is seen
                             event["status"] = "unchanged"
                             watch.reset(watch.expected + moved)

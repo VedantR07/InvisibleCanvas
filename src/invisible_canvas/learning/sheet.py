@@ -489,13 +489,14 @@ def visible_buttons(content: Content, geo: SheetGeometry, scroll: int) -> list:
     return out
 
 
-BUTTON_STYLE = {   # fill, edge, text
-    "normal": (theme.SHEET, theme.EDGE, theme.SHEET_TEXT),
-    "selected": (theme.BLUE_LIGHT, theme.BLUE, theme.BLUE),          # D95: tinted, not filled
-    "primary": (theme.BLUE, theme.BLUE, theme.bgr(255, 255, 255)),
-    "right": (theme.GOOD_BG, theme.GOOD, theme.SHEET_TEXT),
-    "wrong": (theme.BAD_BG, theme.BAD, theme.SHEET_TEXT),
-    "off": (theme.SHEET, theme.CARD_EDGE, theme.SHEET_MUTED)}
+def button_style(style: str) -> tuple:
+    """(fill, edge, text) of a panel button; read when drawn (D96: the theme's blue)."""
+    return {"normal": (theme.SHEET, theme.CARD_EDGE if theme.CURRENT == "dark" else theme.EDGE, theme.SHEET_TEXT),
+            "selected": (theme.BLUE_LIGHT, theme.BLUE, theme.BLUE),          # D95: tinted, not filled
+            "primary": (theme.BLUE, theme.BLUE, theme.bgr(255, 255, 255)),
+            "right": (theme.GOOD_BG, theme.GOOD, theme.SHEET_TEXT),
+            "wrong": (theme.BAD_BG, theme.BAD, theme.SHEET_TEXT),
+            "off": (theme.SHEET, theme.CARD_EDGE, theme.SHEET_MUTED)}[style]
 
 
 def draw(img: np.ndarray, geo: SheetGeometry, content: Content, scroll: int, mode: str, topic: str,
@@ -575,7 +576,7 @@ def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll:
         top = b.y - scroll
         if top + b.h < 0 or top > c.h:
             continue
-        fill, edge, colour = BUTTON_STYLE[b.style]
+        fill, edge, colour = button_style(b.style)
         ops.append(("rrect", (b.x, top, b.x + b.w - 1, top + b.h - 1), 8, fill, edge, 2))
         lh = 22
         y0 = top + (b.h - lh * len(b.lines)) // 2 + lh // 2

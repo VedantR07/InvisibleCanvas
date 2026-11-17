@@ -44,6 +44,7 @@ from ..display import patterns
 from ..display.handlight import HandLight, LightParams
 from ..interaction.engine import InteractionEngine
 from ..learning import theme
+from ..settings import store as settings_store
 from ..ai.provider import shared_provider
 from ..learning.ai import LearningAI, board_png
 from ..learning.controller import LearningController, two_fingers
@@ -150,7 +151,10 @@ def watch_trust(s, mapper, rect, frames: int = 5) -> dict:
 def watched(controller):
     """What the setup watch sees as the bright region. D95: the bars and the workspace are light too, so the whole
     projection is one bright region, as in Invisible Canvas (D58): its outline is watched, the same whatever is open.
-    (D91b watched the white card, the bars then dark.)"""
+    D96, the dark theme: the bars dark again, so the white area (the board card and, joined by a light strip, the AI
+    panel) is watched, as D91b did."""
+    if theme.CURRENT == "dark":
+        return controller.layout.card(controller.board_rect)
     from ..learning.layout import Rect
     w, h = controller.layout.size
     return Rect(0, 0, w, h)
@@ -214,6 +218,7 @@ def run(config: Config, args, prepared=None) -> int:
         layout = LearningLayout(size)
         controller = LearningController(layout)
         controller.ai = ai_on
+        theme.use(settings_store.load(settings_store.path_for(config.root)).theme)    # D96: the Settings app's
         renderer = LearningRenderer(size)
 
         def load(p) -> None:
