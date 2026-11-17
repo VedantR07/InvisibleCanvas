@@ -9,9 +9,11 @@ controller are AI Learning's own (`learning/`), and `draw` is not changed by it.
 (`data/learning/projects/<id>/`): RECENT lists them, NEW BOARD starts one; the open board is saved every few seconds
 after a change, when another is opened, and on exit. HOME (or Esc on the laptop) goes back to the home screen.
 
-D87 (the user's choice after M1, 2026-11-17): the board is dark slate, which the in-session setup watch (D58) cannot
-see (R44), so there is no automatic move detection here. CHECK SETUP (held 2 s) or C on the laptop runs the setup
-check again (the markers; the validated recovery if the projector or camera moved).
+D87: CHECK SETUP (held 2 s) or C on the laptop runs the setup check again (a 4-s countdown, the markers, the
+validated recovery if the projector or camera moved). D91 (the user's picture): the board is a white card again,
+so the in-session setup watch (D58) is back: it watches the white card's corners (`board_corners`; reset when the
+sidebar or the AI panel changes the card) and a move runs the same check. RECENT shows "Board n - topic"; its x
+(held 2 s) moves a board to data/learning/trash/ (D91, the user).
 
 D89 (the user's three modes): UNDERSTAND reads the board's topic (the selected strokes, or all of them) with the
 local model; AI CORE CONCEPTS, DEEP LEARNING and PRACTICE (the bottom row) show it on the lesson sheet; the requests
@@ -36,6 +38,7 @@ import cv2
 import numpy as np
 
 from ..calibration.store import check_compatible, load_calibration
+from ..calibration.watch import SetupWatch
 from ..config import Config
 from ..display import patterns
 from ..display.handlight import HandLight, LightParams
@@ -167,7 +170,7 @@ def run(config: Config, args, prepared=None) -> int:
         worker.submit("warm-up", ai.warm_up)           # the model loaded before the first question
         runner = LessonRunner(ai, worker)
     opened = contextlib.nullcontext(prepared.session) if prepared is not None else open_session(config, args)
-    records, setup_checks, saves = [], [], []
+    records, setup_checks, saves, deleted = [], [], [], []
     sheet_hand = SheetHand()
     with (contextlib.nullcontext() if prepared is not None else tracker), opened as s:
         check_compatible(calibration, s.camera_info.size, s.canvas_size)
@@ -194,7 +197,8 @@ def run(config: Config, args, prepared=None) -> int:
                 return
             project = p
             controller.load(canvas, p.title)
-            controller.projects = [(q.id, q.title) for q in store.projects()]
+            controller.project_id = p.id
+            controller.projects = [(q.id, store.label(q)) for q in store.projects()]
             if runner is not None:                     # D89: the board's own lesson
                 runner.load(store.load_lesson(p))
                 controller.lesson = runner.lesson
@@ -254,6 +258,9 @@ def run(config: Config, args, prepared=None) -> int:
         ai_frames = []                                 # D89: per frame, an AI request was running (S3-like)
         start = time.perf_counter()
         ended_by = "seconds"
+        watch_rect = controller.board_card              # D91: the white card is what the watch sees
+        watch = SetupWatch(board_corners(mapper, watch_rect))
+        watch_from, watch_events = 0.0, []
         while True:
             frame = s.camera.wait_frame(seq, 2.0)
             if frame is None:
@@ -280,7 +287,23 @@ def run(config: Config, args, prepared=None) -> int:
                 elif request == "check_setup":
                     check = True
                 elif request == "list_projects":
-                    controller.projects = [(q.id, q.title) for q in store.projects()]
+                    controller.projects = [(q.id, store.label(q)) for q in store.projects()]
+                elif request.startswith("delete:"):     # D91: the x in RECENT (held 2 s)
+                    target = store.get(request[7:])
+                    if target is None:
+                        controller.show_notice("That board is no longer there.")
+                    else:
+                        label = store.label(target)
+                        store.delete(target)
+                        deleted.append({"t": round(frame.timestamp - start, 2), "project": target.id,
+                                        "was_open": target.id == project.id})
+                        if target.id == project.id:     # the board on show: the next one (or a new one)
+                            remaining = store.projects()
+                            load(remaining[0] if remaining else store.create())
+                            saved_version = (id(controller.canvas), controller.canvas.version)
+                        controller.projects = [(q.id, store.label(q)) for q in store.projects()]
+                        controller.panel = "recent"
+                        controller.show_notice(f"{label} deleted.")
                 elif request == "new_project":
                     save("switch")
                     load(store.create())
@@ -362,6 +385,22 @@ def run(config: Config, args, prepared=None) -> int:
                     "keys: c check the setup  z undo  y redo  s save  ESC back to the home screen"])
             if check or key in (ord("c"), ord("C")):
                 check_setup(frame.timestamp, "button" if check else "key")
+                watch.reset(board_corners(mapper, controller.board_card))
+            if controller.board_card != watch_rect:     # D91: the sidebar or the AI panel changed the card
+                watch_rect = controller.board_card
+                watch.reset(board_corners(mapper, watch_rect))
+            moved = watch.update(frame.timestamp, frame.image) if time.perf_counter() >= watch_from else None
+            if moved is not None:                       # D58 / D91: the projector or the camera moved
+                print(f"the projection moved by {[round(float(v), 1) for v in moved]} camera px")
+                watch_events.append({"t": round(frame.timestamp - start, 2),
+                                     "displacement_px": [round(float(v), 1) for v in moved]})
+                check_setup(frame.timestamp, "watch")
+                if setup_checks[-1]["status"] == "failed":
+                    watch_from = time.perf_counter() + 15.0
+                    watch_events[-1]["status"] = "failed"
+                else:
+                    watch_events[-1]["status"] = setup_checks[-1]["status"]
+                watch.reset(board_corners(mapper, controller.board_card))
             now = time.perf_counter()
             if key in (ord("z"), ord("Z")):
                 controller.undo()
@@ -402,7 +441,8 @@ def run(config: Config, args, prepared=None) -> int:
         "sheet_hand": sheet_hand.summary(),                       # D90b
         "actions": dict(controller.log), "strokes_on_board": len(controller.canvas.strokes),
         "tool_at_end": controller.tool, "saves": saves,
-        "setup_watch": "off (D87: the dark board, R44)", "setup_checks": setup_checks,
+        "setup_watch": {**watch.summary(), "events": watch_events}, "setup_checks": setup_checks,   # D91
+        "deleted": deleted,
         "ai": None if runner is None else {                       # D89
             "topic": runner.lesson.topic, "written": runner.lesson.written, "mode_at_end": controller.mode,
             "requests": dict(runner.log), "latency_s": dict(runner.latency),

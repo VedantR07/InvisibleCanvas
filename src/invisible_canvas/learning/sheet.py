@@ -1,17 +1,20 @@
-"""The lesson sheet (brain.md §9.20, D89): the panel at the right of the board that shows the selected mode.
+"""The AI panel (the lesson sheet; brain.md §9.20, D89, D91): the card at the right of the board that shows the mode.
 
-`build(...)` lays the content out as rows (text set in Windows' fonts, wrapped to the sheet) and buttons, in content
+`build(...)` lays the content out as rows (text set in Windows' fonts, wrapped to the panel) and buttons, in content
 coordinates (x from the content's left, y from its top); `draw(...)` paints the rows that fall in the visible window
 (the content scrolls). Both the renderer and the controller use the same layout, so a practice button is pressed
-exactly where it is drawn. The content of each mode:
+exactly where it is drawn.
 
-- AI CORE CONCEPTS: the title in chalk, the full form, definition, purpose, uses, 3-4 key points, an example (and its
-  code), a small step diagram only when the AI gave one.
-- DEEP LEARNING: the lesson's contents, then each section as it arrives (headings, paragraphs, points, code, formulas,
-  worked examples, step diagrams), and what is still being written.
-- PRACTICE: EASY / MEDIUM / HARD, the question, its four options (MCQ: held to answer, marked at once) or TYPE MY
-  ANSWER (typed on the laptop, marked by the AI), the marking with the reasons and what to revise, NEXT QUESTION,
-  and at the end of a set NEW SET; the board's counts (answered, right), never a "mastered".
+D91 (the user's picture): a white card on the dark workspace, the mode as a light-blue tab at its top, the content
+as cards with a grey header strip, coloured callouts (red with a warning sign for a wrong answer, green for a right
+one, amber to revise), formulas and code in light-blue boxes, and the main actions as filled blue buttons with ">".
+
+- AI CORE CONCEPTS: the title in handwriting, the full form, then cards: Definition, Purpose, Used for, Key points,
+  Example (with its code), At a glance (a small step diagram only when the AI gave one).
+- DEEP LEARNING: the lesson's contents, then each section as it arrives (headings, paragraphs, points, code,
+  formulas, worked examples, step diagrams), and what is still being written.
+- PRACTICE: EASY / MEDIUM / HARD, the question, its options (MCQ: held to answer, marked at once) or TYPE MY ANSWER
+  (typed on the laptop, marked by the AI), the marking in callouts, NEXT QUESTION, NEW SET; the board's counts.
 """
 
 from __future__ import annotations
@@ -23,21 +26,23 @@ import numpy as np
 
 from ..canvas import text as typeset
 from . import theme
-from .lesson import MODE_LABELS, Lesson
-from .layout import Rect
+from .layout import GAP, Rect
+from .lesson import Lesson
 
-SHEET_W, HEADER, SCROLL_W, PAD = 572, 54, 64, 18
-RIGHT, WRONG, PARTLY = theme.bgr(74, 222, 128), theme.bgr(248, 113, 113), theme.bgr(250, 204, 21)
-SHEET_BG, CODE_BG = theme.bgr(22, 27, 46), theme.bgr(8, 10, 18)
+SHEET_W, HEADER, SCROLL_W, PAD = 460, 52, 56, 16
+MODE_TITLES = {"core": "AI Core Concepts", "deep": "Deep Learning", "practice": "Practice"}
+MODE_ICONS = {"core": "", "deep": "", "practice": ""}
+WARNING, CHECK, CHEVRON = "", "", ""
 OPTION_LETTERS = "ABCD"
 
 
 def fonts() -> dict:
-    return {"body": typeset.font(theme.UI_FONT, 18), "bold": typeset.font(theme.UI_SEMIBOLD, 18),
-            "heading": typeset.font(theme.UI_BOLD, 21), "title": typeset.font(theme.CHALK_FONT, 34),
-            "label": typeset.font(theme.UI_BOLD, 13), "code": typeset.font(theme.MONO_FONT, 15),
+    return {"body": typeset.font(theme.UI_FONT, 17), "bold": typeset.font(theme.UI_SEMIBOLD, 17),
+            "heading": typeset.font(theme.UI_BOLD, 20), "title": typeset.font(theme.CHALK_FONT, 32),
+            "label": typeset.font(theme.UI_SEMIBOLD, 15), "code": typeset.font(theme.MONO_FONT, 15),
             "small": typeset.font(theme.UI_FONT, 15), "button": typeset.font(theme.UI_SEMIBOLD, 16),
-            "box": typeset.font(theme.UI_SEMIBOLD, 15)}
+            "box": typeset.font(theme.UI_SEMIBOLD, 15), "icon": typeset.font(theme.ICON_FONT, 20),
+            "callout": typeset.font(theme.UI_SEMIBOLD, 18)}
 
 
 def wrap(text: str, font, width: float) -> list[str]:
@@ -70,14 +75,16 @@ def wrap(text: str, font, width: float) -> list[str]:
 
 @dataclass
 class Row:
-    kind: str                     # text, code, diagram, status, rule
+    kind: str                     # text, code, diagram, status, box, head
     y: int
     h: int
     text: str = ""
     font: object = None
-    colour: tuple = theme.TEXT
+    colour: tuple = theme.SHEET_TEXT
     x: int = 0
     items: list = field(default_factory=list)
+    fill: tuple | None = None     # box: its background; head: its strip
+    edge: tuple | None = None
 
 
 @dataclass
@@ -107,122 +114,166 @@ class Builder:
         self.rows: list[Row] = []
         self.buttons: list[SheetButton] = []
         self.y = 0
+        self.indent = 0                               # inside a card or a callout
 
     def gap(self, px: int) -> None:
         self.y += px
 
-    def text(self, text: str, font="body", colour=theme.TEXT, indent: int = 0, marker: str = "") -> None:
+    def text(self, text: str, font="body", colour=theme.SHEET_TEXT, indent: int = 0, marker: str = "") -> None:
         f = self.f[font]
         step = int(f.size * 1.38)
-        for k, line in enumerate(wrap(text, f, self.width - indent)):
+        x = self.indent + indent
+        for k, line in enumerate(wrap(text, f, self.width - x - self.indent)):
             if k == 0 and marker:
-                self.rows.append(Row("text", self.y, step, marker, f, theme.ACCENT_2, indent - 18))
-            self.rows.append(Row("text", self.y, step, line, f, colour, indent))
+                self.rows.append(Row("text", self.y, step, marker, f, theme.BLUE, x - 18))
+            self.rows.append(Row("text", self.y, step, line, f, colour, x))
             self.y += step
-
-    def label(self, text: str, colour=theme.MUTED) -> None:
-        self.gap(10)
-        self.rows.append(Row("text", self.y, 20, text.upper(), self.f["label"], colour))
-        self.y += 22
 
     def bullets(self, items, numbered: bool = False) -> None:
         for k, item in enumerate(items):
-            self.text(item, indent=26, marker=f"{k + 1}." if numbered else "•")
+            self.text(item, indent=24, marker=f"{k + 1}." if numbered else "•")
             self.gap(2)
+
+    def begin(self, fill, edge, inset: int = 14) -> int:
+        """Start a box (a card or a callout): its background row, sized by `end`."""
+        self.rows.append(Row("box", self.y, 0, fill=fill, edge=edge))
+        self.indent += inset
+        self.y += 10
+        return len(self.rows) - 1
+
+    def end(self, index: int, inset: int = 14) -> None:
+        self.y += 10
+        self.rows[index].h = self.y - self.rows[index].y
+        self.indent -= inset
+        self.y += 10
+
+    def card(self, title: str) -> int:
+        """D91: a card with a grey header strip (the picture's "Suggestion")."""
+        i = self.begin(theme.SHEET, theme.CARD_EDGE)
+        self.y -= 10
+        self.rows.append(Row("head", self.y, 34, title, self.f["label"], theme.SHEET_TEXT, fill=theme.CARD_HEAD))
+        self.y += 34 + 8
+        return i
+
+    def callout(self, title: str, kind: str) -> int:
+        """D91: a coloured callout with an icon and a title in the callout's colour (the picture's warning)."""
+        fill, colour = {"bad": (theme.BAD_BG, theme.BAD), "good": (theme.GOOD_BG, theme.GOOD),
+                        "partly": (theme.PARTLY_BG, theme.PARTLY)}[kind]
+        i = self.begin(fill, None)
+        icon = WARNING if kind == "bad" else CHECK if kind == "good" else WARNING
+        self.rows.append(Row("text", self.y, 26, icon, self.f["icon"], colour, self.indent))
+        self.indent += 30
+        self.text(title, "callout", colour)
+        self.indent -= 30
+        self.gap(4)
+        return i
 
     def code(self, text: str, language: str = "") -> None:
         f = self.f["code"]
+        width = self.width - 2 * self.indent - 28
         lines = []
         for line in text.split("\n"):
-            lines += wrap(line, f, self.width - 28) if line.strip() else [""]
+            lines += wrap(line, f, width) if line.strip() else [""]
         h = len(lines) * 20 + 20 + (18 if language else 0)
-        self.rows.append(Row("code", self.y, h, language, f, theme.TEXT, 0, lines))
-        self.y += h + 6
+        self.rows.append(Row("code", self.y, h, language, f, theme.BOX_TEXT, self.indent, lines))
+        self.y += h + 8
 
     def diagram(self, steps, title: str = "") -> None:
         if title:
-            self.text(title, "bold", theme.MUTED)
+            self.text(title, "bold", theme.SHEET_MUTED)
         n = len(steps)
         h = n * 40 + (n - 1) * 22
-        self.rows.append(Row("diagram", self.y, h, "", self.f["box"], theme.TEXT, 0, list(steps)))
+        self.rows.append(Row("diagram", self.y, h, "", self.f["box"], theme.BOX_TEXT, self.indent, list(steps)))
         self.y += h + 8
 
-    def status(self, text: str, colour=theme.MUTED) -> None:
+    def status(self, text: str, colour=theme.SHEET_MUTED) -> None:
         f = self.f["body"]
         lines = wrap(text, f, self.width - 40)
-        h = len(lines) * 25
+        h = len(lines) * 24
         self.rows.append(Row("status", self.y, h, "\n".join(lines), f, colour, 34))
         self.y += h + 6
 
     def button(self, name: str, label: str, style: str = "normal", x: int = 0, w: int | None = None,
-               min_h: int = 52) -> SheetButton:
+               min_h: int = 50) -> SheetButton:
         w = self.width if w is None else w
-        lines = wrap(label, self.f["button"], w - 32)[:3]
+        lines = wrap(label, self.f["button"], w - 40)[:3]
         h = max(min_h, len(lines) * 22 + 22)
         b = SheetButton(name, lines, x, self.y, w, h, style)
         self.buttons.append(b)
         return b
 
 
-def no_topic(b: Builder, mode: str) -> None:
-    b.status("Write a topic or a question on the board, then press UNDERSTAND (or this mode). To read only part of "
-             "the board, loop SELECT round it first.")
+def no_topic(b: Builder) -> None:
+    b.status("Write a topic or a question on the board, then press Understand (or this mode). To read only part of "
+             "the board, loop Select round it first.")
 
 
 def core_content(b: Builder, lesson: Lesson, busy: bool) -> None:
     c = lesson.core
     if c is None:
         if "core" in lesson.errors:
-            b.status(lesson.errors["core"] + " Press AI CORE CONCEPTS again to try again.", WRONG)
+            i = b.callout("The AI could not answer", "bad")
+            b.text(lesson.errors["core"] + " Press AI Core Concepts again to try again.")
+            b.end(i)
         else:
-            b.status(f"Finding the core concepts of {lesson.topic}..." if busy else "Press AI CORE CONCEPTS.")
+            b.status(f"Finding the core concepts of {lesson.topic}..." if busy else "Press AI Core Concepts.")
         return
-    b.text(c["title"] or lesson.topic, "title", theme.TEXT)
+    b.text(c["title"] or lesson.topic, "title", theme.INKS["navy"])
     if c["full_form"]:
-        b.text(c["full_form"], "bold", theme.MUTED)
-    b.label("Definition")
-    b.text(c["definition"])
-    if c["purpose"]:
-        b.label("Purpose")
-        b.text(c["purpose"])
+        b.text(c["full_form"], "bold", theme.SHEET_MUTED)
+    b.gap(8)
+    for title, body in (("Definition", c["definition"]), ("Purpose", c["purpose"])):
+        if body:
+            i = b.card(title)
+            b.text(body)
+            b.end(i)
     if c["uses"]:
-        b.label("Used for")
+        i = b.card("Used for")
         b.bullets(c["uses"])
+        b.end(i)
     if c["key_points"]:
-        b.label("Key points")
+        i = b.card("Key points")
         b.bullets(c["key_points"], numbered=True)
+        b.end(i)
     if c["example"] or c["example_code"]:
-        b.label("Example")
+        i = b.card("Example")
         if c["example"]:
             b.text(c["example"])
         if c["example_code"]:
-            b.gap(4)
+            b.gap(6)
             b.code(c["example_code"])
+        b.end(i)
     if c["diagram"]:
-        b.label("At a glance")
+        i = b.card("At a glance")
         b.diagram(c["diagram"])
+        b.end(i)
 
 
 def deep_content(b: Builder, lesson: Lesson, busy: bool) -> None:
     o = lesson.outline
     if o is None:
         if "deep" in lesson.errors:
-            b.status(lesson.errors["deep"] + " Press DEEP LEARNING again to try again.", WRONG)
+            i = b.callout("The AI could not plan the lesson", "bad")
+            b.text(lesson.errors["deep"] + " Press Deep Learning again to try again.")
+            b.end(i)
         else:
-            b.status(f"Planning a full lesson on {lesson.topic}..." if busy else "Press DEEP LEARNING.")
+            b.status(f"Planning a full lesson on {lesson.topic}..." if busy else "Press Deep Learning.")
         return
-    b.text(lesson.topic, "title", theme.TEXT)
-    b.label(f"In this lesson ({o['subject']})")
+    b.text(lesson.topic, "title", theme.INKS["navy"])
+    i = b.card(f"In this lesson ({o['subject']})")
     for k, s in enumerate(o["sections"]):
         done = k < len(lesson.sections)
-        b.text(s["heading"], "small", theme.TEXT if done else theme.MUTED, indent=26, marker=f"{k + 1}.")
+        b.text(s["heading"], "small", theme.SHEET_TEXT if done else theme.SHEET_MUTED, indent=24, marker=f"{k + 1}.")
+    b.end(i)
     for k, s in enumerate(lesson.sections):
-        b.gap(18)
-        b.text(f"{k + 1}. {s['heading']}", "heading", theme.INKS["cyan"])
+        b.gap(10)
+        b.text(f"{k + 1}. {s['heading']}", "heading", theme.BLUE)
         b.gap(4)
         for block in s["blocks"]:
             kind, text, items = block["type"], block["text"], block["items"]
-            if kind == "text":
+            if s.get("failed"):
+                b.text(text, "body", theme.SHEET_MUTED)
+            elif kind == "text":
                 b.text(text)
                 b.gap(6)
             elif kind == "bullets":
@@ -237,52 +288,58 @@ def deep_content(b: Builder, lesson: Lesson, busy: bool) -> None:
                 if items:
                     b.bullets(items)
             elif kind == "example":
-                b.label("Example", theme.INKS["yellow"])
+                j = b.card("Example")
                 b.text(text)
-                b.gap(6)
+                b.end(j)
             elif kind == "diagram":
                 b.diagram(items, text)
     if not lesson.deep_done:
         b.gap(12)
         if "deep" in lesson.errors:
-            b.status(lesson.errors["deep"] + " Press DEEP LEARNING again to go on.", WRONG)
+            j = b.callout("The lesson stopped", "bad")
+            b.text(lesson.errors["deep"] + " Press Deep Learning again to go on.")
+            b.end(j)
         elif busy:
             nxt = o["sections"][len(lesson.sections)]["heading"]
             b.status(f"Writing section {len(lesson.sections) + 1} of {len(o['sections'])}: {nxt}...")
     else:
         b.gap(12)
-        b.text("End of the lesson. Try PRACTICE to test yourself.", "small", theme.MUTED)
+        b.text("End of the lesson. Try Practice to test yourself.", "small", theme.SHEET_MUTED)
 
 
 def practice_content(b: Builder, lesson: Lesson, busy: bool, typing: bool, typed: str) -> None:
     third = (b.width - 16) // 3
     for k, level in enumerate(("easy", "medium", "hard")):
-        b.button(f"level:{level}", level.upper(), "selected" if level == lesson.level else "normal",
-                 x=k * (third + 8), w=third, min_h=46)
-    b.gap(56)
-    b.text(f"This board: {lesson.answered} answered, {lesson.right} right.", "small", theme.MUTED)
+        b.button(f"level:{level}", level.capitalize(), "selected" if level == lesson.level else "normal",
+                 x=k * (third + 8), w=third, min_h=44)
+    b.gap(54)
+    b.text(f"This board: {lesson.answered} answered, {lesson.right} right.", "small", theme.SHEET_MUTED)
     if not lesson.questions:
         b.gap(8)
         if "practice" in lesson.errors:
-            b.status(lesson.errors["practice"] + " Press PRACTICE again to try again.", WRONG)
+            i = b.callout("No questions this time", "bad")
+            b.text(lesson.errors["practice"] + " Press Practice again to try again.")
+            b.end(i)
         else:
-            b.status(f"Writing {lesson.level} questions on {lesson.topic}..." if busy else "Press PRACTICE.")
+            b.status(f"Writing {lesson.level} questions on {lesson.topic}..." if busy else "Press Practice.")
         return
     q = lesson.question
     if q is None:                                     # the set is done
-        b.gap(14)
+        b.gap(12)
         right = sum(1 for a in lesson.answers.values() if a["correct"])
-        b.text(f"Set done: {right} of {len(lesson.questions)} right.", "heading")
-        b.gap(10)
-        b.button("practice:new", f"NEW SET ({lesson.level.upper()})", "primary")
+        i = b.callout(f"Set done: {right} of {len(lesson.questions)} right", "good" if right * 2 >= len(
+            lesson.questions) else "partly")
+        b.end(i)
+        b.button("practice:new", f"New {lesson.level} set", "primary")
         b.gap(b.buttons[-1].h + 8)
         if busy:
             b.status("Writing new questions...")
         return
     kinds = {"mcq": "multiple choice", "short": "short answer", "practical": "practical"}
-    b.label(f"Question {lesson.current + 1} of {len(lesson.questions)}: {kinds[q['kind']]}", theme.ACCENT_2)
+    b.gap(8)
+    i = b.card(f"Question {lesson.current + 1} of {len(lesson.questions)}: {kinds[q['kind']]}")
     b.text(q["question"], "bold")
-    b.gap(10)
+    b.end(i)
     answer = lesson.answer
     if q["kind"] == "mcq":
         for k, option in enumerate(q["options"]):
@@ -294,56 +351,59 @@ def practice_content(b: Builder, lesson: Lesson, busy: bool, typing: bool, typed
         if answer is not None:
             b.gap(4)
             if answer["correct"]:
-                b.text("Right!", "heading", RIGHT)
+                j = b.callout("Right!", "good")
             else:
-                b.text(f"Not quite: the answer is {OPTION_LETTERS[q['answer']]}.", "heading", WRONG)
+                j = b.callout(f"Not quite: the answer is {OPTION_LETTERS[q['answer']]}", "bad")
             b.text(q["explanation"])
+            b.end(j)
             if not answer["correct"] and q["revise"]:
-                b.gap(4)
-                b.text(f"Revise: {q['revise']}", "bold", PARTLY)
+                j = b.card("Revise")
+                b.text(q["revise"])
+                b.end(j)
     else:
         if answer is None:
             if typing:
-                b.label("Your answer (type on the laptop: Enter sends, Esc cancels)")
-                b.gap(10)
-                b.rows.append(Row("box", b.y, 0, typed + "_", b.f["body"], theme.TEXT))
-                start = b.y
+                b.text("Your answer (type on the laptop: Enter sends, Esc cancels)", "small", theme.SHEET_MUTED)
+                b.gap(6)
+                j = b.begin(theme.SHEET, theme.BLUE)
                 b.text(typed + "_")
-                b.rows[-len(wrap(typed + '_', b.f['body'], b.width)) - 1].h = b.y - start + 16
-                b.gap(16)
+                b.end(j)
             elif busy:
                 b.status("Marking your answer...")
             else:
-                btn = b.button("practice:type", "TYPE MY ANSWER (on the laptop keyboard)", "primary")
+                btn = b.button("practice:type", "Type my answer (on the laptop keyboard)", "primary")
                 b.gap(btn.h + 8)
         else:
             mark = answer["mark"]
-            colour = {"correct": RIGHT, "partly correct": PARTLY}.get(mark["verdict"], WRONG)
-            b.label("Your answer")
-            b.text(answer["text"], "body", theme.MUTED)
-            b.gap(8)
-            b.text(mark["verdict"].capitalize() + ".", "heading", colour)
+            kind = {"correct": "good", "partly correct": "partly"}.get(mark["verdict"], "bad")
+            b.text("Your answer: " + answer["text"], "small", theme.SHEET_MUTED)
+            b.gap(6)
+            j = b.callout(mark["verdict"].capitalize(), kind)
             if mark["feedback"]:
                 b.text(mark["feedback"])
-            b.label("Correct answer")
+            b.end(j)
+            j = b.card("Correct answer")
             b.text(mark["correct_answer"] or q["model_answer"])
+            b.end(j)
             if mark["mistakes"]:
-                b.label("Mistakes")
+                j = b.card("Mistakes")
                 b.text(mark["mistakes"])
+                b.end(j)
             if mark["revise"]:
-                b.gap(4)
-                b.text(f"Revise: {mark['revise']}", "bold", PARTLY)
+                j = b.card("Revise")
+                b.text(mark["revise"])
+                b.end(j)
     if answer is not None:
-        b.gap(14)
+        b.gap(6)
         last = lesson.current == len(lesson.questions) - 1
-        btn = b.button("practice:next", "SEE MY SCORE" if last else "NEXT QUESTION", "primary")
+        btn = b.button("practice:next", "See my score" if last else "Next question", "primary")
         b.gap(btn.h + 8)
 
 
 def build(lesson: Lesson, mode: str, width: int, busy: bool, typing: bool = False, typed: str = "") -> Content:
     b = Builder(width)
     if not lesson.topic:
-        no_topic(b, mode)
+        no_topic(b)
     elif mode == "core":
         core_content(b, lesson, busy)
     elif mode == "deep":
@@ -356,16 +416,16 @@ def build(lesson: Lesson, mode: str, width: int, busy: bool, typing: bool = Fals
 # -- geometry and drawing -------------------------------------------------------------------------------------------
 
 class SheetGeometry:
-    """Where the sheet and its parts are on the wall, for a board rectangle."""
+    """Where the AI panel and its parts are on the wall, for a workspace rectangle."""
 
     def __init__(self, board: Rect):
-        self.rect = Rect(board.right - 8 - SHEET_W, board.y + 8, SHEET_W, board.h - 16)
+        self.rect = Rect(board.right - GAP - SHEET_W, board.y + GAP, SHEET_W, board.h - 2 * GAP)
         r = self.rect
         self.header = Rect(r.x, r.y, r.w, HEADER)
         self.content = Rect(r.x + PAD, r.y + HEADER + 8, r.w - PAD - SCROLL_W - 8, r.h - HEADER - 16)
         col = r.right - SCROLL_W
-        self.up = Rect(col + 4, r.y + HEADER + 8, SCROLL_W - 12, 64)
-        self.down = Rect(col + 4, r.bottom - 8 - 64, SCROLL_W - 12, 64)
+        self.up = Rect(col + 2, r.y + HEADER + 8, SCROLL_W - 10, 60)
+        self.down = Rect(col + 2, r.bottom - 8 - 60, SCROLL_W - 10, 60)
 
 
 def max_scroll(content: Content, geo: SheetGeometry) -> int:
@@ -382,42 +442,46 @@ def visible_buttons(content: Content, geo: SheetGeometry, scroll: int) -> list:
     return out
 
 
-BUTTON_STYLE = {"normal": (theme.PANEL, theme.EDGE, theme.TEXT), "selected": (theme.SELECTED_FILL, theme.ACCENT,
-                theme.TEXT), "primary": (theme.SELECTED_FILL, theme.ACCENT_2, theme.TEXT),
-                "right": (theme.bgr(20, 83, 45), RIGHT, theme.TEXT), "wrong": (theme.bgr(127, 29, 29), WRONG, theme.TEXT),
-                "off": (theme.PANEL, theme.EDGE, theme.MUTED)}
+BUTTON_STYLE = {   # fill, edge, text
+    "normal": (theme.SHEET, theme.CARD_EDGE, theme.SHEET_TEXT),
+    "selected": (theme.BLUE, theme.BLUE, theme.bgr(255, 255, 255)),
+    "primary": (theme.BLUE, theme.BLUE, theme.bgr(255, 255, 255)),
+    "right": (theme.GOOD_BG, theme.GOOD, theme.SHEET_TEXT),
+    "wrong": (theme.BAD_BG, theme.BAD, theme.SHEET_TEXT),
+    "off": (theme.SHEET, theme.CARD_EDGE, theme.SHEET_MUTED)}
 
 
 def draw(img: np.ndarray, geo: SheetGeometry, content: Content, scroll: int, mode: str, topic: str,
          can_up: bool, can_down: bool) -> None:
     r, f = geo.rect, fonts()
-    typeset.draw(img, [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 16, SHEET_BG, theme.EDGE, 2)])
-    icon = {"core": "", "deep": "", "practice": ""}[mode]
-    hx, hy = r.x + PAD, r.y + HEADER // 2 + 2
-    ops = [("text", (hx + 12, hy), icon, typeset.font(theme.ICON_FONT, 22), theme.ACCENT_2, "mm"),
-           ("text", (hx + 34, hy), MODE_LABELS[mode], f["label"], theme.ACCENT_2, "lm")]
+    typeset.draw(img, [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 14, theme.SHEET, None)])
+    title = MODE_TITLES[mode]                         # the mode as the selected tab (the picture's "AI Feedback")
+    tw = int(typeset.width(title, f["label"])) + 64
+    tab = (r.x + 10, r.y + 8, r.x + 10 + tw, r.y + HEADER - 6)
+    ops = [("rrect", tab, 10, theme.BLUE_LIGHT, None),
+           ("text", (tab[0] + 22, (tab[1] + tab[3]) // 2), MODE_ICONS[mode], f["icon"], theme.BOX_TEXT, "mm"),
+           ("text", (tab[0] + 40, (tab[1] + tab[3]) // 2), title, f["label"], theme.BOX_TEXT, "lm")]
     if topic:
-        x = hx + 34 + int(typeset.width(MODE_LABELS[mode], f["label"])) + 14
-        ops.append(("text", (x, hy), typeset.fit(topic, f["bold"], r.right - SCROLL_W - x - 8), f["bold"], theme.TEXT,
-                    "lm"))
-    typeset.draw(img, ops)
-    cv2.line(img, (r.x + 10, r.y + HEADER), (r.right - 11, r.y + HEADER), theme.EDGE, 1)
+        x = tab[2] + 14
+        ops.append(("text", (x, (tab[1] + tab[3]) // 2), typeset.fit(topic, f["bold"], r.right - 14 - x), f["bold"],
+                    theme.SHEET_MUTED, "lm"))
     for btn, on, glyph in ((geo.up, can_up, ""), (geo.down, can_down, "")):
-        typeset.draw(img, [("rrect", (btn.x, btn.y, btn.right - 1, btn.bottom - 1), 12, theme.PANEL, theme.EDGE),
-                           ("text", (int(btn.centre[0]), int(btn.centre[1])), glyph, typeset.font(theme.ICON_FONT, 24),
-                            theme.TEXT if on else theme.DISABLED, "mm")])
+        ops += [("rrect", (btn.x, btn.y, btn.right - 1, btn.bottom - 1), 12, theme.CARD_HEAD, None),
+                ("text", (int(btn.centre[0]), int(btn.centre[1])), glyph, typeset.font(theme.ICON_FONT, 22),
+                 theme.SHEET_TEXT if on else theme.CARD_EDGE, "mm")]
+    typeset.draw(img, ops)
     if can_up or can_down:                             # where the window is in the whole content
         track = Rect(geo.up.x + geo.up.w // 2 - 3, geo.up.bottom + 10, 6, geo.down.y - geo.up.bottom - 20)
         total = max(content.height, 1)
         top = track.y + int(track.h * scroll / total)
         length = max(int(track.h * geo.content.h / total), 24)
-        cv2.rectangle(img, (track.x, track.y), (track.right, track.bottom), theme.PANEL, -1)
-        cv2.rectangle(img, (track.x, top), (track.right, min(top + length, track.bottom)), theme.MUTED, -1)
+        cv2.rectangle(img, (track.x, track.y), (track.right, track.bottom), theme.CARD_HEAD, -1)
+        cv2.rectangle(img, (track.x, top), (track.right, min(top + length, track.bottom)), theme.ACCENT_2, -1)
     _draw_content(img, geo, content, scroll)
 
 
 def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll: int) -> None:
-    c = geo.content
+    c, f = geo.content, fonts()
     window = np.ascontiguousarray(img[c.y:c.bottom, c.x:c.right])
     ops = []
     for row in content.rows:
@@ -428,29 +492,35 @@ def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll:
             ops.append(("text", (row.x, top + row.h // 2), row.text, row.font, row.colour, "lm"))
         elif row.kind == "status":
             for k, line in enumerate(row.text.split("\n")):
-                ops.append(("text", (row.x, top + 12 + 25 * k), line, row.font, row.colour, "lm"))
+                ops.append(("text", (row.x, top + 12 + 24 * k), line, row.font, row.colour, "lm"))
         elif row.kind == "box":
-            ops.append(("rrect", (-2, top - 6, c.w - 1, top + row.h), 10, theme.CHROME, theme.ACCENT_2))
+            ops.append(("rrect", (0, top, c.w - 1, top + row.h - 1), 12, row.fill, row.edge))
+        elif row.kind == "head":
+            ops.append(("rrect", (1, top + 1, c.w - 2, top + row.h), 11, row.fill, None))
+            ops.append(("poly", [(1, top + row.h - 10), (c.w - 2, top + row.h - 10), (c.w - 2, top + row.h),
+                                 (1, top + row.h)], row.fill))
+            ops.append(("text", (14, top + row.h // 2 + 1), row.text, row.font, row.colour, "lm"))
         elif row.kind == "code":
-            ops.append(("rrect", (0, top, c.w - 1, top + row.h - 1), 10, CODE_BG, theme.EDGE))
+            x0 = row.x
+            ops.append(("rrect", (x0, top, c.w - 1 - x0, top + row.h - 1), 10, theme.BOX, None))
             y = top + 10
             if row.text:
-                ops.append(("text", (12, y + 8), row.text.upper(), fonts()["label"], theme.MUTED, "lm"))
+                ops.append(("text", (x0 + 12, y + 8), row.text.upper(), f["label"], theme.SHEET_MUTED, "lm"))
                 y += 18
             for line in row.items:
-                ops.append(("text", (14, y + 10), line, row.font, theme.INKS["green"], "lm"))
+                ops.append(("text", (x0 + 14, y + 10), line, row.font, theme.BOX_TEXT, "lm"))
                 y += 20
         elif row.kind == "diagram":
-            n, bw = len(row.items), min(c.w - 40, 380)
+            n, bw = len(row.items), min(c.w - 2 * row.x - 40, 330)
             x0 = (c.w - bw) // 2
             for k, step in enumerate(row.items):
                 y = top + k * 62
-                ops.append(("rrect", (x0, y, x0 + bw, y + 40), 12, theme.SELECTED_FILL, theme.ACCENT))
+                ops.append(("rrect", (x0, y, x0 + bw, y + 40), 12, theme.BOX, theme.BLUE))
                 ops.append(("text", (x0 + bw // 2, y + 20), typeset.fit(step, row.font, bw - 20), row.font,
-                            theme.TEXT, "mm"))
+                            theme.BOX_TEXT, "mm"))
                 if k < n - 1:
                     cx = x0 + bw // 2
-                    ops.append(("poly", [(cx - 7, y + 50), (cx + 7, y + 50), (cx, y + 60)], theme.ACCENT_2))
+                    ops.append(("poly", [(cx - 7, y + 50), (cx + 7, y + 50), (cx, y + 60)], theme.BLUE))
     for b in content.buttons:
         top = b.y - scroll
         if top + b.h < 0 or top > c.h:
@@ -462,16 +532,21 @@ def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll:
         centred = b.name.startswith("level:") or b.name.startswith("practice:")
         for k, line in enumerate(b.lines):
             if centred:
-                ops.append(("text", (b.x + b.w // 2, y0 + k * lh), line, fonts()["button"], colour, "mm"))
+                ops.append(("text", (b.x + b.w // 2 - (8 if b.style == "primary" else 0), y0 + k * lh), line,
+                            f["button"], colour, "mm"))
             else:
-                ops.append(("text", (b.x + 16, y0 + k * lh), line, fonts()["button"], colour, "lm"))
+                ops.append(("text", (b.x + 16, y0 + k * lh), line, f["button"], colour, "lm"))
+        if b.style == "primary":                       # "Show next step >"
+            ops.append(("text", (b.x + b.w - 22, top + b.h // 2), CHEVRON, typeset.font(theme.ICON_FONT, 14),
+                        colour, "mm"))
     typeset.draw(window, ops)
     for row in content.rows:                           # the diagram's arrow stems
         if row.kind == "diagram":
             top = row.y - scroll
-            cx = (c.w - min(c.w - 40, 380)) // 2 + min(c.w - 40, 380) // 2
+            bw = min(c.w - 2 * row.x - 40, 330)
+            cx = (c.w - bw) // 2 + bw // 2
             for k in range(len(row.items) - 1):
                 y = top + k * 62 + 40
                 if 0 <= y < c.h:
-                    cv2.line(window, (cx, y), (cx, min(y + 10, c.h - 1)), theme.ACCENT_2, 2, cv2.LINE_AA)
+                    cv2.line(window, (cx, y), (cx, min(y + 10, c.h - 1)), theme.BLUE, 2, cv2.LINE_AA)
     img[c.y:c.bottom, c.x:c.right] = window

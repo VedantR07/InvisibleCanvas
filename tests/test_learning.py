@@ -73,11 +73,11 @@ def test_the_recent_panel_lists_as_many_boards_as_fit():
 
 # -- the blackboard -------------------------------------------------------------------------------------------------
 
-def test_the_pen_writes_white_chalk_by_default_and_undo_redo_take_it_back_and_forth():
-    c = controller()
+def test_the_pen_writes_dark_blue_by_default_and_undo_redo_take_it_back_and_forth():
+    c = controller()                                                   # D91: the white board's dark blue ink
     stroke(c, line(300, 600, 300))
     (s,) = c.canvas.strokes.values()
-    assert s.color == theme.INKS["white"] and s.width == theme.SIZES["medium"] and c.log["strokes"] == 1
+    assert theme.DEFAULT_INK == "navy" and s.color == theme.INKS["navy"] and s.width == theme.SIZES["medium"] and c.log["strokes"] == 1
     c.undo()
     assert not c.canvas.strokes
     c.redo()
@@ -151,10 +151,10 @@ def test_colour_opens_the_palette_and_a_swatch_picks_the_ink_and_the_pen():
     c.tool = "eraser"
     hold(c, "colour", 1.2)
     assert c.palette_open
-    hold(c, "ink:cyan", 1.2, t0=5.0)
-    assert c.ink == "cyan" and c.tool == "pen" and not c.palette_open
+    hold(c, "ink:red", 1.2, t0=5.0)
+    assert c.ink == "red" and c.tool == "pen" and not c.palette_open
     stroke(c, line(300, 500, 300))
-    assert next(iter(c.canvas.strokes.values())).color == theme.INKS["cyan"]
+    assert next(iter(c.canvas.strokes.values())).color == theme.INKS["red"]
     c.palette_open = True
     stroke(c, line(300, 500, c.palette()[0].centre[1]))                 # on the palette: no ink
     assert len(c.canvas.strokes) == 1
@@ -217,10 +217,12 @@ def test_the_frame_shows_the_board_the_bars_the_ink_and_the_cursor_and_reuses_it
     c = controller()
     r = LearningRenderer(SIZE)
     blank = r.render(c)
+    card = c.board_card
     assert tuple(blank[360, 640]) == theme.BOARD and tuple(blank[5, 640]) == theme.CHROME
+    assert tuple(blank[card.y - 4, 640]) == theme.WORK and tuple(blank[card.y + 2, 640]) == theme.BOARD   # D91
     stroke(c, line(400, 800, 360))
     img = r.render(c, cursor=(640, 200))
-    assert tuple(img[360, 600]) == theme.INKS["white"]
+    assert tuple(img[360, 600]) == theme.INKS["navy"]
     assert (img[150:250, 560:720] != r.base(c)[150:250, 560:720]).any()    # the ring cursor
     base = r.base(c)
     r.render(c)
@@ -281,7 +283,7 @@ def test_check_setup_runs_the_setup_check_from_the_button_and_the_c_key(tmp_path
     monkeypatch.setattr(learn_tool, "CHECK_COUNTDOWN_S", 1)            # 4 s on the wall (D87b)
     code, config, _ = run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--seconds", "9"], schedule, keys=keys)
     report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
-    assert code == 0 and report["setup_watch"].startswith("off")
+    assert code == 0 and report["setup_watch"]["checks"] >= 1                 # D91: the watch is back
     assert [(c["how"], c["status"]) for c in report["setup_checks"]] == [("button", "unchanged"), ("key", "unchanged")]
     assert report["actions"].get("press:check") == 1
 
@@ -312,6 +314,69 @@ def test_a_failed_check_is_said_in_a_notice_and_the_board_stays_usable(tmp_path,
     report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
     assert code == 0 and [c["status"] for c in report["setup_checks"]] == ["failed"]
     assert report["actions"].get("strokes") == 1
+
+
+def test_the_board_card_leaves_a_margin_and_gives_way_to_the_ai_panel():
+    # D91: only the white card is drawn on; with the AI panel shown it ends before the panel, and stays the larger
+    from invisible_canvas.learning.lesson import Lesson
+    c = controller()
+    full = c.board_card
+    assert (full.x, full.y) == (SIDE + 12, TOP + 12) and full.right == 1280 - 12
+    stroke(c, line(full.x - 8, full.x - 2, 300))                        # in the margin: refused
+    assert not c.canvas.strokes
+    c.lesson, c.sheet_open = Lesson(topic="SQL"), True
+    card, panel = c.board_card, c.sheet_geo().rect
+    assert card.right + 12 == panel.x and card.w * card.h > 1.3 * panel.w * panel.h
+
+
+def test_recent_rows_have_an_x_that_deletes_the_board_into_the_trash(tmp_path):
+    from invisible_canvas.learning.project import ProjectStore
+    store = ProjectStore(tmp_path / "projects")
+    a, b = store.create(), store.create()
+    lay = LearningLayout(SIZE)
+    panel, buttons = lay.recent_panel([(a.id, "Board 1"), (b.id, "Board 2 \u2013 SQL")])
+    rows = [x for x in buttons if x.name.startswith("project:")]
+    xs = [x for x in buttons if x.name.startswith("delete:")]
+    assert [x.name for x in xs] == [f"delete:{a.id}", f"delete:{b.id}"] and xs[0].dwell_s == CLEAR_DWELL_S
+    assert all(r.rect.right <= x.rect.x for r, x in zip(rows[1:], xs))      # the x is not part of the row
+    c = controller()
+    c.projects, c.panel = [(a.id, "Board 1")], "recent"
+    hold(c, f"delete:{a.id}", 1.5)
+    assert c.requests == []                                             # held 2 s, like CLEAR
+    hold(c, f"delete:{a.id}", CLEAR_DWELL_S + 0.2, t0=5.0)
+    assert c.requests == [f"delete:{a.id}"]
+    moved = store.delete(a)
+    assert moved.parent == tmp_path / "trash" and (moved / "project.json").exists()   # kept, out of RECENT
+    assert [p.id for p in store.projects()] == [b.id]
+
+
+def test_learn_deletes_the_board_on_show_and_opens_the_next(tmp_path, monkeypatch):
+    from invisible_canvas.learning.project import ProjectStore
+    first = {}
+
+    def schedule(s, mapper):
+        return OTHER, (700.0, 300.0)
+
+    run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--seconds", "0.5"], schedule)
+    code, config, _ = run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--new", "--seconds", "0.5"], schedule)
+    store = ProjectStore(learn_tool.projects_dir(config))
+    newest, older = store.projects()
+    first["id"] = newest.id
+    lay = LearningLayout(SIZE)
+    recent = lay.nav[1].centre
+    x = lay.recent_panel([(newest.id, "a"), (older.id, "b")])[1][-2].centre      # the x of the newest
+
+    def schedule2(s, mapper):
+        if s < 1.3:
+            return OTHER, recent                                          # RECENT
+        if s < 1.5:
+            return OTHER, (700.0, 300.0)
+        return OTHER, x                                                   # hold the x 2 s
+
+    code, config, _ = run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--seconds", "4.5"], schedule2)
+    report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
+    assert report["deleted"] and report["deleted"][0]["project"] == newest.id and report["deleted"][0]["was_open"]
+    assert [p.id for p in store.projects()] == [older.id] and report["project"]["id"] == older.id
 
 
 def test_learn_continues_the_last_board_or_starts_a_new_one(tmp_path, monkeypatch):

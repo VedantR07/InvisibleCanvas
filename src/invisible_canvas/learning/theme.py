@@ -1,7 +1,9 @@
-"""AI Learning's look (brain.md §9.20): dark bars, a blackboard in a measured tone, neon ink, Windows' own fonts.
+"""AI Learning's look (brain.md §9.20). Colours are BGR (OpenCV); `bgr(r, g, b)` writes them as RGB.
 
-Colours are BGR (OpenCV). The board's tone is the one chosen from the M1 wall measurement (§9.20): in a dark room the
-projection is the hand's only light (D34), so the board cannot simply be black."""
+D91 (the user's picture, 2026-11-17): a WHITE board card with dark blue ink on a dark navy workspace, dark bars,
+filled blue for what is selected and for the main actions, and a white AI panel of cards with coloured callouts.
+White replaces D87's dark slate: the hand was found on white at every target in M1 run 3, and the in-session setup
+watch (D58) can see a bright board again (M1: white seen 6/6, corners 3.7-5.1 camera px)."""
 
 from __future__ import annotations
 
@@ -10,30 +12,45 @@ def bgr(r: int, g: int, b: int) -> tuple[int, int, int]:
     return (b, g, r)
 
 
-# -- the board and the bars ---------------------------------------------------------------------------------------
-# D87 (the user, after M1 run 3, 2026-11-17): slate. In a room with daylight the hand was found on it at 6 of 6
-# targets, 98.4 % of frames (white: 97.6-100 %); the setup watch cannot see it (R44): CHECK SETUP / C instead.
-BOARD = bgr(62, 72, 98)
-CHROME = bgr(10, 12, 22)             # the top bar, the sidebar and the bottom row
-PANEL = bgr(20, 24, 40)              # raised parts on the bars (button faces, panels)
-EDGE = bgr(46, 54, 84)               # thin borders
-TEXT = bgr(236, 239, 246)
-MUTED = bgr(148, 158, 184)
-ACCENT = bgr(139, 92, 246)           # purple: selected tool, the selection
-ACCENT_2 = bgr(59, 130, 246)         # blue: progress (hold to press), active items
-SELECTED_FILL = bgr(52, 38, 96)      # behind a selected button
-DISABLED = bgr(78, 86, 110)
-WARN = bgr(251, 146, 60)
+# -- the workspace, the bars and the board ----------------------------------------------------------------------------
+BOARD = bgr(255, 255, 255)           # D91: the board card
+WORK = bgr(22, 30, 46)               # the workspace round the board and the AI panel
+CHROME = bgr(14, 20, 33)             # the top bar, the sidebar and the bottom row
+PANEL = bgr(29, 38, 56)              # raised parts on the bars (the tool groups, unselected buttons)
+EDGE = bgr(50, 62, 86)               # thin borders and separators on the dark parts
+TEXT = bgr(236, 240, 247)            # text on the dark parts
+MUTED = bgr(150, 162, 186)
+DISABLED = bgr(84, 94, 116)
+BLUE = bgr(31, 111, 219)             # D91: selected buttons, UNDERSTAND, the AI panel's main buttons
+BLUE_LIGHT = bgr(190, 216, 250)      # the AI panel's selected tab, formula boxes
+ACCENT = BLUE                        # the selection, the hold-to-press progress
+ACCENT_2 = bgr(96, 165, 250)
+SELECTED_FILL = BLUE
+SELECTION_GLOW = bgr(191, 219, 254)  # behind selected strokes on the white board
+WARN = bgr(234, 88, 12)
+
+# -- the AI panel (white cards) -----------------------------------------------------------------------------------
+SHEET = bgr(255, 255, 255)
+SHEET_TEXT = bgr(24, 32, 52)
+SHEET_MUTED = bgr(96, 106, 128)
+CARD_HEAD = bgr(228, 233, 241)       # the grey header strip of a card ("Suggestion" in the picture)
+CARD_EDGE = bgr(214, 220, 230)
+BOX = bgr(226, 237, 253)             # formulas and code: light blue
+BOX_TEXT = bgr(23, 50, 120)
+BAD_BG, BAD = bgr(253, 228, 228), bgr(200, 30, 40)        # a wrong answer: light red, red title
+GOOD_BG, GOOD = bgr(220, 246, 228), bgr(21, 128, 61)      # a right answer
+PARTLY_BG, PARTLY = bgr(254, 243, 199), bgr(161, 98, 7)   # partly right; "Revise"
 
 # -- ink ------------------------------------------------------------------------------------------------------------
-INKS = {                             # white chalk by default, then neon
-    "white": bgr(245, 245, 245),
-    "cyan": bgr(34, 211, 238),
-    "green": bgr(74, 222, 128),
-    "yellow": bgr(250, 204, 21),
-    "pink": bgr(244, 114, 182),
-    "orange": bgr(251, 146, 60),
+INKS = {                             # D91: dark blue by default, then marking colours that read on white
+    "navy": bgr(26, 42, 108),
+    "red": bgr(214, 31, 38),
+    "blue": bgr(29, 108, 214),
+    "green": bgr(22, 140, 72),
+    "purple": bgr(124, 58, 237),
+    "orange": bgr(234, 88, 12),
 }
+DEFAULT_INK = "navy"
 SIZES = {"thin": 4.0, "medium": 8.0, "thick": 14.0}      # px, as the Invisible Canvas widths
 SIZE_ORDER = ("thin", "medium", "thick")
 ERASER_RADIUS = {"thin": 16.0, "medium": 28.0, "thick": 44.0}

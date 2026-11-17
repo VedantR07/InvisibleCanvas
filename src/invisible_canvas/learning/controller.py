@@ -89,12 +89,13 @@ class LearningController:
         self.layout = layout
         self.canvas = canvas if canvas is not None else Canvas(layout.size)
         self.history = History()
-        self.tool, self.ink, self.size = "pen", "white", "medium"
+        self.tool, self.ink, self.size = "pen", theme.DEFAULT_INK, "medium"
         self.sidebar_open = True
         self.palette_open = False
         self.panel: str | None = None                  # "recent"
         self.projects: list[tuple[str, str]] = []      # (id, title) for RECENT, newest first; set by the app
         self.title = ""                                # the open project's title (shown in the top bar)
+        self.project_id = ""                           # D91: the open project (highlighted in RECENT)
         self.selection: list[int] = []
         self._selected_at: tuple | None = None         # the ink when the selection was made (UNDO deselects)
         self.active: Stroke | None = None
@@ -130,6 +131,11 @@ class LearningController:
 
     def recent(self):
         return self.layout.recent_panel(self.projects)
+
+    @property
+    def board_card(self):
+        """D91: the white board card (up to the AI panel when it is shown)."""
+        return self.layout.card(self.board_rect, self.sheet_geo().rect.x if self.sheet_shown else None)
 
     @property
     def sheet_shown(self) -> bool:
@@ -191,7 +197,7 @@ class LearningController:
             return True
         if self.sheet_shown and self.sheet_geo().rect.contains(point):
             return True
-        return not self.board_rect.contains(point)
+        return not self.board_card.contains(point)        # D91: only the white board card is drawn on
 
     def show_notice(self, text: str, seconds: float = NOTICE_S) -> None:
         self.notice, self.notice_until = text, self.now + seconds
@@ -295,6 +301,8 @@ class LearningController:
         self.log[f"press:{name}"] += 1
         if name.startswith("ink:"):
             self.ink, self.tool, self.palette_open = name[4:], "pen", False
+        elif name.startswith("delete:"):              # D91: the x of a board in RECENT (held 2 s)
+            self.requests.append(name)
         elif name.startswith("project:"):
             self.panel = None
             self.requests.append("new_project" if name == "project:new" else "open:" + name[8:])

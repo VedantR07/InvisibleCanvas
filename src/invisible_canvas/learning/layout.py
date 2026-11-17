@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from ..canvas.toolbar import CLEAR_DWELL_S, DWELL_S
 
 TOP, SIDE, BOTTOM = 56, 84, 76            # px: the top bar, the sidebar, the bottom row
-TOOL_W, TOOL_H, TOOL_GAP = 74, 60, 6      # a bottom-row button
+TOOL_W, TOOL_H, TOOL_GAP = 70, 60, 6      # a bottom-row button
 GROUP_PAD = 8                             # inside a framed group
 SWATCH_R, SWATCH_STEP = 24, 64            # the colour palette above COLOUR
 NAV_H = 80                                # a sidebar item
@@ -76,14 +76,17 @@ class Button:
         return self.rect.centre
 
 
-ICONS = {"menu": "", "home": "", "learn": "", "recent": "", "pen": "",
-         "eraser": "", "select": "", "undo": "", "redo": "", "clear": "",
-         "colour": "", "new": "", "check": "", "understand": "",
-         "mode:core": "", "mode:deep": "", "mode:practice": ""}
-MODES = (("mode:core", "AI CORE CONCEPTS"), ("mode:deep", "DEEP LEARNING"), ("mode:practice", "PRACTICE"))
-TOOLS = (("pen", "PEN"), ("size", "SIZE"), ("colour", "COLOUR"), ("eraser", "ERASER"), ("select", "SELECT"),
-         ("undo", "UNDO"), ("redo", "REDO"), ("clear", "CLEAR"))
-NAV = (("nav:learn", "LEARN", "learn"), ("nav:recent", "RECENT", "recent"))
+ICONS = {"menu": "\ue700", "home": "\ue80f", "learn": "\ue7be", "recent": "\ue81c", "pen": "\ue70f",
+         "eraser": "\ue75c", "select": "\uef20", "undo": "\ue7a7", "redo": "\ue7a6", "clear": "\ue74d",
+         "colour": "\ue790", "new": "\ue710", "check": "\ue713", "understand": "\ue945", "close": "\ue711",
+         "mode:core": "\uea80", "mode:deep": "\ue736", "mode:practice": "\ue8fd"}
+MODES = (("mode:core", "AI Core Concepts"), ("mode:deep", "Deep Learning"), ("mode:practice", "Practice"))
+TOOLS = (("pen", "Pen"), ("size", "Size"), ("colour", "Colour"), ("eraser", "Eraser"), ("select", "Select"),
+         ("undo", "Undo"), ("redo", "Redo"), ("clear", "Clear"))
+TOOL_BREAKS = (1, 5)       # D91 (the user's picture): a separator before Size and before Undo
+NAV = (("nav:learn", "Learn", "learn"), ("nav:recent", "Recent", "recent"))
+GAP = 12                   # D91: the workspace's margin round the board card and the AI panel
+SEP = 12                   # px of a separator between groups of buttons
 
 
 class LearningLayout:
@@ -96,33 +99,48 @@ class LearningLayout:
         self.bottom_bar = Rect(0, h - BOTTOM, w, BOTTOM)
         self.sidebar = Rect(0, TOP, SIDE, h - TOP - BOTTOM)
         self.menu = Button("menu", "", ICONS["menu"], Rect(0, 0, SIDE, TOP))
-        self.home = Button("home", "HOME", ICONS["home"], Rect(w - 132, 0, 132, TOP))
-        # D87: the setup checked again on request (the dark board hides the projection from the setup watch, R44);
-        # held 2 s like CLEAR: a check by mistake would show the markers
-        self.check = Button("check", "CHECK SETUP", ICONS["check"], Rect(w - 132 - 196, 0, 196, TOP), CLEAR_DWELL_S)
+        self.home = Button("home", "Home", ICONS["home"], Rect(w - GAP - 128, 0, 128, TOP))
+        # D87: the setup checked again on request; held 2 s like CLEAR: a check by mistake would show the markers
+        self.check = Button("check", "Check Setup", ICONS["check"], Rect(self.home.rect.x - 10 - 176, 0, 176, TOP),
+                            CLEAR_DWELL_S)
         # D89: reads the board (or the selection) for the topic of the three modes
-        self.understand = Button("understand", "UNDERSTAND", ICONS["understand"],
-                                 Rect(self.check.rect.x - 12 - 200, 0, 200, TOP))
-        x0 = 12 + GROUP_PAD
+        self.understand = Button("understand", "Understand", ICONS["understand"],
+                                 Rect(self.check.rect.x - 10 - 172, 0, 172, TOP))
+        x = 12 + GROUP_PAD
         y0 = h - BOTTOM + (BOTTOM - TOOL_H) // 2
-        self.tools = [Button(name, label, ICONS.get(name, ""), Rect(x0 + i * (TOOL_W + TOOL_GAP), y0, TOOL_W, TOOL_H),
-                             CLEAR_DWELL_S if name == "clear" else DWELL_S) for i, (name, label) in enumerate(TOOLS)]
+        self.tools, self.tool_separators = [], []
+        for i, (name, label) in enumerate(TOOLS):
+            if i in TOOL_BREAKS:
+                self.tool_separators.append(x + SEP // 2 - TOOL_GAP // 2)
+                x += SEP
+            self.tools.append(Button(name, label, ICONS.get(name, ""), Rect(x, y0, TOOL_W, TOOL_H),
+                                     CLEAR_DWELL_S if name == "clear" else DWELL_S))
+            x += TOOL_W + TOOL_GAP
         last = self.tools[-1].rect
         self.tool_group = Rect(12, y0 - GROUP_PAD, last.right + GROUP_PAD - 12, TOOL_H + 2 * GROUP_PAD)
         self.nav = [Button(name, label, ICONS[icon], Rect(0, TOP + 8 + i * NAV_H, SIDE, NAV_H))
                     for i, (name, label, icon) in enumerate(NAV)]
-        # D89: the three modes, equal and large, in their own framed group right of the drawing tools
+        # D89: the three modes, equal and large, in their own framed group right of the drawing tools (D91: with
+        # separators between them, as in the user's picture)
         gx0, gx1 = self.tool_group.right + 16, w - 12
-        mw = (gx1 - gx0 - 2 * GROUP_PAD - 2 * TOOL_GAP) // 3
-        self.modes = [Button(name, label, ICONS[name], Rect(gx0 + GROUP_PAD + i * (mw + TOOL_GAP), y0, mw, TOOL_H))
+        mw = (gx1 - gx0 - 2 * GROUP_PAD - 2 * SEP) // 3
+        self.modes = [Button(name, label, ICONS[name], Rect(gx0 + GROUP_PAD + i * (mw + SEP), y0, mw, TOOL_H))
                       for i, (name, label) in enumerate(MODES)]
+        self.mode_separators = [m.rect.right + SEP // 2 for m in self.modes[:-1]]
         self.mode_group = Rect(gx0, self.tool_group.y, gx1 - gx0, self.tool_group.h)
 
     def board(self, sidebar_open: bool) -> Rect:
-        """The part of the wall that is the blackboard (the sidebar, when open, covers its left)."""
+        """The workspace between the bars (and the sidebar, when open): the board card and the AI panel lie in it."""
         w, h = self.size
         x = SIDE if sidebar_open else 0
         return Rect(x, TOP, w - x, h - TOP - BOTTOM)
+
+    @staticmethod
+    def card(board: Rect, panel_x: int | None = None) -> Rect:
+        """D91: the white board card in the workspace `board`, up to the AI panel at `panel_x` when it is shown. Only
+        here is anything drawn; the card is also what the setup watch sees as the bright region."""
+        right = (panel_x - GAP) if panel_x is not None else board.right - GAP
+        return Rect(board.x + GAP, board.y + GAP, right - board.x - GAP, board.h - 2 * GAP)
 
     def tool(self, name: str) -> Button:
         return next(b for b in self.tools if b.name == name)
@@ -133,7 +151,7 @@ class LearningLayout:
         n = len(inks)
         width = n * SWATCH_STEP + 16
         x = int(min(max(anchor.centre[0] - width / 2, 8), self.size[0] - width - 8))
-        y = self.bottom_bar.y - 12 - SWATCH_STEP
+        y = self.bottom_bar.y - 20 - SWATCH_STEP
         frame = Rect(x, y, width, SWATCH_STEP)
         swatches = [Button(f"ink:{name}", name.upper(), "",
                            Rect(x + 8 + i * SWATCH_STEP + SWATCH_STEP // 2 - SWATCH_R, y + SWATCH_STEP // 2 - SWATCH_R,
@@ -142,14 +160,19 @@ class LearningLayout:
         return frame, swatches
 
     def recent_panel(self, projects) -> tuple[Rect, list[Button]]:
-        """The RECENT panel beside the sidebar: NEW BOARD, then one row per project (newest first) while they fit.
-        `projects`: (id, title) pairs."""
+        """The RECENT panel beside the sidebar: NEW BOARD, then one row per project (newest first) while they fit,
+        and (D91, the user) an x at the end of each row that deletes that board (held 2 s, like CLEAR). `projects`:
+        (id, label) pairs. The rows come first in the list, then the x buttons."""
         h = self.size[1]
-        panel = Rect(SIDE, TOP, PANEL_W, h - TOP - BOTTOM)
+        panel = Rect(SIDE + GAP, TOP + GAP, PANEL_W, h - TOP - BOTTOM - 2 * GAP)
         top = panel.y + 52                              # under the panel's title
-        rows = [Button("project:new", "NEW BOARD", ICONS["new"], Rect(panel.x + 12, top, PANEL_W - 24, ROW_H - 8))]
+        width = PANEL_W - 24
+        rows = [Button("project:new", "New board", ICONS["new"], Rect(panel.x + 12, top, width, ROW_H - 8))]
+        deletes = []
         fits = (panel.bottom - 8 - top) // ROW_H - 1
-        for i, (pid, title) in enumerate(list(projects)[:max(fits, 0)]):
-            rows.append(Button(f"project:{pid}", title, "", Rect(panel.x + 12, top + (i + 1) * ROW_H, PANEL_W - 24,
-                                                                  ROW_H - 8)))
-        return panel, rows
+        for i, (pid, label) in enumerate(list(projects)[:max(fits, 0)]):
+            y = top + (i + 1) * ROW_H
+            rows.append(Button(f"project:{pid}", label, "", Rect(panel.x + 12, y, width - 58, ROW_H - 8)))
+            deletes.append(Button(f"delete:{pid}", "", ICONS["close"], Rect(panel.x + 12 + width - 52, y, 52, ROW_H - 8),
+                                  CLEAR_DWELL_S))
+        return panel, rows + deletes

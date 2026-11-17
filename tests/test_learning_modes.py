@@ -459,7 +459,7 @@ def test_each_mode_lays_out_its_content():
     assert [b.name for b in practice.buttons][:3] == ["level:easy", "level:medium", "level:hard"]
     assert "Which clause filters rows?" in texts(practice)
     empty = build(Lesson(), "core", 470, busy=False)
-    assert "UNDERSTAND" in texts(empty)
+    assert "Understand" in texts(empty)
 
 
 def test_the_sheet_and_the_selected_mode_are_drawn():

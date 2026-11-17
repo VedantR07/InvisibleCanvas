@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -98,6 +99,28 @@ class ProjectStore:
             raise ProjectError(f"the board of '{project.title}' is {canvas.size[0]} x {canvas.size[1]} px, "
                                f"not {size[0]} x {size[1]}")
         return canvas
+
+    def topic(self, project: Project) -> str:
+        """D91: the board's topic for RECENT ("Board 7 - Algebra"); empty when it has none."""
+        try:
+            return str(json.loads((project.directory / "lesson.json").read_text(encoding="utf-8")).get("topic", ""))
+        except (OSError, ValueError, AttributeError):
+            return ""
+
+    def label(self, project: Project) -> str:
+        topic = self.topic(project)
+        return f"{project.title} – {topic}" if topic else project.title
+
+    def delete(self, project: Project) -> Path:
+        """D91 (the user: a cross to delete a board): the board's folder is moved to `../trash/<id>` (out of RECENT,
+        recoverable by hand), never erased."""
+        trash = self.root.parent / "trash"
+        trash.mkdir(parents=True, exist_ok=True)
+        target, n = trash / project.id, 2
+        while target.exists():
+            target, n = trash / f"{project.id}-{n}", n + 1
+        shutil.move(str(project.directory), str(target))
+        return target
 
     def load_lesson(self, project: Project) -> Lesson:
         """D89: the board's lesson (its topic and the three modes' content); a new lesson if there is none or it

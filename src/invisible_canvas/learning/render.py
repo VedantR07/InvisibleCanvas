@@ -1,10 +1,13 @@
-"""AI Learning's frame (brain.md §9.20): the bars, the board and its ink, the open palette or panel, the hold-to-press
-progress, a notice, the light on the hand (D50 / D69) and the ring cursor.
+"""AI Learning's frame (brain.md §9.20): the bars, the board card and its ink, the AI panel, the open palette or
+RECENT panel, the hold-to-press progress, a notice, the light on the hand (D50 / D69) and the ring cursor.
 
-Everything that changes only when the board or a setting changes (the bars, the board, the ink, the selection, the
-palette, the panel) is drawn once into a cached base image; each frame copies it and adds the moving parts (the stroke
-being drawn, the loop, the press progress, the cursor, the light). D89: UNDERSTAND, the three modes and the lesson
-sheet (`sheet.py`) are part of the base; a small turning arc marks what the AI is still writing."""
+Everything that changes only when the board or a setting changes is drawn once into a cached base image; each frame
+copies it and adds the moving parts (the stroke being drawn, the loop, the press progress, the cursor, the light, a
+turning arc by what the AI is still writing).
+
+D91 (the user's picture): dark bars and a dark navy workspace; the board is a WHITE card with rounded corners (the
+ink is drawn on a white layer and shown through the card's shape); selected tools, the mode in use, LEARN and
+UNDERSTAND are filled blue; separators between groups of buttons; Title Case labels; the title "Board n - topic"."""
 
 from __future__ import annotations
 
@@ -22,8 +25,10 @@ from . import theme
 from .controller import LearningController
 from .layout import Button, Rect
 
-ICON_PX, LABEL_PX, NAV_LABEL_PX = 26, 13, 12
-HALO = 10                                   # px around a selected stroke
+ICON_PX, LABEL_PX, NAV_LABEL_PX = 24, 14, 13
+HALO = 12                                   # px round a selected stroke
+WHITE = theme.bgr(255, 255, 255)
+CARD_RADIUS = 10
 
 
 def _font(name: str, size: int):
@@ -34,11 +39,18 @@ def _rrect(r: Rect, radius: int, fill, outline=None, width: int = 1, pad: int = 
     return ("rrect", (r.x - pad, r.y - pad, r.right - 1 + pad, r.bottom - 1 + pad), radius, fill, outline, width)
 
 
+def title_text(c: LearningController) -> str:
+    """D91: "Board 7 - Algebra" (the board's name and, once read, its topic)."""
+    topic = c.lesson.topic if c.ai else ""
+    return f"{c.title} – {topic}" if c.title and topic else c.title
+
+
 class LearningRenderer:
     def __init__(self, size: tuple[int, int]):
         self.size = size
         self._base_key = None
         self._base: np.ndarray | None = None
+        self._masks: dict = {}
 
     # -- the cached part -----------------------------------------------------------------------------------------
 
@@ -54,24 +66,36 @@ class LearningRenderer:
             self._base, self._base_key = self._draw_base(c), key
         return self._base
 
+    def card_mask(self, card: Rect) -> np.ndarray:
+        """The board card's rounded shape (True inside), made once per place."""
+        key = (card.x, card.y, card.w, card.h)
+        if key not in self._masks:
+            shape = np.zeros((self.size[1], self.size[0], 3), np.uint8)
+            typeset.draw(shape, [("rrect", (card.x, card.y, card.right - 1, card.bottom - 1), CARD_RADIUS, WHITE,
+                                  None)])
+            self._masks[key] = shape[:, :, 0] > 127
+        return self._masks[key]
+
     def _draw_base(self, c: LearningController) -> np.ndarray:
         w, h = self.size
         lay = c.layout
         img = np.empty((h, w, 3), np.uint8)
         img[:] = theme.CHROME
         b = c.board_rect
-        img[b.y:b.bottom, b.x:b.right] = theme.BOARD
+        img[b.y:b.bottom, b.x:b.right] = theme.WORK
+        card = c.board_card
+        layer = np.empty_like(img)                       # the ink on white, shown through the card's shape
+        layer[:] = theme.BOARD
         selected = set(c.live_selection())
         for s in c.canvas.strokes.values():              # the selection's glow first, under all the ink
             if s.id in selected:
-                draw_stroke(img, s, colour=theme.ACCENT, extra=HALO)
+                draw_stroke(layer, s, colour=theme.SELECTION_GLOW, extra=HALO)
         for s in c.canvas.strokes.values():
-            draw_stroke(img, s)
-        img[:b.y] = theme.CHROME                         # the bars and the sidebar cover the board's edges
-        img[b.bottom:] = theme.CHROME
+            draw_stroke(layer, s)
+        mask = self.card_mask(card)
+        img[mask] = layer[mask]
         ops = []
         if c.sidebar_open:
-            img[lay.sidebar.y:lay.sidebar.bottom, :lay.sidebar.right] = theme.CHROME
             cv2.line(img, (lay.sidebar.right - 1, lay.sidebar.y), (lay.sidebar.right - 1, lay.sidebar.bottom - 1),
                      theme.EDGE, 1)
             for nav in lay.nav:
@@ -90,6 +114,8 @@ class LearningRenderer:
         if c.panel == "recent":
             ops += self._recent(c)
         typeset.draw(img, ops)
+        for x in lay.tool_separators + (lay.mode_separators if c.ai else []):    # D91: between groups
+            cv2.line(img, (x, lay.tool_group.y + 14), (x, lay.tool_group.bottom - 15), theme.EDGE, 2)
         if c.sheet_shown:
             geo, content = c.sheet_geo(), c.content()
             scroll = c.scroll[c.mode]
@@ -98,53 +124,52 @@ class LearningRenderer:
         if c.palette_open:
             self._palette(img, c)
         for t in lay.tools:                               # the size and colour buttons show their value
+            on = t.name == c.tool
             if t.name == "size":
-                cx, cy = int(t.centre[0]), t.rect.y + 22
+                cx, cy = int(t.centre[0]), t.rect.y + 21
                 cv2.circle(img, (cx, cy), max(int(theme.SIZES[c.size] / 2), 2) + 1, theme.TEXT, -1, cv2.LINE_AA)
             elif t.name == "colour":
-                cx, cy = int(t.centre[0]) + 16, t.rect.y + 10
+                cx, cy = int(t.centre[0]) + 15, t.rect.y + 10
                 cv2.circle(img, (cx, cy), 7, theme.INKS[c.ink], -1, cv2.LINE_AA)
-                cv2.circle(img, (cx, cy), 7, theme.EDGE, 1, cv2.LINE_AA)
+                cv2.circle(img, (cx, cy), 7, WHITE if not on else theme.BLUE, 1, cv2.LINE_AA)
         return img
 
     def _top_bar(self, c: LearningController) -> list:
         lay = c.layout
-        m, home, check = lay.menu, lay.home, lay.check
+        m, home, check, u = lay.menu, lay.home, lay.check, lay.understand
+        mid = lay.top_bar.h // 2
         ops = [("text", (int(m.centre[0]), int(m.centre[1])), m.icon, _font(theme.ICON_FONT, 24), theme.TEXT, "mm")]
-        x = m.rect.right + 8
-        ops.append(("text", (x, lay.top_bar.h // 2), "Invisible Canvas", _font(theme.UI_FONT, 18), theme.MUTED, "lm"))
-        x += int(typeset.width("Invisible Canvas", _font(theme.UI_FONT, 18))) + 10
-        ops.append(("text", (x, lay.top_bar.h // 2), "·", _font(theme.UI_FONT, 18), theme.MUTED, "lm"))
-        x += 16
-        ops.append(("text", (x, lay.top_bar.h // 2), "AI Learning", _font(theme.UI_BOLD, 20), theme.TEXT, "lm"))
-        if c.title:
-            x += int(typeset.width("AI Learning", _font(theme.UI_BOLD, 20))) + 18
-            room = (lay.understand.rect.x if c.ai else check.rect.x) - 24 - x
-            ops.append(("text", (x, lay.top_bar.h // 2), typeset.fit(c.title, _font(theme.UI_FONT, 16), room),
-                        _font(theme.UI_FONT, 16), theme.MUTED, "lm"))
-        shown = (check, home)
-        if c.ai:                                         # D89: UNDERSTAND reads the board's topic
-            u = lay.understand
-            ops.append(_rrect(u.rect, 12, theme.SELECTED_FILL, theme.ACCENT_2, 2, pad=-8))
-            ops.append(("text", (u.rect.x + 36, int(u.centre[1])), u.icon, _font(theme.ICON_FONT, 20), theme.TEXT,
-                        "mm"))
-            ops.append(("text", (u.rect.x + 58, int(u.centre[1])), "READING..." if c.reading else u.label,
-                        _font(theme.UI_SEMIBOLD, 15), theme.TEXT, "lm"))
-        for b in shown:
-            ops.append(_rrect(b.rect, 12, theme.PANEL, theme.EDGE, pad=-8))
-            ops.append(("text", (b.rect.x + 36, int(b.centre[1])), b.icon, _font(theme.ICON_FONT, 20), theme.TEXT,
-                        "mm"))
-            ops.append(("text", (b.rect.x + 58, int(b.centre[1])), b.label, _font(theme.UI_SEMIBOLD, 15), theme.TEXT,
-                        "lm"))
+        x = m.rect.right + 6
+        f = _font(theme.UI_FONT, 18)
+        ops.append(("text", (x, mid), "Invisible Canvas", f, theme.MUTED, "lm"))
+        x += int(typeset.width("Invisible Canvas", f)) + 14
+        ops.append(("rrect", (x, mid - 13, x + 1, mid + 13), 0, theme.EDGE, None))     # the divider
+        x += 14
+        big = _font(theme.UI_BOLD, 22)
+        ops.append(("text", (x, mid), "AI Learning", big, theme.TEXT, "lm"))
+        title = title_text(c)
+        if title:
+            x += int(typeset.width("AI Learning", big)) + 24
+            room = (u.rect.x if c.ai else check.rect.x) - 20 - x
+            ops.append(("text", (x, mid), typeset.fit(title, _font(theme.UI_FONT, 17), room), _font(theme.UI_FONT, 17),
+                        theme.TEXT, "lm"))
+        buttons = ([(u, True)] if c.ai else []) + [(check, False), (home, False)]
+        for b, primary in buttons:
+            label = "Reading..." if (primary and c.reading) else b.label
+            ops.append(_rrect(b.rect, 10, theme.BLUE if primary else theme.PANEL, None if primary else theme.EDGE,
+                              pad=-8))
+            ops.append(("text", (b.rect.x + 34, int(b.centre[1])), b.icon, _font(theme.ICON_FONT, 20), WHITE, "mm"))
+            ops.append(("text", (b.rect.x + 54, int(b.centre[1])), label, _font(theme.UI_SEMIBOLD, 17), WHITE, "lm"))
         return ops
 
     def _nav(self, b: Button, on: bool) -> list:
         ops = []
         if on:
-            ops.append(_rrect(b.rect, 12, theme.SELECTED_FILL, theme.ACCENT, pad=-8))
-        colour = theme.TEXT if on else theme.MUTED
-        ops.append(("text", (int(b.centre[0]), b.rect.y + 30), b.icon, _font(theme.ICON_FONT, ICON_PX), colour, "mm"))
-        ops.append(("text", (int(b.centre[0]), b.rect.y + 58), b.label, _font(theme.UI_SEMIBOLD, NAV_LABEL_PX),
+            ops.append(_rrect(b.rect, 12, theme.BLUE, None, pad=-8))
+        colour = WHITE if on else theme.MUTED
+        ops.append(("text", (int(b.centre[0]), b.rect.y + 30), b.icon, _font(theme.ICON_FONT, ICON_PX + 2), colour,
+                    "mm"))
+        ops.append(("text", (int(b.centre[0]), b.rect.y + 57), b.label, _font(theme.UI_SEMIBOLD, NAV_LABEL_PX),
                     colour, "mm"))
         return ops
 
@@ -152,67 +177,73 @@ class LearningRenderer:
         selected = b.name == c.tool or (b.name == "colour" and c.palette_open)
         greyed = (b.name == "undo" and not c.history.can_undo and not c.selection) or \
                  (b.name == "redo" and not c.history.can_redo) or (b.name == "clear" and not c.canvas.strokes)
-        ops = [_rrect(b.rect, 10, theme.SELECTED_FILL if selected else theme.PANEL,
-                      theme.ACCENT if selected else None, 2)]
-        colour = theme.DISABLED if greyed else theme.TEXT
+        ops = [_rrect(b.rect, 10, theme.BLUE, None)] if selected else []
+        colour = WHITE if selected else theme.DISABLED if greyed else theme.TEXT
         if b.icon:
-            ops.append(("text", (int(b.centre[0]), b.rect.y + 22), b.icon, _font(theme.ICON_FONT, ICON_PX), colour,
+            ops.append(("text", (int(b.centre[0]), b.rect.y + 21), b.icon, _font(theme.ICON_FONT, ICON_PX), colour,
                         "mm"))
-        ops.append(("text", (int(b.centre[0]), b.rect.y + 47), b.label, _font(theme.UI_SEMIBOLD, LABEL_PX), colour,
+        ops.append(("text", (int(b.centre[0]), b.rect.y + 46), b.label, _font(theme.UI_SEMIBOLD, LABEL_PX), colour,
                     "mm"))
         return ops
 
     def _mode(self, c: LearningController, b: Button) -> list:
-        """D89: one of the three modes; the one in use highlighted (brighter while its sheet is shown)."""
+        """D89: one of the three modes; D91: the one in use filled blue (as in the user's picture)."""
         on = b.name == "mode:" + c.mode
-        fill = theme.SELECTED_FILL if on else theme.PANEL
-        edge = (theme.ACCENT if c.sheet_open else theme.ACCENT_2) if on else None
-        colour = theme.TEXT if on else theme.MUTED
-        return [_rrect(b.rect, 10, fill, edge, 3 if on else 1),
-                ("text", (int(b.centre[0]), b.rect.y + 22), b.icon, _font(theme.ICON_FONT, ICON_PX), colour, "mm"),
-                ("text", (int(b.centre[0]), b.rect.y + 47), b.label, _font(theme.UI_SEMIBOLD, LABEL_PX), colour, "mm")]
+        colour = WHITE if on else theme.TEXT
+        ops = [_rrect(b.rect, 10, theme.BLUE, None)] if on else []
+        return ops + [
+            ("text", (int(b.centre[0]), b.rect.y + 21), b.icon, _font(theme.ICON_FONT, ICON_PX), colour, "mm"),
+            ("text", (int(b.centre[0]), b.rect.y + 46), b.label, _font(theme.UI_SEMIBOLD, LABEL_PX + 1), colour, "mm")]
 
     def _palette(self, img: np.ndarray, c: LearningController) -> None:
         frame, swatches = c.palette()
-        typeset.draw(img, [_rrect(frame, 16, theme.PANEL, theme.EDGE)])
+        typeset.draw(img, [_rrect(frame, 16, theme.SHEET, theme.CARD_EDGE)])
         for s in swatches:
             cx, cy = (int(v) for v in s.centre)
             name = s.name[4:]
             cv2.circle(img, (cx, cy), s.rect.w // 2, theme.INKS[name], -1, cv2.LINE_AA)
             if name == c.ink:
-                cv2.circle(img, (cx, cy), s.rect.w // 2 + 5, theme.ACCENT, 3, cv2.LINE_AA)
+                cv2.circle(img, (cx, cy), s.rect.w // 2 + 5, theme.BLUE, 3, cv2.LINE_AA)
 
     def _recent(self, c: LearningController) -> list:
-        panel, rows = c.recent()
-        ops = [_rrect(panel, 14, theme.PANEL, theme.EDGE, pad=-6),
-               ("text", (panel.x + 20, panel.y + 26), "Recent boards", _font(theme.UI_BOLD, 18), theme.TEXT, "lm")]
+        panel, buttons = c.recent()
+        ops = [_rrect(panel, 14, theme.SHEET, theme.CARD_EDGE),
+               ("text", (panel.x + 20, panel.y + 26), "Recent boards", _font(theme.UI_BOLD, 18), theme.SHEET_TEXT,
+                "lm")]
+        rows = [b for b in buttons if not b.name.startswith("delete:")]
+        current = c.project_id or None
         for r in rows:
-            current = r.label == c.title and r.name != "project:new"
-            ops.append(_rrect(r.rect, 10, theme.SELECTED_FILL if current else theme.CHROME, theme.EDGE))
+            on = current is not None and r.name == f"project:{current}"
+            ops.append(_rrect(r.rect, 10, theme.BLUE_LIGHT if on else theme.CARD_HEAD, None))
             if r.icon:
-                ops.append(("text", (r.rect.x + 28, int(r.centre[1])), r.icon, _font(theme.ICON_FONT, 20),
-                            theme.ACCENT_2, "mm"))
+                ops.append(("text", (r.rect.x + 28, int(r.centre[1])), r.icon, _font(theme.ICON_FONT, 20), theme.BLUE,
+                            "mm"))
             ops.append(("text", (r.rect.x + (52 if r.icon else 18), int(r.centre[1])),
-                        typeset.fit(r.label, _font(theme.UI_SEMIBOLD, 17), r.rect.w - 70), _font(theme.UI_SEMIBOLD, 17),
-                        theme.TEXT, "lm"))
+                        typeset.fit(r.label, _font(theme.UI_SEMIBOLD, 17), r.rect.w - 30), _font(theme.UI_SEMIBOLD, 17),
+                        theme.SHEET_TEXT, "lm"))
+        for d in buttons:
+            if d.name.startswith("delete:"):           # D91 (the user): x deletes the board (held 2 s)
+                ops.append(_rrect(d.rect, 10, theme.BAD_BG, None))
+                ops.append(("text", (int(d.centre[0]), int(d.centre[1])), d.icon, _font(theme.ICON_FONT, 18), theme.BAD,
+                            "mm"))
         if len(rows) == 1:
             ops.append(("text", (panel.x + 20, rows[0].rect.bottom + 30), "No saved boards yet.",
-                        _font(theme.UI_FONT, 15), theme.MUTED, "lm"))
+                        _font(theme.UI_FONT, 15), theme.SHEET_MUTED, "lm"))
+        else:
+            ops.append(("text", (panel.x + 20, panel.bottom - 22), "Hold the x for 2 s to delete a board.",
+                        _font(theme.UI_FONT, 14), theme.SHEET_MUTED, "lm"))
         return ops
 
     # -- every frame ---------------------------------------------------------------------------------------------
 
     def render(self, c: LearningController, cursor=None, light=None) -> np.ndarray:
         img = self.base(c).copy()
-        board = c.board_rect
+        card = c.board_card
         if c.active is not None and c.active.points:
             draw_stroke(img, c.active)
         if c.loop is not None and len(c.loop) > 1:
             pts = np.round(np.asarray(c.loop)).astype(np.int32)
-            cv2.polylines(img, [pts], False, theme.ACCENT, 3, cv2.LINE_AA)
-        if c.blocked is not None or c.active is not None or c.loop is not None:
-            img[:board.y] = self.base(c)[:board.y]         # nothing in progress shows over the bars
-            img[board.bottom:] = self.base(c)[board.bottom:]
+            cv2.polylines(img, [pts], False, theme.BLUE, 3, cv2.LINE_AA)
         if c.sheet_shown and c.busy[c.mode]:            # D89: what the AI is still writing
             self._spinner(img, c)
         progress = c.dwell.progress
@@ -223,15 +254,15 @@ class LearningRenderer:
         text = c.notice_text
         if text:
             f = _font(theme.UI_SEMIBOLD, 18)
-            tw = int(typeset.width(text, f))
-            x0 = board.x + (board.w - tw) // 2 - 18
-            typeset.draw(img, [("rrect", (x0, board.y + 12, x0 + tw + 36, board.y + 52), 14, theme.PANEL, theme.EDGE),
-                               ("text", (x0 + 18, board.y + 32), text, f, theme.TEXT, "lm")])
+            tw = min(int(typeset.width(text, f)), card.w - 60)
+            x0 = card.x + (card.w - tw) // 2 - 18
+            typeset.draw(img, [("rrect", (x0, card.y + 12, x0 + tw + 36, card.y + 52), 14, theme.PANEL, None),
+                               ("text", (x0 + 18, card.y + 32), typeset.fit(text, f, tw), f, theme.TEXT, "lm")])
         if light is not None:
             paint(img, light)
         if cursor is not None:
             p = (int(round(cursor[0])), int(round(cursor[1])))
-            colour = theme.MUTED if c.blocked is not None else theme.INKS["cyan"]
+            colour = theme.DISABLED if c.blocked is not None else theme.BLUE
             cv2.circle(img, p, RING_RADIUS, colour, 4, cv2.LINE_AA)
             if c.blocked is not None:                   # D56: not drawing until the hand opens
                 d = int(RING_RADIUS * math.cos(math.pi / 4))
@@ -244,7 +275,7 @@ class LearningRenderer:
                 for sign in (-1, 1):
                     tip = p[1] + sign * 22
                     pts = np.array([(x - 9, tip - sign * 10), (x + 9, tip - sign * 10), (x, tip)], np.int32)
-                    cv2.fillConvexPoly(img, pts, theme.INKS["cyan"], cv2.LINE_AA)
+                    cv2.fillConvexPoly(img, pts, theme.BLUE, cv2.LINE_AA)
         return img
 
     @staticmethod
@@ -256,7 +287,7 @@ class LearningRenderer:
             if row.kind == "status" and 0 <= top < geo.content.h - 20:
                 centre = (geo.content.x + 12, geo.content.y + top + 12)
                 start = int(time.perf_counter() * 360) % 360
-                cv2.ellipse(img, centre, (9, 9), 0, start, start + 260, theme.ACCENT_2, 3, cv2.LINE_AA)
+                cv2.ellipse(img, centre, (9, 9), 0, start, start + 260, theme.BLUE, 3, cv2.LINE_AA)
 
     def _press_bar(self, img: np.ndarray, b: Button, fraction: float) -> None:
         r = b.rect

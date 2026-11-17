@@ -77,7 +77,7 @@ Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisibl
 
 ## AI Learning (`learn`, brain.md §9.20)
 
-The second app on the home screen, beside Invisible Canvas: a dark learning blackboard. Write a topic or a question
+The second app on the home screen, beside Invisible Canvas: a white learning board in a dark frame (D91, the user's picture). Write a topic or a question
 on the board (or loop SELECT round part of it) and choose one of the **three modes** at the right of the bottom row
 (D89); the first one reads the board with the local AI (or press **UNDERSTAND** in the top bar to read new writing):
 
@@ -95,13 +95,14 @@ and every mode's content stay when you switch modes, and are saved with the boar
 while the AI writes. Everything runs on the laptop's own AI (Ollama, free); `learn --no-ai` (or `home --no-ai`) for
 the board alone.
 
-The board: PEN (white chalk; COLOUR opens six neon inks), SIZE, ERASER, SELECT (UNDO right after it deselects),
+The board: PEN (dark blue; COLOUR opens dark blue, red, blue, green, purple and orange), SIZE, ERASER, SELECT (UNDO right after it deselects),
 UNDO, REDO, CLEAR (hold 2 s); the menu button folds the sidebar away; RECENT lists the boards (each one a learning
 project in `data/learning/projects/<id>/`, saved a few seconds after every change, when another is opened and on
 exit), NEW BOARD starts one; HOME (top right, or Esc) goes back to the home screen. Keys: `z` undo, `y` redo, `s`
-save, `c` check the setup. **The board is dark slate (D87):** the hand is tracked on it as well as on white, but the
-automatic move detection cannot see a dark board, so if the projector or camera is moved, hold **CHECK SETUP** (2 s:
-a 4-s countdown, step out of the picture) or press `c`.
+save, `c` check the setup. If the projector or camera is moved, the setup is checked again by itself (the white
+board is what the move detection watches, D91); you can also hold **Check Setup** (2 s: a 4-s countdown, step out of
+the picture) or press `c`. **RECENT** lists the boards as "Board n - topic"; hold the **x** of a row for 2 s to
+delete that board (it is moved to `data/learning/trash/`, so it can be brought back by hand).
 
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
