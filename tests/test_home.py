@@ -105,7 +105,7 @@ def run_home(monkeypatch, cursors, keys, check=True):
     the setup check before the home screen succeeds (a list: one result per check)."""
     import contextlib
     cfg = load_config()
-    log = {"launched": [], "shown": [], "checks": 0, "events": []}
+    log = {"launched": [], "shown": [], "checks": 0, "events": [], "laptop": []}
     results = list(check) if isinstance(check, list) else None
 
     class FakeTracker:
@@ -119,7 +119,9 @@ def run_home(monkeypatch, cursors, keys, check=True):
     def session(config, args):
         log["events"].append("session opened")
         window = SimpleNamespace(NAME="Invisible Canvas - Projector", show=log["shown"].append)
-        yield SimpleNamespace(canvas_size=SIZE, projector=window, operator=SimpleNamespace(show=lambda *a, **k: None))
+        live = SimpleNamespace(image=np.full((8, 8, 3), 90, np.uint8))
+        yield SimpleNamespace(canvas_size=SIZE, projector=window, camera=SimpleNamespace(latest=lambda: live),
+                              operator=SimpleNamespace(show=lambda view, lines: log["laptop"].append(lines)))
         log["events"].append("session closed")
 
     def prepare(config, s, tracker, previous=None):
@@ -183,6 +185,15 @@ def test_a_failed_check_is_said_on_the_wall_and_tried_again_when_the_app_is_chos
     assert code == 0 and log["checks"] == 3 and len(log["launched"]) == 1   # Enter: check failed; Enter: ok, opened
     plain = HomeScreen(SIZE, "Raipur").frame(NOW, None, {})
     assert log["shown"][0][620:650, 400:880].std() > plain[620:650, 400:880].std()   # the message's dark pill
+
+
+def test_after_a_failed_check_the_laptop_still_shows_the_live_camera(monkeypatch):
+    # D85 (user: "when the camera opened it was looking so dark, I don't see that the camera is working"): the
+    # laptop's view was left on the check's last frame; now the live camera, and what to do
+    clock = iter(np.arange(0, 100, 0.3))
+    monkeypatch.setattr(home_tool.time, "perf_counter", lambda: next(clock))
+    code, log = run_home(monkeypatch, [], [-1, -1, -1], check=False)
+    assert code == 0 and log["laptop"] and all("SETUP CHECK FAILED" in lines[2] for lines in log["laptop"])
 
 
 def test_draw_with_a_prepared_setup_opens_nothing_and_checks_nothing(monkeypatch):

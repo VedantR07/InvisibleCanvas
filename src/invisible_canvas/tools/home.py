@@ -206,14 +206,18 @@ def run(config: Config, args) -> int:
             s.projector.show(home.frame(datetime.now(), weather, status.states, cursor, progress, light,
                                         message if now < message_until else ""))
             key = cv2.pollKey()
-            if hand is not None and hand.frame is not None and now - last_operator >= 0.2:   # the laptop's view
+            # the laptop's view: the live camera, also when the setup check failed (D85: it was left on the check's
+            # last, mostly black frame, and the camera looked dead)
+            seen = hand.frame if hand is not None else s.camera.latest()
+            if seen is not None and now - last_operator >= 0.2:
                 last_operator = now
-                view = hand.frame.image.copy()
-                if hand.landmarks is not None:
+                view = seen.image.copy()
+                if hand is not None and hand.landmarks is not None:
                     draw_skeleton(view, hand.landmarks)
                 ready = "   ".join(f"{name}: {state}" for name, state in status.states.items())   # D84: here only
-                s.operator.show(view, lines=["HOME", ready, "point at the app and hold, or Enter: open Invisible Canvas",
-                                             "c: check the setup again   ESC: close"])
+                todo = ("point at the app and hold, or Enter: open Invisible Canvas" if hand is not None else
+                        "SETUP CHECK FAILED: keep the projection clear, then c (details in the terminal)")
+                s.operator.show(view, lines=["HOME", ready, todo, "c: check the setup again   ESC: close"])
             launch = progress >= 1.0 or key in ENTER_KEYS or any(home.on_app(c) for c in clicks)
             clicks.clear()
             if key == 27:
