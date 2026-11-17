@@ -350,12 +350,14 @@ def test_practice_options_are_pressed_where_they_are_drawn_and_marked_at_once():
 
 
 def test_two_fingers_apart_are_told_from_pointing_a_merged_finger_and_an_open_hand():
-    from types import SimpleNamespace as NS
-
+    # D90b: the real HandShape (a stand-in with other field names hid a bug the wall test found: 0 V frames)
     from invisible_canvas.learning.controller import two_fingers
+    from invisible_canvas.vision.gestures import OTHER as OTHER_SHAPE
+    from invisible_canvas.vision.gestures import HandShape
 
     def shape(index=15, middle=20, ring=100, pinky=90, gap=0.6, phantom=False):
-        return NS(fold_deg={"index": index, "middle": middle, "ring": ring, "pinky": pinky}, gap=gap, phantom=phantom)
+        return HandShape(OTHER_SHAPE, {"index": index, "middle": middle, "ring": ring, "pinky": pinky}, 1.0, 0.3,
+                         "world", index_reach=2.0, tip_gap=gap, phantom_middle=phantom)
 
     assert two_fingers(shape())                                             # a V
     assert not two_fingers(shape(middle=95))                                # pointing: the middle curled

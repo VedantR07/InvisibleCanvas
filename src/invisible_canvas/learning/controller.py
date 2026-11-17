@@ -42,9 +42,9 @@ def two_fingers(shape) -> bool:
     if shape is None:
         return False
     fold = shape.fold_deg
-    gap = getattr(shape, "gap", None)
+    gap = shape.tip_gap                  # D90b: the real field names (the wall test found `gap` never set: 0 V frames)
     return (fold["index"] <= TWO_EXTENDED_MAX and fold["middle"] <= TWO_EXTENDED_MAX
-            and fold["ring"] >= TWO_CURLED_MIN and not getattr(shape, "phantom", False)
+            and fold["ring"] >= TWO_CURLED_MIN and not shape.phantom_middle
             and gap is not None and gap >= TWO_GAP_MIN)
 
 

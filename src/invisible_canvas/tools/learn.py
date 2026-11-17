@@ -99,6 +99,32 @@ def _percentiles(values) -> dict | None:
             "max": round(float(a.max()), 2)}
 
 
+class SheetHand:
+    """D90b (wall test 22:05: no V recognised in 11 min): what the hand over the lesson sheet was read as, per frame:
+    the shape (POINT / OPEN / PINCH / OTHER), a phantom middle finger (D48), a V, and for the frames with the index
+    and middle both straight the measures that decide a V (middle fold, tip gap). Observation only."""
+
+    def __init__(self):
+        self.shapes: Counter = Counter()
+        self.both_straight: list = []
+
+    def add(self, shape, two: bool) -> None:
+        self.shapes["v" if two else shape.shape + ("+phantom" if shape.phantom_middle else "")] += 1
+        fold = shape.fold_deg
+        if fold["index"] <= 45.0 and fold["middle"] <= 45.0:
+            self.both_straight.append((fold["middle"], fold["ring"], shape.tip_gap))
+
+    def summary(self) -> dict:
+        def pct(values, q):
+            values = [v for v in values if v is not None]
+            return round(float(np.percentile(values, q)), 2) if values else None
+        b = self.both_straight
+        return {"frames": sum(self.shapes.values()), "shapes": dict(self.shapes), "both_straight_frames": len(b),
+                "both_straight": {"middle_fold_median": pct([m for m, _, _ in b], 50),
+                                  "ring_fold_median": pct([r for _, r, _ in b], 50),
+                                  "gap_median": pct([g for _, _, g in b], 50), "gap_p90": pct([g for _, _, g in b], 90)}}
+
+
 def _busy_fps(records: list, busy: list, state: bool) -> float | None:
     """D89: the frame rate over the frames whose AI-busy flag is `state` (blocks of consecutive frames)."""
     times = [r["t"] for r, b in zip(records, busy) if b == state]
@@ -142,6 +168,7 @@ def run(config: Config, args, prepared=None) -> int:
         runner = LessonRunner(ai, worker)
     opened = contextlib.nullcontext(prepared.session) if prepared is not None else open_session(config, args)
     records, setup_checks, saves = [], [], []
+    sheet_hand = SheetHand()
     with (contextlib.nullcontext() if prepared is not None else tracker), opened as s:
         check_compatible(calibration, s.camera_info.size, s.canvas_size)
         if prepared is not None:                       # D83: checked by `home` before the home screen
@@ -241,6 +268,9 @@ def run(config: Config, args, prepared=None) -> int:
             step = engine.update(frame.timestamp, hand)
             controller.handle(step.events)
             two = two_fingers(shape)                    # D90: a V over the sheet scrolls it (and presses nothing)
+            if (shape is not None and step.cursor is not None and controller.sheet_shown
+                    and controller.sheet_geo().rect.contains(step.cursor)):
+                sheet_hand.add(shape, two)              # D90b: what the hand over the sheet was read as
             scrolling = controller.two_finger_scroll(step.cursor, two)
             controller.update_pointer(frame.timestamp, None if scrolling else step.cursor)
             home = check = False
@@ -369,6 +399,7 @@ def run(config: Config, args, prepared=None) -> int:
         "hand_losses_per_1000_hand_frames": round(1000 * losses / max(len(hand), 1), 1),
         "mode_frames": dict(Counter(r["mode"] for r in records)),
         "two_finger_frames": sum(r["two"] for r in records),      # D90
+        "sheet_hand": sheet_hand.summary(),                       # D90b
         "actions": dict(controller.log), "strokes_on_board": len(controller.canvas.strokes),
         "tool_at_end": controller.tool, "saves": saves,
         "setup_watch": "off (D87: the dark board, R44)", "setup_checks": setup_checks,
