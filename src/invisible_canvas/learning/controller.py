@@ -116,6 +116,7 @@ class LearningController:
         self.reading = False
         self.scroll = {m: 0 for m in MODES}
         self.typing, self.typed = False, ""
+        self.typing_for = "answer"                     # D92: "answer" (PRACTICE) or "topic" (the topic typed)
         self._content: tuple | None = None
         self._answered: tuple | None = None            # (lesson, question, answered) when the content was laid out
         self._two: dict | None = None                  # D90: the two-finger drag going on
@@ -148,10 +149,10 @@ class LearningController:
         """The sheet's laid-out content for the mode on show (laid out again only when something in it changed)."""
         geo = self.sheet_geo()
         key = (id(self.lesson), self.lesson.version, self.mode, self.busy[self.mode], self.typing, self.typed,
-               geo.content.w)
+               self.typing_for, geo.content.w)
         if self._content is None or self._content[0] != key:
             self._content = (key, build(self.lesson, self.mode, geo.content.w, self.busy[self.mode], self.typing,
-                                        self.typed))
+                                        self.typed, self.typing_for))
             answered = (id(self.lesson), self.lesson.current, self.lesson.answer is not None)
             if self.mode == "practice" and answered != self._answered and answered[2]:
                 # an answer was just marked: its marking and NEXT QUESTION in view (below the options)
@@ -329,7 +330,14 @@ class LearningController:
             if self.lesson.choose(int(name[7:])) is not None:
                 self.log["practice:answered"] += 1
         elif name == "practice:type":
-            self.typing, self.typed = True, ""
+            self.typing, self.typed, self.typing_for = True, "", "answer"
+        elif name.startswith("alt:"):                  # D92: another reading of the board
+            k = int(name[4:])
+            if k < len(self.lesson.alternatives):
+                self.requests.append("topic:" + self.lesson.alternatives[k])
+        elif name == "topic:type":                     # D92: the topic typed on the laptop
+            self.typing, self.typed, self.typing_for = True, "", "topic"
+            self.scroll[self.mode] = 0
         elif name == "practice:next":
             self.lesson.next()
             self.scroll["practice"] = 0
@@ -390,7 +398,7 @@ class LearningController:
         if mode != self.mode:
             self.typing = False
         lesson = self.lesson
-        if not lesson.topic:
+        if not lesson.topic and not (self.typing and self.typing_for == "topic"):
             self.mode, self.sheet_open = mode, True
             self.requests.append("understand")
             return
@@ -416,7 +424,7 @@ class LearningController:
         elif key in (13, 10):
             if self.typed.strip():
                 self.typing = False
-                self.requests.append("evaluate")
+                self.requests.append("topic:" + self.typed.strip() if self.typing_for == "topic" else "evaluate")
         elif key == 8:
             self.typed = self.typed[:-1]
         elif 32 <= key < 127 and len(self.typed) < TYPED_MAX:

@@ -97,6 +97,24 @@ class LessonRunner:
         self._typed = text.strip()
         self._submit("evaluate", self.ai.evaluate, self.lesson.topic, q, self._typed)
 
+    def set_topic(self, topic: str) -> bool:
+        """D92: the student's own topic (one of the other readings, or typed on the laptop): a new lesson on it;
+        what the board said and the other readings stay, so a wrong choice can be undone the same way."""
+        topic = " ".join(str(topic).split())[:80]
+        if not topic or same_topic(topic, self.lesson.topic):
+            return False
+        old = self.lesson
+        others = [a for a in [old.topic] + old.alternatives if a and not same_topic(a, topic)][:3]
+        self.generation += 1
+        self.worker.clear()
+        self.pending.clear()
+        self.section_tries.clear()
+        self.lesson = Lesson(topic=topic, written=old.written or topic, kind="topic", level=old.level,
+                             alternatives=others)
+        self.lesson.changed()
+        self.log["topic:chosen"] += 1
+        return True
+
     def load(self, lesson: Lesson) -> None:
         self.generation += 1
         self.worker.clear()
@@ -141,13 +159,13 @@ class LessonRunner:
                 self.pending.clear()
                 self.section_tries.clear()
                 self.lesson = Lesson(topic=r["topic"], written=r.get("written", ""), kind=r.get("kind", ""),
-                                     level=lesson.level)
+                                     level=lesson.level, alternatives=list(r.get("alternatives") or []))
                 self.lesson.changed()
                 return "topic"
             return None
         if kind == "outline" and not r.get("ok") and self.section_tries.get(-1, 0) < 1:
-            self.section_tries[-1] = 1                   # D89: the outline too gets one more try by itself
-            self._submit("outline", self.ai.outline, lesson.topic)
+            self.section_tries[-1] = 1                   # D89: the outline too gets one more try by itself;
+            self._submit("outline", self.ai.outline, lesson.topic, True)   # D92: told to keep to the topic
             return None
         if kind == "section" and not r.get("ok"):
             # D89 (photosynthesis, section 6 ran on past the cap): one shorter try, then the lesson goes on without it

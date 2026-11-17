@@ -90,7 +90,7 @@ on the board (or loop SELECT round part of it) and choose one of the **three mod
   option to answer (marked at once, with the reason), or TYPE MY ANSWER on the laptop keyboard (Enter sends, Esc
   cancels; marked by the AI with the correct answer, the mistakes and what to revise); NEXT QUESTION, NEW SET.
 
-The lesson sheet shows the mode at the right of the board; press the mode on show again to fold it away. **Scroll it with two fingers (D90):** hold the index and middle fingers up and apart (a V, ring and little finger curled) over the sheet and move the hand up or down: the content follows, as on a phone (a V never presses a button; two fingers held together read as pointing). The arrows still work. The topic
+**Wrong reading?** The AI panel shows what was read from the board, the AI's other readings as buttons and **Type it** (type the topic on the laptop, Enter): one press starts the right topic (D92). For a topic newer than the AI's knowledge (a new phone, a recent event) it says so in an amber box. The lesson sheet shows the mode at the right of the board; press the mode on show again to fold it away. **Scroll it with two fingers (D90):** hold the index and middle fingers up and apart (a V, ring and little finger curled) over the sheet and move the hand up or down: the content follows, as on a phone (a V never presses a button; two fingers held together read as pointing). The arrows still work. The topic
 and every mode's content stay when you switch modes, and are saved with the board (`lesson.json`). Drawing goes on
 while the AI writes. Everything runs on the laptop's own AI (Ollama, free); `learn --no-ai` (or `home --no-ai`) for
 the board alone.
@@ -99,9 +99,10 @@ The board: PEN (dark blue; COLOUR opens dark blue, red, blue, green, purple and 
 UNDO, REDO, CLEAR (hold 2 s); the menu button folds the sidebar away; RECENT lists the boards (each one a learning
 project in `data/learning/projects/<id>/`, saved a few seconds after every change, when another is opened and on
 exit), NEW BOARD starts one; HOME (top right, or Esc) goes back to the home screen. Keys: `z` undo, `y` redo, `s`
-save, `c` check the setup. If the projector or camera is moved, the setup is checked again by itself (the white
-board is what the move detection watches, D91); you can also hold **Check Setup** (2 s: a 4-s countdown, step out of
-the picture) or press `c`. **RECENT** lists the boards as "Board n - topic"; hold the **x** of a row for 2 s to
+save, `c` check the setup. If the projector or camera is moved, the setup is checked again by itself, but only where
+the room's light lets the camera see the board's edges: AI Learning tests this at its start and says on the laptop
+whether move detection is on (D91c; with the room light on it usually is not). Hold **Check Setup** (2 s: a 4-s
+countdown, step out of the picture) or press `c` after a move. **RECENT** lists the boards as "Board n - topic"; hold the **x** of a row for 2 s to
 delete that board (it is moved to `data/learning/trash/`, so it can be brought back by hand).
 
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home

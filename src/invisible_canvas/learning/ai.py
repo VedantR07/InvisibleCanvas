@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import time
 import urllib.request
@@ -34,8 +35,20 @@ LEVELS = ("easy", "medium", "hard")
 QUESTIONS = 5                   # questions in a practice set
 
 BASE = ("You are a patient teacher on an interactive smart board in a classroom. Your text is shown on a projected "
-        "board: plain sentences, no markdown, no emoji, no tables. Be accurate; use only well-established facts."
+        "board: plain sentences, no markdown, no emoji, no tables. Be accurate; use only well-established facts. "
+        "Your knowledge stops at a date: for a product, a version, an event or a person that may be newer than what "
+        "you know, say plainly that your information may be out of date instead of guessing its details."
         + NO_GUESS)
+
+
+def _s(n: int) -> dict:
+    """D92: a string the model cannot make longer than `n` characters (Ollama keeps maxLength: tested 2026-11-17)."""
+    return {"type": "string", "maxLength": n}
+
+
+def _list(item: dict, n: int) -> dict:
+    return {"type": "array", "maxItems": n, "items": item}
+
 
 READ_SYSTEM = ("You read handwriting on a smart board. The image shows strokes drawn with a finger in the air, so "
                "letters can be rough, shaky or disconnected. Transcribe exactly what is written in `written`. Then "
@@ -43,10 +56,12 @@ READ_SYSTEM = ("You read handwriting on a smart board. The image shows strokes d
                "term, 'unclear' when you cannot read a clear topic. `topic` is the subject in a few words, as a "
                "title (e.g. 'SQL', 'Photosynthesis', 'Newton's second law', 'Black holes'), with an obvious "
                "misspelling corrected; never empty when something readable is written (for a question, the thing it "
-               "asks about); empty only when unclear. Never invent a topic that is not written.")
+               "asks about); empty only when unclear. Never invent a topic that is not written. `alternatives`: up "
+               "to 3 other topics the handwriting could also be read as, most likely first, only when some letters "
+               "are unclear; else an empty list.")
 READ_SCHEMA = {"type": "object", "properties": {
-    "written": {"type": "string"}, "kind": {"type": "string", "enum": ["topic", "question", "unclear"]},
-    "topic": {"type": "string"}}, "required": ["written", "kind", "topic"]}
+    "written": _s(200), "kind": {"type": "string", "enum": ["topic", "question", "unclear"]},
+    "topic": _s(80), "alternatives": _list(_s(80), 3)}, "required": ["written", "kind", "topic", "alternatives"]}
 
 CORE_TASK = ("AI CORE CONCEPTS for the topic: only the most important information, so a student understands the basic "
              "idea quickly. Simple language, short sentences. `title`: the topic's name. `full_form`: what the name "
@@ -55,46 +70,56 @@ CORE_TASK = ("AI CORE CONCEPTS for the topic: only the most important informatio
              "points, one sentence each. `example`: one simple, concrete example in one or two sentences. "
              "`example_code`: a short code example (at most 6 lines) only when the topic is about programming, "
              "queries or formulas, else empty. `diagram`: 3-5 short step labels (at most 4 words each) of a process "
-             "or flow only when a small diagram genuinely helps, else an empty list.")
+             "or flow only when a small diagram genuinely helps, else an empty list. `caution`: one sentence when the "
+             "topic may be newer than your knowledge or you are not sure of its facts, else empty.")
 CORE_SCHEMA = {"type": "object", "properties": {
-    "title": {"type": "string"}, "full_form": {"type": "string"}, "definition": {"type": "string"},
-    "purpose": {"type": "string"}, "uses": {"type": "array", "items": {"type": "string"}},
-    "key_points": {"type": "array", "items": {"type": "string"}}, "example": {"type": "string"},
-    "example_code": {"type": "string"}, "diagram": {"type": "array", "items": {"type": "string"}}},
+    "title": _s(80), "full_form": _s(120), "definition": _s(400), "purpose": _s(300), "uses": _list(_s(140), 4),
+    "key_points": _list(_s(220), 4), "example": _s(400), "example_code": _s(500), "diagram": _list(_s(40), 5),
+    "caution": _s(240)},
     "required": ["title", "full_form", "definition", "purpose", "uses", "key_points", "example", "example_code",
-                 "diagram"]}
+                 "diagram", "caution"]}
 
 SUBJECTS = ["computer science", "mathematics", "physics", "chemistry", "biology", "history", "geography",
-            "economics", "language", "other"]
-OUTLINE_TASK = ("Plan a DEEP LEARNING lesson that teaches the topic thoroughly, from beginner to advanced. Choose 6 to "
-                "9 sections that suit this subject (for example, for a programming topic: what it is, why it was "
+            "economics", "language", "technology", "other"]
+# D92 (the user: wrong answers): asked for "iPhone 17 Pro Max" the model planned a lesson on Economics, twice in two,
+# after choosing the subject first. The topic now comes first (`topic`, repeated), the subject last, and a plan
+# whose sections do not name the topic is refused (`on_topic`) and asked again more strictly.
+OUTLINE_TASK = ("Plan a DEEP LEARNING lesson about exactly this topic: {topic}. Every section is about {topic} itself, "
+                "never about the wider field it belongs to. First repeat the topic in `topic`. Choose 6 to 9 sections "
+                "that suit it, from beginner to advanced (for example, for a programming topic: what it is, why it was "
                 "developed, how it works, syntax, categories, detailed examples, practical use, advantages and "
-                "limitations, common mistakes, advanced ideas, key takeaways; for mathematics: idea, definitions, "
-                "formulas, derivation, worked examples; for history: background, events in order, causes, "
-                "consequences). Never add a section that does not fit the topic. The last section is a summary with "
-                "key takeaways. For each section: a short `heading` and `covers`, one sentence of at most 20 words saying "
-                "exactly what it covers, so that no two sections overlap.")
+                "limitations, common mistakes, advanced ideas; for mathematics: idea, definitions, formulas, "
+                "derivation, worked examples; for history: background, events in order, causes, consequences; for a "
+                "product: what it is, its parts and features, how it works, how it compares, uses). Never add a "
+                "section that does not fit the topic. The last section is a summary with key takeaways. For each "
+                "section: a short `heading` and `covers`, one sentence of at most 20 words saying exactly what it "
+                "covers, so that no two sections overlap. `subject`: the field the topic belongs to.")
+STRICT = (" Your last plan was about the wider field, not the topic: every section heading must name {topic} or a "
+          "part of it.")
 OUTLINE_SCHEMA = {"type": "object", "properties": {
-    "subject": {"type": "string", "enum": SUBJECTS},
-    "sections": {"type": "array", "items": {"type": "object", "properties": {
-        "heading": {"type": "string"}, "covers": {"type": "string"}}, "required": ["heading", "covers"]}}},
-    "required": ["subject", "sections"]}
+    "topic": _s(80),
+    "sections": _list({"type": "object", "properties": {"heading": _s(60), "covers": _s(160)},
+                       "required": ["heading", "covers"]}, 9),
+    "subject": {"type": "string", "enum": SUBJECTS}},
+    "required": ["topic", "sections", "subject"]}
 
 BLOCK_TYPES = ["text", "bullets", "code", "formula", "example", "diagram"]
+TEXT_MAX, ITEM_MAX = 800, 220
 SECTION_TASK = ("Write ONE section of a DEEP LEARNING lesson: detailed, well organised, accurate, with meaningful "
                 "examples; only what this section covers (the other sections cover the rest: do not repeat them). "
                 "Keep it to at most 250 words of text in all (code not counted); never repeat a sentence or an idea. "
                 "Return `blocks` in reading order, 2 to 6 of them. Each block has a `type`: 'text' (a paragraph of "
-                "2-4 sentences, at most 70 words, in `text`), 'bullets' (3-6 short points in `items`, an optional lead-in in `text`), "
-                "'code' (a code example in `text`, at most 12 lines, with its language in `items` as one word), "
-                "'formula' (a formula in plain text in `text`, its symbols explained in `items`), 'example' (a worked "
-                "example in `text`), 'diagram' (3-6 short step labels in `items`, a title in `text`, only when a flow "
-                "diagram genuinely helps). Use `items` = [] and `text` = '' where a type does not use them.")
+                "2-4 sentences, at most 70 words, in `text`), 'bullets' (3-6 short points in `items`, an optional "
+                "lead-in in `text`), 'code' (a code example in `text`, at most 12 lines, with its language in "
+                "`items` as one word), 'formula' (a formula in plain text in `text`, its symbols explained in "
+                "`items`), 'example' (a worked example in `text`), 'diagram' (3-6 short step labels in `items`, a "
+                "title in `text`, only when a flow diagram genuinely helps). Use `items` = [] and `text` = '' where a "
+                "type does not use them.")
 SECTION_SCHEMA = {"type": "object", "properties": {
-    "heading": {"type": "string"},
-    "blocks": {"type": "array", "items": {"type": "object", "properties": {
-        "type": {"type": "string", "enum": BLOCK_TYPES}, "text": {"type": "string"},
-        "items": {"type": "array", "items": {"type": "string"}}}, "required": ["type", "text", "items"]}}},
+    "heading": _s(80),
+    "blocks": _list({"type": "object", "properties": {
+        "type": {"type": "string", "enum": BLOCK_TYPES}, "text": _s(TEXT_MAX), "items": _list(_s(ITEM_MAX), 6)},
+        "required": ["type", "text", "items"]}, 6)},
     "required": ["heading", "blocks"]}
 
 PRACTICE_TASK = ("Write PRACTICE questions on the topic for a student, at the {level} level ({levels}). Exactly "
@@ -104,12 +129,12 @@ PRACTICE_TASK = ("Write PRACTICE questions on the topic for a student, at the {l
                  "it is right and why the others are wrong. For short and practical: `options` = [], `answer` = -1, "
                  "`model_answer` a full correct answer in 1-3 sentences, `explanation` the reasoning. For every "
                  "question: `revise`, the concept to revise if it is answered wrongly (a few words).{avoid}")
-PRACTICE_SCHEMA = {"type": "object", "properties": {"questions": {"type": "array", "items": {
+PRACTICE_SCHEMA = {"type": "object", "properties": {"questions": _list({
     "type": "object", "properties": {
-        "kind": {"type": "string", "enum": ["mcq", "short", "practical"]}, "question": {"type": "string"},
-        "options": {"type": "array", "items": {"type": "string"}}, "answer": {"type": "integer"},
-        "model_answer": {"type": "string"}, "explanation": {"type": "string"}, "revise": {"type": "string"}},
-    "required": ["kind", "question", "options", "answer", "model_answer", "explanation", "revise"]}}},
+        "kind": {"type": "string", "enum": ["mcq", "short", "practical"]}, "question": _s(400),
+        "options": _list(_s(160), 4), "answer": {"type": "integer"}, "model_answer": _s(500),
+        "explanation": _s(500), "revise": _s(120)},
+    "required": ["kind", "question", "options", "answer", "model_answer", "explanation", "revise"]}, QUESTIONS)},
     "required": ["questions"]}
 LEVEL_TEXT = {"easy": "recall of the basic facts and definitions",
               "medium": "understanding and applying the ideas",
@@ -120,13 +145,52 @@ EVAL_TASK = ("Mark the student's answer to the practice question. Be fair: accep
              "what was right. `correct_answer`: the correct answer in 1-3 sentences. `mistakes`: what was wrong or "
              "missing (empty when correct). `revise`: the concept to revise (empty when correct).")
 EVAL_SCHEMA = {"type": "object", "properties": {
-    "verdict": {"type": "string", "enum": ["correct", "partly correct", "incorrect"]}, "feedback": {"type": "string"},
-    "correct_answer": {"type": "string"}, "mistakes": {"type": "string"}, "revise": {"type": "string"}},
+    "verdict": {"type": "string", "enum": ["correct", "partly correct", "incorrect"]}, "feedback": _s(300),
+    "correct_answer": _s(500), "mistakes": _s(400), "revise": _s(160)},
     "required": ["verdict", "feedback", "correct_answer", "mistakes", "revise"]}
 
-MAX_TOKENS = {"read": 200, "core": 700, "outline": 800, "section": 650, "practice": 1600, "evaluate": 400}
+# D92: with the length limits a text can no longer run on, so the caps only stop a model that never closes its JSON
+MAX_TOKENS = {"read": 250, "core": 800, "outline": 900, "section": 1100, "practice": 2000, "evaluate": 500}
 TEMPERATURE = {"practice": 0.5}                 # a new set is a different set; everything else deterministic
 SALVAGE = {"section": "blocks", "practice": "questions", "outline": "sections"}   # what a cut-off answer keeps (`salvage`)
+STOP_WORDS = {"the", "and", "for", "what", "are", "how", "why", "does", "with", "its", "from", "into", "about", "this",
+              "that", "explain", "define", "describe", "tell"}
+
+
+def keywords(topic: str) -> set:
+    """D92: the topic's own words (numbers kept: '17' in 'iPhone 17')."""
+    return {w for w in re.findall(r"[a-z0-9]+", str(topic).lower()) if w not in STOP_WORDS and (len(w) >= 3 or w.isdigit())}
+
+
+def _names(word: str, key: str) -> bool:
+    """The same word, or one with a long common start (photosynthetic ~ photosynthesis; not iphone ~ economics)."""
+    if word == key:
+        return True
+    if len(word) < 5 or len(key) < 5:
+        return False
+    common = len(os.path.commonprefix([word, key]))
+    return common >= max(5, int(0.75 * min(len(word), len(key))))
+
+
+def on_topic(outline: dict, topic: str) -> bool:
+    """D92: at least a third of the sections name the topic (or a word of it)."""
+    keys = keywords(topic)
+    if not keys or not outline["sections"]:
+        return True
+    hits = 0
+    for sec in outline["sections"]:
+        words = set(re.findall(r"[a-z0-9]+", (sec["heading"] + " " + sec["covers"]).lower()))
+        hits += any(_names(w, k) for w in words for k in keys)
+    return hits * 3 >= len(outline["sections"])
+
+
+def trim_cut(text: str, limit: int) -> str:
+    """D92: a text the length limit cut in the middle of a sentence ends at its last full sentence."""
+    t = str(text).strip()
+    if len(t) < limit - 2 or t.endswith((".", "!", "?")):
+        return t
+    end = max(t.rfind(". "), t.rfind("! "), t.rfind("? "))
+    return t[:end + 1] if end >= limit // 4 else t.rstrip(",;: ") + "..."
 
 
 def salvage(content: str, key: str) -> dict | None:
@@ -181,10 +245,11 @@ def _texts(value, n: int | None = None) -> list[str]:
 
 def clean_core(d: dict) -> dict:
     return {"title": plain(d.get("title", "")), "full_form": plain(d.get("full_form", "")),
-            "definition": plain(d.get("definition", "")), "purpose": plain(d.get("purpose", "")),
-            "uses": _texts(d.get("uses"), 4), "key_points": _texts(d.get("key_points"), 4),
-            "example": plain(d.get("example", "")), "example_code": str(d.get("example_code", "")).strip(),
-            "diagram": _texts(d.get("diagram"), 6)}
+            "definition": trim_cut(plain(d.get("definition", "")), 400),
+            "purpose": trim_cut(plain(d.get("purpose", "")), 300),
+            "uses": _texts(d.get("uses"), 4), "key_points": [trim_cut(k, 220) for k in _texts(d.get("key_points"), 4)],
+            "example": trim_cut(plain(d.get("example", "")), 400), "example_code": str(d.get("example_code", "")).strip(),
+            "diagram": _texts(d.get("diagram"), 6), "caution": trim_cut(plain(d.get("caution", "")), 240)}
 
 
 def clean_outline(d: dict) -> dict:
@@ -217,8 +282,9 @@ def clean_section(d: dict, heading: str) -> dict:
     blocks = []
     for b in d.get("blocks") or []:
         kind = b.get("type")
-        text = str(b.get("text", "")).strip() if b.get("type") in ("code", "formula") else plain(b.get("text", ""))
-        items = _texts(b.get("items"))
+        text = (str(b.get("text", "")).strip() if b.get("type") in ("code", "formula")
+                else trim_cut(plain(b.get("text", "")), TEXT_MAX))
+        items = [trim_cut(t, ITEM_MAX) for t in _texts(b.get("items"))]
         if kind not in BLOCK_TYPES or (not text and not items):
             continue
         if kind == "diagram" and len(items) < 2:
@@ -301,10 +367,13 @@ class LearningAI:
             written, topic = str(d.get("written", "")).strip(), str(d.get("topic", "")).strip()
             if not topic and d.get("kind") in ("topic", "question"):
                 topic = topic_from(written)          # seen: "What is a black hole?" read, its topic left empty
+            alternatives = [a for a in dict.fromkeys(_texts(d.get("alternatives"), 3))
+                            if a.lower() != topic.lower()]
             if topic[:1].islower() and not topic[1:2].isupper():
                 topic = topic[:1].upper() + topic[1:]    # "black hole" -> "Black hole" ("iPhone" kept)
             kind = d.get("kind") if d.get("kind") in ("topic", "question") and topic else "unclear"
-            r.update(written=written, kind=kind, topic=topic if kind != "unclear" else "")
+            r.update(written=written, kind=kind, topic=topic if kind != "unclear" else "",
+                     alternatives=alternatives if kind != "unclear" else [])
         return r
 
     def core(self, topic: str, question: str = "") -> dict:
@@ -316,12 +385,17 @@ class LearningAI:
                 return {"ok": False, "error": "The AI gave no definition: try again.", "latency_s": r["latency_s"]}
         return r
 
-    def outline(self, topic: str) -> dict:
-        r = self._ask("outline", BASE, f"Topic: {topic}.\nTask: {OUTLINE_TASK}", OUTLINE_SCHEMA)
+    def outline(self, topic: str, strict: bool = False) -> dict:
+        """`strict`: the second try after a plan that was not about the topic (D92)."""
+        task = OUTLINE_TASK.format(topic=topic) + (STRICT.format(topic=topic) if strict else "")
+        r = self._ask("outline", BASE, f"Topic: {topic}.\nTask: {task}", OUTLINE_SCHEMA)
         if r["ok"]:
             r["outline"] = clean_outline(r.pop("data"))
             if len(r["outline"]["sections"]) < 2:
                 return {"ok": False, "error": "The AI planned no lesson: try again.", "latency_s": r["latency_s"]}
+            if not on_topic(r["outline"], topic):
+                return {"ok": False, "error": f"The AI's lesson plan was not about {topic}: try again.",
+                        "off_topic": True, "latency_s": r["latency_s"]}
         return r
 
     def section(self, topic: str, outline: dict, i: int, short: bool = False) -> dict:

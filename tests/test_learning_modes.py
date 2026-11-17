@@ -31,8 +31,8 @@ SIZE = (1280, 720)
 CORE = {"title": "SQL", "full_form": "Structured Query Language", "definition": "A language for databases.",
         "purpose": "To manage data.", "uses": ["Query data"], "key_points": ["Tables", "SELECT", "Standard"],
         "example": "Find customers in a city.", "example_code": "SELECT * FROM customers;", "diagram": []}
-OUTLINE = {"subject": "computer science", "sections": [{"heading": "What it is", "covers": "the idea"},
-                                                        {"heading": "Syntax", "covers": "the commands"}]}
+OUTLINE = {"subject": "computer science", "sections": [{"heading": "What it is", "covers": "the idea of SQL"},
+                                                        {"heading": "Syntax", "covers": "the commands of SQL"}]}
 QUESTIONS = [{"kind": "mcq", "question": "Which clause filters rows?", "options": ["GROUP BY", "WHERE", "ORDER BY",
               "HAVING"], "answer": 1, "model_answer": "", "explanation": "WHERE filters rows.", "revise": "WHERE"},
              {"kind": "short", "question": "What does SELECT do?", "options": [], "answer": -1,
@@ -57,12 +57,14 @@ class FakeAI:
     def read_topic(self, png):
         if not self.topic:
             return self._r("read", written="~~", kind="unclear", topic="")
-        return self._r("read", written=f"What is {self.topic}?", kind="question", topic=self.topic)
+        return self._r("read", written=f"What is {self.topic}?", kind="question", topic=self.topic,
+                       alternatives=["SOL"])
 
     def core(self, topic, question=""):
         return self._r("core", core=dict(CORE, title=topic))
 
-    def outline(self, topic):
+    def outline(self, topic, strict=False):
+        self.calls.append("outline:strict" if strict else "outline:first")
         return self._r("outline", outline=OUTLINE)
 
     def section(self, topic, outline, i, short=False):
@@ -280,6 +282,68 @@ def test_an_mcq_without_options_but_with_an_answer_is_kept_as_a_short_question()
     assert q["kind"] == "short" and q["options"] == [] and q["answer"] == -1
 
 
+def test_a_lesson_plan_about_the_wider_field_is_refused_and_asked_again_strictly():
+    # D92: "iPhone 17 Pro Max" was planned as a lesson on Economics (twice in two)
+    cfg = load_config().ai
+    economics = {"topic": "iPhone 17 Pro Max", "subject": "economics", "sections": [
+        {"heading": h, "covers": "the basics of markets"} for h in ("What is Economics?", "Supply and Demand",
+                                                                    "Market Structures", "Key Takeaways")]}
+    calls = []
+
+    def opener(request, timeout):
+        body = json.loads(request.data.decode("utf-8"))
+        calls.append(body["messages"][1]["content"])
+        return io.BytesIO(json.dumps({"message": {"content": json.dumps(economics)}, "done_reason": "stop"}).encode())
+
+    r = LearningAI(cfg, opener=opener).outline("iPhone 17 Pro Max")
+    assert not r["ok"] and r.get("off_topic") and "iPhone 17 Pro Max" in r["error"]
+    assert "about exactly this topic: iPhone 17 Pro Max" in calls[0]
+    LearningAI(cfg, opener=opener).outline("iPhone 17 Pro Max", strict=True)
+    assert "must name iPhone 17 Pro Max" in calls[1]
+    ai = FakeAI(fail={"outline"})
+    run = LessonRunner(ai, SyncWorker(), Lesson(topic="SQL"))
+    run.ensure("deep")
+    drain(run)
+    assert ai.calls.count("outline:first") == 1 and ai.calls.count("outline:strict") == 1   # the second try: strict
+
+
+def test_texts_cut_by_the_length_limit_end_at_a_sentence_and_the_model_says_when_it_may_be_out_of_date():
+    from invisible_canvas.learning.ai import clean_core, keywords, on_topic, trim_cut
+    assert trim_cut("A full sentence. Then one the limit cut in the mid", 50) == "A full sentence."
+    assert trim_cut("Short and whole.", 50) == "Short and whole."
+    core = clean_core(dict(CORE, caution="New in 2025: my facts may be out of date."))
+    assert core["caution"].startswith("New in 2025")
+    lesson = Lesson(topic="iPhone 17 Pro Max", core=core)
+    content = build(lesson, "core", 380, busy=False)
+    assert "This may be out of date" in " ".join(r.text for r in content.rows)
+    assert keywords("What is photosynthesis?") == {"photosynthesis"} and "17" in keywords("iPhone 17 Pro Max")
+    assert on_topic({"sections": [{"heading": "Photosynthetic cells", "covers": "x"}]}, "Photosynthesis")
+
+
+def test_another_reading_or_a_typed_topic_starts_a_new_lesson_keeping_what_the_board_said():
+    # D92 (the user: the board is sometimes read wrongly)
+    r = LessonRunner(FakeAI(), SyncWorker())
+    r.understand(b"png")
+    drain(r)
+    assert r.lesson.topic == "SQL" and r.lesson.alternatives == ["SOL"]
+    c = controller(r.lesson)
+    c.mode, c.sheet_open = "core", True
+    names = [b.name for b in c.buttons()]
+    assert "alt:0" in names and "topic:type" in names                        # the other reading, and TYPE IT
+    c.press("alt:0")
+    assert c.requests == ["topic:SOL"]
+    assert r.set_topic("SOL") and r.lesson.topic == "SOL" and r.lesson.written == "What is SQL?"
+    assert r.lesson.alternatives == ["SQL"]                                  # the way back
+    assert not r.set_topic("sol") and not r.set_topic("  ")                   # the same topic, nothing: no change
+    c = controller(r.lesson)
+    c.mode, c.sheet_open = "core", True
+    c.press("topic:type")
+    for ch in "Joins":
+        c.type_key(ord(ch))
+    c.type_key(13)
+    assert c.requests == ["topic:Joins"] and not c.typing
+
+
 def test_a_typed_answer_is_marked_once():
     r = LessonRunner(FakeAI(), SyncWorker(), Lesson(topic="SQL", questions=[dict(q) for q in QUESTIONS], current=1))
     r.evaluate("  ")
@@ -456,7 +520,8 @@ def test_each_mode_lays_out_its_content():
     assert "1. What it is" in texts(deep) and "Writing section 2 of 2: Syntax..." in texts(deep)
     assert any(r.kind == "diagram" and r.items == ["Write", "Run", "Read"] for r in deep.rows)
     practice = build(lesson, "practice", 470, busy=False)
-    assert [b.name for b in practice.buttons][:3] == ["level:easy", "level:medium", "level:hard"]
+    assert [b.name for b in practice.buttons if b.name.startswith("level:")] == ["level:easy", "level:medium",
+                                                                                "level:hard"]
     assert "Which clause filters rows?" in texts(practice)
     empty = build(Lesson(), "core", 470, busy=False)
     assert "Understand" in texts(empty)

@@ -222,6 +222,10 @@ def core_content(b: Builder, lesson: Lesson, busy: bool) -> None:
     if c["full_form"]:
         b.text(c["full_form"], "bold", theme.SHEET_MUTED)
     b.gap(8)
+    if c.get("caution"):                              # D92: the AI says it may be out of date
+        i = b.callout("This may be out of date", "partly")
+        b.text(c["caution"])
+        b.end(i)
     for title, body in (("Definition", c["definition"]), ("Purpose", c["purpose"])):
         if body:
             i = b.card(title)
@@ -400,16 +404,42 @@ def practice_content(b: Builder, lesson: Lesson, busy: bool, typing: bool, typed
         b.gap(btn.h + 8)
 
 
-def build(lesson: Lesson, mode: str, width: int, busy: bool, typing: bool = False, typed: str = "") -> Content:
-    b = Builder(width)
+def read_as(b: Builder, lesson: Lesson, typing_topic: bool, typed: str) -> None:
+    """D92 (the user: the board is sometimes read wrongly): what was read from the board, the other readings the AI
+    saw as buttons, and TYPE IT (the topic typed on the laptop): one press puts a wrong reading right."""
+    if typing_topic:
+        b.text("Type the topic on the laptop: Enter sets it, Esc cancels", "small", theme.SHEET_MUTED)
+        b.gap(4)
+        j = b.begin(theme.SHEET, theme.BLUE)
+        b.text(typed + "_")
+        b.end(j)
+        return
     if not lesson.topic:
-        no_topic(b)
+        return
+    if lesson.written:
+        b.text(f"Read from the board: \u201c{lesson.written}\u201d", "small", theme.SHEET_MUTED)
+    chips = [(f"alt:{k}", f"{a}?") for k, a in enumerate(lesson.alternatives[:2])] + [("topic:type", "Type it")]
+    gap = 8
+    w = (b.width - gap * (len(chips) - 1)) // len(chips)
+    tallest = max(b.button(name, label, "normal", x=k * (w + gap), w=w, min_h=40).h
+                  for k, (name, label) in enumerate(chips))
+    b.gap(tallest + 10)                               # a chip of two lines is taller: the content starts below it
+
+
+def build(lesson: Lesson, mode: str, width: int, busy: bool, typing: bool = False, typed: str = "",
+          typing_for: str = "answer") -> Content:
+    b = Builder(width)
+    read_as(b, lesson, typing and typing_for == "topic", typed)
+    answer_typing = typing and typing_for == "answer"
+    if not lesson.topic:
+        if not (typing and typing_for == "topic"):
+            no_topic(b)
     elif mode == "core":
         core_content(b, lesson, busy)
     elif mode == "deep":
         deep_content(b, lesson, busy)
     else:
-        practice_content(b, lesson, busy, typing, typed)
+        practice_content(b, lesson, busy, answer_typing, typed)
     return Content(b.rows, b.buttons, b.y + 24)
 
 
@@ -454,7 +484,7 @@ BUTTON_STYLE = {   # fill, edge, text
 def draw(img: np.ndarray, geo: SheetGeometry, content: Content, scroll: int, mode: str, topic: str,
          can_up: bool, can_down: bool) -> None:
     r, f = geo.rect, fonts()
-    typeset.draw(img, [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 14, theme.SHEET, None)])
+    typeset.draw(img, [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 3, theme.SHEET, None)])   # D91b
     title = MODE_TITLES[mode]                         # the mode as the selected tab (the picture's "AI Feedback")
     tw = int(typeset.width(title, f["label"])) + 64
     tab = (r.x + 10, r.y + 8, r.x + 10 + tw, r.y + HEADER - 6)
@@ -529,7 +559,7 @@ def _draw_content(img: np.ndarray, geo: SheetGeometry, content: Content, scroll:
         ops.append(("rrect", (b.x, top, b.x + b.w - 1, top + b.h - 1), 12, fill, edge, 2))
         lh = 22
         y0 = top + (b.h - lh * len(b.lines)) // 2 + lh // 2
-        centred = b.name.startswith("level:") or b.name.startswith("practice:")
+        centred = b.name.startswith(("level:", "practice:", "alt:", "topic:"))
         for k, line in enumerate(b.lines):
             if centred:
                 ops.append(("text", (b.x + b.w // 2 - (8 if b.style == "primary" else 0), y0 + k * lh), line,

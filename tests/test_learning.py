@@ -283,7 +283,7 @@ def test_check_setup_runs_the_setup_check_from_the_button_and_the_c_key(tmp_path
     monkeypatch.setattr(learn_tool, "CHECK_COUNTDOWN_S", 1)            # 4 s on the wall (D87b)
     code, config, _ = run_tool(learn_tool, tmp_path, monkeypatch, ["learn", "--seconds", "9"], schedule, keys=keys)
     report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
-    assert code == 0 and report["setup_watch"]["checks"] >= 1                 # D91: the watch is back
+    assert code == 0 and report["setup_watch"]["trusted"] is False            # D91c: the fake camera shows no board
     assert [(c["how"], c["status"]) for c in report["setup_checks"]] == [("button", "unchanged"), ("key", "unchanged")]
     assert report["actions"].get("press:check") == 1
 

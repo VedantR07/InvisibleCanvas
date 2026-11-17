@@ -28,7 +28,7 @@ from .layout import Button, Rect
 ICON_PX, LABEL_PX, NAV_LABEL_PX = 24, 14, 13
 HALO = 12                                   # px round a selected stroke
 WHITE = theme.bgr(255, 255, 255)
-CARD_RADIUS = 10
+CARD_RADIUS = 3            # D91b: near-square, so the watch finds the corners where they are
 
 
 def _font(name: str, size: int):
@@ -94,6 +94,9 @@ class LearningRenderer:
             draw_stroke(layer, s)
         mask = self.card_mask(card)
         img[mask] = layer[mask]
+        if c.sheet_shown:                                # D91b: a light strip joins the board and the AI panel, so
+            full = c.layout.card(c.board_rect)           # the watch sees one bright region, panel or not
+            img[full.y:full.bottom, card.right:c.sheet_geo().rect.x] = theme.CARD_EDGE
         ops = []
         if c.sidebar_open:
             cv2.line(img, (lay.sidebar.right - 1, lay.sidebar.y), (lay.sidebar.right - 1, lay.sidebar.bottom - 1),

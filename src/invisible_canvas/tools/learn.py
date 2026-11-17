@@ -38,7 +38,7 @@ import cv2
 import numpy as np
 
 from ..calibration.store import check_compatible, load_calibration
-from ..calibration.watch import SetupWatch
+from ..calibration.watch import MOVE_PX, SetupWatch, canvas_quad
 from ..config import Config
 from ..display import patterns
 from ..display.handlight import HandLight, LightParams
@@ -126,6 +126,30 @@ class SheetHand:
                 "both_straight": {"middle_fold_median": pct([m for m, _, _ in b], 50),
                                   "ring_fold_median": pct([r for _, r, _ in b], 50),
                                   "gap_median": pct([g for _, _, g in b], 50), "gap_p90": pct([g for _, _, g in b], 90)}}
+
+
+def watch_trust(s, mapper, rect, frames: int = 5) -> dict:
+    """D91c: does the setup watch see the board where the calibration puts it, now, in this light? On the wall at
+    23:49 (the room light on) it never did (the lit wall about as bright as the projection's dark parts): a watch that
+    cannot see the board must not run (no false moves). Trusted when >= 3 of `frames` frames find the corners within
+    MOVE_PX. Run while the board itself is projected."""
+    expected = board_corners(mapper, rect)
+    seq, errors = current_seq(s), []
+    for _ in range(frames):
+        frame = s.camera.wait_frame(seq, 2.0)
+        if frame is None:
+            break
+        seq = frame.seq
+        quad = canvas_quad(frame.image)
+        errors.append(None if quad is None else round(float(np.max(np.linalg.norm(quad - expected, axis=1))), 1))
+    good = sum(e is not None and e <= MOVE_PX for e in errors)
+    return {"trusted": good >= 3, "good": good, "errors_px": errors}
+
+
+def watched(controller):
+    """D91b: what the setup watch sees as the bright region: the whole white area (the board card and, joined to it
+    by a light strip, the AI panel), so opening the panel does not change it; only the sidebar does."""
+    return controller.layout.card(controller.board_rect)
 
 
 def _busy_fps(records: list, busy: list, state: bool) -> float | None:
@@ -219,6 +243,10 @@ def run(config: Config, args, prepared=None) -> int:
         engine, points = InteractionEngine(), HandPoints(mapper)
         light = None if getattr(args, "no_light", False) else HandLight(LightParams())
         brightness = brightness_check(s, mapper, renderer.render(controller))
+        trust = watch_trust(s, mapper, watched(controller))     # D91c: on only where it sees the board right
+        print(f"setup watch: {'on' if trust['trusted'] else 'off'} (the board found where expected in "
+              f"{trust['good']} of {len(trust['errors_px'])} frames)" + ("" if trust["trusted"] else
+              ": move detection unavailable in this light, use Check Setup (or c) after a move"))
         warning = None
 
         def check_setup(t: float, how: str) -> None:
@@ -258,7 +286,7 @@ def run(config: Config, args, prepared=None) -> int:
         ai_frames = []                                 # D89: per frame, an AI request was running (S3-like)
         start = time.perf_counter()
         ended_by = "seconds"
-        watch_rect = controller.board_card              # D91: the white card is what the watch sees
+        watch_rect = watched(controller)              # D91: the white card is what the watch sees
         watch = SetupWatch(board_corners(mapper, watch_rect))
         watch_from, watch_events = 0.0, []
         while True:
@@ -330,6 +358,11 @@ def run(config: Config, args, prepared=None) -> int:
                         runner.new_set(request[7:])
                     elif request == "evaluate":
                         runner.evaluate(controller.typed)
+                    elif request.startswith("topic:"):   # D92: another reading chosen, or the topic typed
+                        if runner.set_topic(request[6:]):
+                            controller.lesson = runner.lesson
+                            controller.on_topic()
+                            runner.ensure(controller.mode)
             controller.requests.clear()
             if runner is not None:
                 for event in runner.poll():
@@ -385,11 +418,12 @@ def run(config: Config, args, prepared=None) -> int:
                     "keys: c check the setup  z undo  y redo  s save  ESC back to the home screen"])
             if check or key in (ord("c"), ord("C")):
                 check_setup(frame.timestamp, "button" if check else "key")
-                watch.reset(board_corners(mapper, controller.board_card))
-            if controller.board_card != watch_rect:     # D91: the sidebar or the AI panel changed the card
-                watch_rect = controller.board_card
+                watch.reset(board_corners(mapper, watched(controller)))
+            if watched(controller) != watch_rect:     # D91: the sidebar or the AI panel changed the card
+                watch_rect = watched(controller)
                 watch.reset(board_corners(mapper, watch_rect))
-            moved = watch.update(frame.timestamp, frame.image) if time.perf_counter() >= watch_from else None
+            moved = (watch.update(frame.timestamp, frame.image)
+                     if trust["trusted"] and time.perf_counter() >= watch_from else None)
             if moved is not None:                       # D58 / D91: the projector or the camera moved
                 print(f"the projection moved by {[round(float(v), 1) for v in moved]} camera px")
                 watch_events.append({"t": round(frame.timestamp - start, 2),
@@ -400,7 +434,7 @@ def run(config: Config, args, prepared=None) -> int:
                     watch_events[-1]["status"] = "failed"
                 else:
                     watch_events[-1]["status"] = setup_checks[-1]["status"]
-                watch.reset(board_corners(mapper, controller.board_card))
+                watch.reset(board_corners(mapper, watched(controller)))
             now = time.perf_counter()
             if key in (ord("z"), ord("Z")):
                 controller.undo()
@@ -441,7 +475,8 @@ def run(config: Config, args, prepared=None) -> int:
         "sheet_hand": sheet_hand.summary(),                       # D90b
         "actions": dict(controller.log), "strokes_on_board": len(controller.canvas.strokes),
         "tool_at_end": controller.tool, "saves": saves,
-        "setup_watch": {**watch.summary(), "events": watch_events}, "setup_checks": setup_checks,   # D91
+        "setup_watch": {**watch.summary(), "events": watch_events, **trust},             # D91, D91c
+        "setup_checks": setup_checks,
         "deleted": deleted,
         "ai": None if runner is None else {                       # D89
             "topic": runner.lesson.topic, "written": runner.lesson.written, "mode_at_end": controller.mode,
