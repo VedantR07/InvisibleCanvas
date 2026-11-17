@@ -21,8 +21,9 @@ class FakeGemini:
     def __init__(self, *outcomes):
         self.outcomes, self.calls = list(outcomes), 0
 
-    def generate(self, system, user, schema, png=None, max_tokens=1024):
+    def generate(self, system, user, schema, png=None, max_tokens=1024, timeout_s=None):
         self.calls += 1
+        self.timeout_s = timeout_s
         outcome = self.outcomes.pop(0) if self.outcomes else '{"answer": "from gemini"}'
         if isinstance(outcome, Exception):
             raise outcome
@@ -76,6 +77,8 @@ def test_errors_are_sorted_into_kinds_without_the_key():
 
     assert classify(APIError(401, "UNAUTHENTICATED", f"API key {KEY} is invalid"), KEY).kind == "auth"
     assert KEY not in str(classify(APIError(401, "UNAUTHENTICATED", f"API key {KEY} is invalid"), KEY))
+    # what the real API answered to an invalid key (2026-11-18): 400, not 401
+    assert classify(APIError(400, "INVALID_ARGUMENT", "API key not valid. Please pass a valid API key.")).kind == "auth"
     assert classify(APIError(429, "RESOURCE_EXHAUSTED", "quota")).kind == "quota"
     assert classify(APIError(404, "NOT_FOUND", "model")).kind == "not_found"
     assert classify(APIError(503, "UNAVAILABLE", "busy")).kind == "unavailable"
@@ -190,3 +193,49 @@ def test_the_key_never_appears_in_what_the_provider_reports(tmp_path):
 @pytest.mark.parametrize("value, mode", [("auto", "auto"), ("GEMINI", "gemini"), ("ollama", "ollama"), ("x", "auto")])
 def test_ai_provider_values(value, mode):
     assert provider(FakeGemini(), mode=value).mode == mode
+
+
+def test_private_content_goes_to_the_local_model_only_and_is_not_a_gemini_failure():
+    g, calls = FakeGemini(), []
+    p = provider(g, ollama(calls=calls))
+    r = p.chat("summarize", "s", "u", None, private=True)
+    assert r.ok and r.provider == "ollama" and r.fallback == "private" and g.calls == 0 and calls
+    assert p.gemini_ready() and p.status == "gemini"                      # Gemini is still on for the rest
+    assert ask(p).provider == "gemini"
+    only = provider(FakeGemini(), mode="gemini")
+    r = only.chat("summarize", "s", "u", None, private=True)
+    assert not r.ok and "documents stay on this laptop" in r.error
+
+
+@pytest.mark.parametrize("value, allowed", [("", False), ("true", True), ("1", True), ("no", False)])
+def test_gemini_documents_setting(value, allowed, tmp_path):
+    env = EnvSettings(tmp_path, environ={"AI_PROVIDER": "auto", "GEMINI_DOCUMENTS": value})
+    assert AIProvider(load_config().ai, env=env, gemini=FakeGemini(), opener=ollama()).send_documents is allowed
+
+
+def test_a_request_s_own_gemini_timeout_reaches_gemini():
+    g = FakeGemini()
+    p = provider(g)
+    p.chat("read", "s", "u", None, gemini_timeout_s=15.0)
+    assert g.timeout_s == 15.0
+    ask(p)
+    assert g.timeout_s is None                                            # otherwise the client's own (30 s)
+
+
+def test_a_timeout_under_google_s_10_s_minimum_is_raised_to_10_s():
+    """The real API refused "deadline 9s is too short. Minimum allowed deadline is 10s" (2026-11-18)."""
+    pytest.importorskip("google.genai")
+    from invisible_canvas.ai.gemini import GeminiClient
+
+    seen = []
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            seen.append(config.http_options.timeout)
+            return type("R", (), {"text": "{}", "candidates": [], "usage_metadata": None})()
+
+    client = GeminiClient(KEY, "gemini-x", timeout_s=30.0, client=type("C", (), {"models": Models()})())
+    client.generate("s", "u", None, timeout_s=5.0)
+    client.generate("s", "u", None, timeout_s=15.0)
+    client.generate("s", "u", None)
+    assert seen == [10000, 15000, 30000]

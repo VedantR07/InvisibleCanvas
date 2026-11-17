@@ -95,9 +95,15 @@ facts = ["Shri Shankaracharya Institute of Professional Management and Technolog
 # The key goes ONLY in the environment or in .env (GEMINI_API_KEY=...; .env is git-ignored), never in this file.
 # AI_PROVIDER / GEMINI_MODEL / OLLAMA_MODEL / OLLAMA_BASE_URL there override the values here.
 provider = "auto"
-gemini_model = "gemini-3.8-flash"   # checked on Google's model list 2026-11-18: stable, reads images
+# Google's model list 2026-11-18: gemini-3.5-flash-lite and gemini-3.8-flash both Stable, both read images. Live the
+# same night 3.8 Flash answered "503 high demand" / timed out while 3.5 Flash-Lite answered in 1.5-4.5 s: Flash-Lite
+# by default; set GEMINI_MODEL=gemini-3.8-flash in .env for Google's strongest Flash once its demand settles.
+gemini_model = "gemini-3.5-flash-lite"
 gemini_timeout_s = 30.0
 gemini_thinking = "low"
+# An opened document's pages (PDF, slides) stay on this laptop: the AI on a document is the local model's, unless
+# this is true (or GEMINI_DOCUMENTS=true in .env). Writing on the board goes to Gemini either way.
+gemini_documents = false
 
 [smart_lines]
 # D62 (brain.md section 9.15): Smart Lines, the LINES tool. Projector px on the 1280 x 720 canvas, above the toolbar

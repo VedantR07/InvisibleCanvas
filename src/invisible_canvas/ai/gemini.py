@@ -23,6 +23,10 @@ from __future__ import annotations
 import socket
 import time
 
+# 2026-11-18, the real API: "400 INVALID_ARGUMENT Manually set deadline 9s is too short. Minimum allowed deadline is
+# 10s." (the SDK's timeout is sent to Google as the request's deadline)
+MIN_TIMEOUT_S = 10.0
+
 KINDS = ("offline", "timeout", "auth", "quota", "not_found", "unavailable", "bad_request", "bad_response", "no_sdk",
          "no_key")
 
@@ -46,7 +50,8 @@ def classify(exc: Exception, key: str = "") -> ProviderError:
     if isinstance(code, int) and code >= 100:
         status = str(getattr(exc, "status", "") or "")
         detail = _clean(f"{code} {status} {getattr(exc, 'message', '') or ''}", key)
-        if code in (401, 403):
+        if code in (401, 403) or (code == 400 and "api key" in detail.lower()):
+            # 2026-11-18, the real API: an invalid key came back as 400 INVALID_ARGUMENT "API key not valid", not 401
             return ProviderError("auth", detail, code)
         if code == 429:
             return ProviderError("quota", detail, code)
@@ -82,19 +87,23 @@ class GeminiClient:
             from google.genai import types
         except ImportError as e:
             raise ProviderError("no_sdk", "the google-genai package is not installed") from e
-        options = types.HttpOptions(timeout=int(self.timeout_s * 1000), retry_options=types.HttpRetryOptions(attempts=1),
+        options = types.HttpOptions(timeout=int(max(self.timeout_s, MIN_TIMEOUT_S) * 1000),
+                                    retry_options=types.HttpRetryOptions(attempts=1),
                                     **({"base_url": self.base_url} if self.base_url else {}))
         self._client = genai.Client(api_key=self.api_key, http_options=options)
         return self._client
 
     def generate(self, system: str, user: str, schema: dict | None, png: bytes | None = None,
-                 max_tokens: int = 1024) -> tuple[str, bool, dict]:
-        """(the answer's text, cut off at the token cap, usage); raises ProviderError."""
+                 max_tokens: int = 1024, timeout_s: float | None = None) -> tuple[str, bool, dict]:
+        """(the answer's text, cut off at the token cap, usage); raises ProviderError. `timeout_s`: this request's
+        own limit (a hanging model hands over to the local one sooner)."""
         client = self._sdk()
         try:
             from google.genai import types
             parts = ([types.Part.from_bytes(data=png, mime_type="image/png")] if png is not None else []) + [user]
             config = types.GenerateContentConfig(
+                http_options=types.HttpOptions(timeout=int(max(timeout_s or self.timeout_s, MIN_TIMEOUT_S) * 1000),
+                                               retry_options=types.HttpRetryOptions(attempts=1)),
                 system_instruction=system, max_output_tokens=max_tokens,
                 thinking_config=types.ThinkingConfig(thinking_level=self.thinking.upper()),
                 **({"response_mime_type": "application/json", "response_json_schema": schema} if schema else {}))

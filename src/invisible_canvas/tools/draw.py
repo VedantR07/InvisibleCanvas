@@ -55,7 +55,9 @@ import cv2
 import numpy as np
 
 from ..ai.client import AIAnswer, ClaudeAssistant
-from ..ai.local import LocalAssistant
+from ..ai.assistant import ProviderAssistant
+from ..ai.local import LocalAssistant  # noqa: F401  (kept: the tests' and scripts' name for the local backend)
+from ..ai.provider import shared_provider
 from ..ai.recognize import LineRecognizer, RecognitionWorker
 from ..ai.worker import AIWorker
 from ..calibration.store import check_compatible, load_calibration
@@ -340,7 +342,9 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
     worker = line_worker = None
     if ai_on:
         try:
-            assistant = LocalAssistant(config.ai) if config.ai.backend == "local" else ClaudeAssistant(config.ai)
+            # D93: the local backend through the provider (Gemini first, the local model when Gemini cannot answer)
+            assistant = (ProviderAssistant(config.ai, shared_provider(config.ai, config.root))
+                         if config.ai.backend == "local" else ClaudeAssistant(config.ai))
             worker = AIWorker(assistant, save_dir=config.root / "data" / "ai", warm_up=True)
         except ImportError as e:
             print(f"the AI needs the anthropic package ({e}): pip install -e .[ai]")

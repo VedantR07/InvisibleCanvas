@@ -500,6 +500,7 @@ def test_draw_with_ai_asks_through_the_panel_and_reports_the_answer(tmp_path, mo
 
     monkeypatch.setattr(draw_tool, "ClaudeAssistant", FakeAssistant)
     monkeypatch.setattr(draw_tool, "LocalAssistant", FakeAssistant)               # D52: local is the default
+    monkeypatch.setattr(draw_tool, "ProviderAssistant", FakeAssistant)   # D93
 
     def schedule(s, mapper):
         if s < 0.5:
@@ -646,6 +647,7 @@ def test_a_smart_line_is_read_in_the_background_and_confirmed_with_ok(tmp_path, 
 
     monkeypatch.setattr(draw_tool, "LineRecognizer", FakeRecognizer)
     monkeypatch.setattr(draw_tool, "LocalAssistant", RecordingAssistant)      # the AI panel's backend (not used)
+    monkeypatch.setattr(draw_tool, "ProviderAssistant", RecordingAssistant)   # D93
 
     def schedule(s, mapper):
         frames_started.set()
@@ -711,6 +713,7 @@ def test_smart_lines_done_and_ok_work_beside_the_open_ai_panel(tmp_path, monkeyp
 
     monkeypatch.setattr(draw_tool, "LineRecognizer", FakeRecognizer)
     monkeypatch.setattr(draw_tool, "LocalAssistant", RecordingAssistant)
+    monkeypatch.setattr(draw_tool, "ProviderAssistant", RecordingAssistant)   # D93
 
     def schedule(s, mapper):
         if s < 1.2:
@@ -833,6 +836,7 @@ def test_the_ai_reads_an_opened_document_page_by_dwell(tmp_path, monkeypatch):
     monkeypatch.setattr(draw_tool, "choose_file", lambda *a, **k: path)
     RecordingAssistant.asked = []
     monkeypatch.setattr(draw_tool, "LocalAssistant", RecordingAssistant)
+    monkeypatch.setattr(draw_tool, "ProviderAssistant", RecordingAssistant)   # D93
     monkeypatch.setattr(draw_tool, "ClaudeAssistant", RecordingAssistant)
 
     def after_open(s):
@@ -864,6 +868,7 @@ def test_ask_is_typed_on_the_laptop_keyboard_and_letters_do_not_trigger_the_keys
     ask = next(b for b in AIPanel((1280, 720), tb.top).buttons if b.name == "ai:ask").centre
     RecordingAssistant.asked = []
     monkeypatch.setattr(draw_tool, "LocalAssistant", RecordingAssistant)
+    monkeypatch.setattr(draw_tool, "ProviderAssistant", RecordingAssistant)   # D93
     monkeypatch.setattr(draw_tool, "ClaudeAssistant", RecordingAssistant)
 
     def schedule(s, mapper):
@@ -1013,6 +1018,7 @@ def test_the_ai_is_on_by_default_and_no_ai_switches_it_off(tmp_path, monkeypatch
 
     toolbars = []
     monkeypatch.setattr(draw_tool, "LocalAssistant", FakeAssistant)
+    monkeypatch.setattr(draw_tool, "ProviderAssistant", FakeAssistant)   # D93
     monkeypatch.setattr(draw_tool, "ClaudeAssistant", FakeAssistant)
     monkeypatch.setattr(draw_tool, "Toolbar", lambda size, ai=False: toolbars.append(Toolbar(size, ai=ai)) or toolbars[-1])
     hover = lambda s, mapper: (OTHER, (640.0, 360.0))                                     # noqa: E731

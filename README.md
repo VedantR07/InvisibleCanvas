@@ -108,6 +108,34 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
+## The AI: Google Gemini first, the local model when Gemini cannot answer (D93)
+
+Every AI request of both apps (AI Learning's reading of the board and its three modes; Invisible Canvas's AI panel on
+writing) goes through one provider (`ai/provider.py`): **Gemini** (`gemini-3.5-flash-lite`, Google's official SDK
+`google-genai`) when it can answer, else the **local model** (Ollama, `qwen3-vl:8b-instruct`) at once. No internet, a
+timeout (15-30 s per request), Gemini overloaded, a used-up quota, or a refused key: the local model answers, and
+Gemini is tried again later (overloaded 20 s, no internet 30 s, a timeout 60 s, a used-up quota 15 min, a refused key
+or an unknown model not this session; never retried in a loop). If both fail, the wall says why. Without internet
+everything works with the local model, as before; the app never needs internet to start.
+
+**Set it up (once):**
+1. Get a free key at https://aistudio.google.com/apikey (sign in with a Google account). Keep its Google project
+   **without billing**: it stays on the free tier and is never charged.
+2. In this folder copy `.env.example` to `.env` and put the key after `GEMINI_API_KEY=` (no quotes needed). `.env`
+   is git-ignored; never put the key anywhere else (not in `.env.example`, which is committed).
+3. Start the app as usual (`Invisible Canvas.bat`, or `.venv\Scripts\python -m invisible_canvas home`). Without a
+   key (or `AI_PROVIDER=ollama` in `.env`) only the local model is used.
+
+`AI_PROVIDER=auto` (default) | `gemini` (Gemini only) | `ollama` (the local model only); `GEMINI_MODEL`,
+`OLLAMA_MODEL`, `OLLAMA_BASE_URL` too. `GEMINI_MODEL=gemini-3.8-flash` is Google's strongest Flash (on 2026-11-18 it
+was overloaded: "503 high demand" and timeouts, while 3.5 Flash-Lite answered in 1-3 s). **Who answered:** AI
+Learning shows *Gemini Online* / *Ollama Offline* / *AI Unavailable* in its top bar and "By Gemini" / "By the local AI
+(Ollama): no internet" above each answer; Invisible Canvas's AI panel says "(Gemini)" or "(local AI)" in its title.
+Smart Lines' line reading and the voice fix stay on the local model (fast, nothing leaves the laptop). **Documents
+stay on the laptop:** the AI on an opened document's page is the local model's, unless `GEMINI_DOCUMENTS=true` in
+`.env`. **Privacy:** on the free tier Google may use what is sent (the image of the selected writing, the question,
+the topic, typed answers) to improve its products; with `AI_PROVIDER=ollama` nothing leaves the laptop.
+
 ## Pages, documents and the AI on documents (`draw`)
 
 - **The toolbar (D80).** Along the bottom of the board, in the look of the user's mockup: PEN, ERASER, MOVE, SELECT, LINES; the colours; the pen widths; UNDO, REDO, CLEAR; PAGES, AI, VOICE. Each button shows its icon above its label; the tool, colour and width in use are light blue with a blue edge. Hold the cursor on a button for 1 s to press it (CLEAR 2 s).

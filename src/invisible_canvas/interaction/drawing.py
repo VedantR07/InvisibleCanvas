@@ -1366,7 +1366,8 @@ class DrawingController:
         """The panel's title: what the AI reads, or read for the request shown (the page may have changed since)."""
         panel = self.panel or {}
         if panel.get("title") and panel.get("state") in ("thinking", "answer", "error"):
-            return panel["title"]
+            who = getattr(panel.get("answer"), "provider", "") if panel.get("state") == "answer" else ""
+            return panel["title"] + {"gemini": " (Gemini)", "ollama": " (local AI)"}.get(who, "")   # D93
         source = self.ai_source()
         if source == "document":
             shown = "the image" if self.reference.kind == "image" else self.reference.label()

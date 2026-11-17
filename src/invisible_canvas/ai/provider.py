@@ -5,7 +5,7 @@ the local model (Ollama, `qwen3-vl:8b-instruct`, D52) when Gemini cannot answer.
     mode "gemini" Gemini only (a failure is said, nothing else is tried)
     mode "ollama" the local model only (as before D93)
 
-Failures decide when Gemini is tried again: no internet 30 s, a timeout or an overloaded service 60 s, a used-up
+Failures decide when Gemini is tried again: an overloaded service 20 s, no internet 30 s, a timeout 60 s, a used-up
 quota 15 min (never retried at once), a refused key or an unknown model not this session; a refused request or an
 empty answer only falls back for that request. There are no retries inside a request: one Gemini attempt, then the
 local model once. If both fail, `Reply.error` says why, in a sentence for the wall. `Reply.provider` says which AI
@@ -30,7 +30,9 @@ from .env import EnvSettings
 from .gemini import GeminiClient, ProviderError
 from .local import KEEP_ALIVE, local_error_message
 
-COOLDOWN_S = {"offline": 30.0, "timeout": 60.0, "unavailable": 60.0, "quota": 900.0}
+# 2026-11-18 live: "503 UNAVAILABLE high demand" came and went within a minute ("spikes are usually temporary"),
+# while a hanging request ended in "504 DEADLINE_EXCEEDED" at its timeout: a busy model is tried again sooner
+COOLDOWN_S = {"offline": 30.0, "timeout": 60.0, "unavailable": 20.0, "quota": 900.0}
 OFF_FOR_SESSION = ("auth", "not_found", "no_key", "no_sdk")
 STATUS_TEXT = {"gemini": "Gemini Online", "ollama": "Ollama Offline", "unavailable": "AI Unavailable"}
 NAMES = {"gemini": "Gemini", "ollama": "the local AI (Ollama)"}
@@ -43,7 +45,8 @@ def gemini_reason(kind: str, model: str = "") -> str:
             "not_found": f"the Gemini model {model or ''} was not found (check GEMINI_MODEL)",
             "unavailable": "Gemini is busy or down", "bad_request": "Gemini refused the request",
             "bad_response": "Gemini's answer was empty", "no_key": "no Gemini API key (GEMINI_API_KEY in .env)",
-            "no_sdk": "the google-genai package is not installed", "off": "Gemini is switched off"}.get(kind, kind)
+            "no_sdk": "the google-genai package is not installed", "off": "Gemini is switched off",
+            "private": "documents stay on this laptop (GEMINI_DOCUMENTS in .env lets Gemini read them)"}.get(kind, kind)
 
 
 @dataclass
@@ -69,6 +72,8 @@ class AIProvider:
         self.ollama_model = env.get("OLLAMA_MODEL", cfg.local_model) or cfg.local_model
         self.ollama_url = (env.get("OLLAMA_BASE_URL", cfg.local_url) or cfg.local_url).rstrip("/")
         self.gemini_model = env.get("GEMINI_MODEL", cfg.gemini_model) or cfg.gemini_model
+        documents = (env.get("GEMINI_DOCUMENTS", "") or "").strip().lower()
+        self.send_documents = documents in ("1", "true", "yes", "on") if documents else bool(cfg.gemini_documents)
         key = env.get("GEMINI_API_KEY", "").strip()
         self.has_key = bool(key)
         self.gemini = gemini if gemini is not None else GeminiClient(key, self.gemini_model, cfg.gemini_timeout_s,
@@ -140,14 +145,20 @@ class AIProvider:
     # -- one request ---------------------------------------------------------------------------------------------
 
     def chat(self, kind: str, system: str, user: str, schema: dict | None, png: bytes | None = None,
-             max_tokens: int = 1024, ollama_options: dict | None = None, timeout_s: float | None = None) -> Reply:
-        """One JSON answer: Gemini, then (mode "auto") the local model. `kind` only labels the request."""
+             max_tokens: int = 1024, ollama_options: dict | None = None, timeout_s: float | None = None,
+             gemini_timeout_s: float | None = None, private: bool = False) -> Reply:
+        """One JSON answer: Gemini, then (mode "auto") the local model. `kind` only labels the request. `private`:
+        content that stays on this laptop (a document's page): the local model only, not a Gemini failure."""
         fallback = ""
         if self.mode != "ollama":
-            if self.gemini_ready():
+            if private:
+                fallback = "private"
+                self.log[f"private:{kind}"] += 1
+            elif self.gemini_ready():
                 t0 = time.perf_counter()
                 try:
-                    text, cut, usage = self.gemini.generate(system, user, schema, png, max_tokens)
+                    text, cut, usage = self.gemini.generate(system, user, schema, png, max_tokens,
+                                                            **({"timeout_s": gemini_timeout_s} if gemini_timeout_s else {}))
                     self.last = "gemini"
                     self.log[f"gemini:ok:{kind}"] += 1
                     return Reply(True, text, cut, "gemini", latency_s=time.perf_counter() - t0, usage=usage)

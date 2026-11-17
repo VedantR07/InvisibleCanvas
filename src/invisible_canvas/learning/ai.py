@@ -220,6 +220,9 @@ def board_png(strokes) -> bytes | None:
 
 # D93: what the local model gets besides the request (Gemini ignores temperature on 3.6+ and has its own limits)
 OLLAMA_OPTIONS = {"num_ctx": 8192, "repeat_penalty": 1.15}     # a section ran on, repeating itself (D89)
+# D93: how long Gemini may take per request before the local model answers instead (live 2026-11-18: reading 4.5 s,
+# core 2.1 s when it answered; a hanging model ended only at the deadline)
+GEMINI_TIMEOUT_S = {"read": 15.0, "core": 20.0, "outline": 20.0, "section": 25.0, "practice": 30.0, "evaluate": 15.0}
 
 
 def plain(text) -> str:
@@ -322,7 +325,8 @@ class LearningAI:
 
     def _ask(self, kind: str, system: str, user: str, schema: dict, png: bytes | None = None) -> dict:
         r = self.provider.chat(kind, system + facts_text(self.cfg.facts), user, schema, png, MAX_TOKENS[kind],
-                               ollama_options=OLLAMA_OPTIONS | {"temperature": TEMPERATURE.get(kind, 0)})
+                               ollama_options=OLLAMA_OPTIONS | {"temperature": TEMPERATURE.get(kind, 0)},
+                               gemini_timeout_s=GEMINI_TIMEOUT_S[kind])
         base = {"latency_s": r.latency_s, "provider": r.provider, "fallback": r.fallback, **r.usage}
         if not r.ok:                                     # every failure is a sentence on the wall, never a crash
             return {"ok": False, "error": r.error, **base}

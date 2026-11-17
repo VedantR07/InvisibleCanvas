@@ -89,9 +89,12 @@ class AIConfig:
     # AI_PROVIDER, GEMINI_MODEL, OLLAMA_MODEL, OLLAMA_BASE_URL in the environment or .env override these; the key
     # (GEMINI_API_KEY) is read only from there
     provider: str = "auto"
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_s: float = 30.0
     gemini_thinking: str = "low"   # minimal | low | medium | high (more: slower, sometimes better)
+    # the master prompt: "Do not silently send user documents to cloud services": an opened document's pages go to
+    # the local model only, unless this (or GEMINI_DOCUMENTS=true in .env) allows Gemini to read them
+    gemini_documents: bool = False
 
 
 @dataclass(frozen=True)
@@ -228,8 +231,8 @@ def _check(config: Config) -> None:
         raise ConfigError('[ai] provider must be "auto", "gemini" or "ollama"')
     if ai.gemini_thinking not in ("minimal", "low", "medium", "high") or not ai.gemini_model.strip():
         raise ConfigError("[ai] gemini_thinking must be minimal / low / medium / high and gemini_model not empty")
-    if not 2.0 <= ai.gemini_timeout_s <= 300.0:
-        raise ConfigError("[ai] gemini_timeout_s must be 2-300 s")
+    if not 10.0 <= ai.gemini_timeout_s <= 300.0:                        # Google refuses a deadline under 10 s
+        raise ConfigError("[ai] gemini_timeout_s must be 10-300 s")
     lines = config.smart_lines
     for name in ("zone", "notes"):
         rect = getattr(lines, name)

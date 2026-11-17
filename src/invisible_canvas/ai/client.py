@@ -227,6 +227,7 @@ class AIAnswer:
     topic: str = ""                       # EXPLORE only (D54)
     readable: bool | None = None          # EXPLORE only: False = no topic read with confidence; None = not asked
     context: dict = field(default_factory=dict)   # D61: what was asked about (source, page, question); set by the worker
+    provider: str = ""                    # D93: "gemini" | "ollama" (who wrote it; "" for the Claude backend)
 
     def to_dict(self) -> dict:
         return dict(self.__dict__)
