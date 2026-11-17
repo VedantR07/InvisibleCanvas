@@ -11,6 +11,8 @@ here closes everything.
   the microphone, every few seconds; the loop only reads them.
 - §9.20: a second app, AI Learning (`learn`), beside Invisible Canvas, opened the same way on the same session.
   Enter (or the space bar) still opens Invisible Canvas; 1 and 2 on the laptop open the first or the second app.
+- D96: a third, Settings (3), run inside this loop (`tools/settings_app.py`; it needs no checked setup); the theme
+  and the wallpaper chosen there (`data/settings.json`) make the home screen (`home_screen`), again on the way back.
 """
 
 from __future__ import annotations
@@ -24,20 +26,24 @@ from datetime import datetime
 import cv2
 
 from ..calibration.store import CalibrationError, check_compatible, load_calibration
-from ..canvas.home import LEARN_NAME, HomeScreen, image_wallpaper
+from ..canvas import wallpapers
+from ..canvas.home import LEARN_NAME, SETTINGS_NAME, HomeScreen, image_wallpaper
 from ..canvas.toolbar import DWELL_S
 from ..config import Config
 from ..display.handlight import HandLight, LightParams
+from ..settings import store
+from ..settings.screen import SettingsScreen
 from ..vision.hands import HandTracker, HandTrackingError
 from ..weather import WeatherFeed
 from . import draw as draw_tool
 from . import learn as learn_tool
+from . import settings_app
 from .common import add_device_args, open_session
 from .tracking_session import (TRACKER_OPTIONS, HandPoints, checked_mapper, draw_skeleton,
                                projector_landmarks)
 
 ENTER_KEYS = (13, 10, 32)          # Enter (and the space bar) open Invisible Canvas from the laptop
-APP_KEYS = {ord("1"): 0, ord("2"): 1}   # §9.20: 1 Invisible Canvas, 2 AI Learning
+APP_KEYS = {ord("1"): 0, ord("2"): 1, ord("3"): 2}   # §9.20: 1 Invisible Canvas, 2 AI Learning; D96: 3 Settings
 STATUS_EVERY_S = 8.0               # how often the AI and the microphone are checked
 
 
@@ -77,6 +83,19 @@ def learn_args(args) -> argparse.Namespace:
     argv = ["learn"] + [("--" + flag.replace("_", "-")) for flag in ("windowed", "no_light", "no_ai")
                         if getattr(args, flag, False)]
     return parser.parse_args(argv)
+
+
+def home_screen(config: Config, size, settings: store.Settings) -> HomeScreen:
+    """D96: the home screen in the theme and with the wallpaper chosen in Settings; with none chosen ("plain"),
+    `[home] wallpaper` (D82) if it is set and can be read, else the theme's plain screen."""
+    wallpaper = None
+    if settings.wallpaper != "plain":
+        wallpaper = wallpapers.make(settings.wallpaper, size, config.root, settings.theme)
+    elif config.home.wallpaper:
+        wallpaper = image_wallpaper(config.root / config.home.wallpaper, size)
+        if wallpaper is None:
+            print(f"[home] wallpaper {config.home.wallpaper} could not be read: the plain screen is used")
+    return HomeScreen(size, config.home.place, wallpaper, theme=settings.theme)
 
 
 class HandCursor:
@@ -191,19 +210,15 @@ def run(config: Config, args) -> int:
     lit = not getattr(args, "no_light", False)
     with tracker, open_session(config, args) as s:      # D83: one session for the home screen and the app
         size = s.canvas_size
-        wallpaper = None
-        if config.home.wallpaper:
-            wallpaper = image_wallpaper(config.root / config.home.wallpaper, size)
-            if wallpaper is None:
-                print(f"[home] wallpaper {config.home.wallpaper} could not be read: the plain screen is used")
-        home = HomeScreen(size, config.home.place, wallpaper)
+        settings_file = store.path_for(config.root)         # D96
+        home = home_screen(config, size, store.load(settings_file))
         cv2.setMouseCallback(s.projector.NAME, lambda event, x, y, *_: clicks.append((x, y))
                              if event == cv2.EVENT_LBUTTONDOWN else None)
         prepared, message = prepare(config, s, tracker)  # the markers now, never after the app is chosen
         status.states["Camera"] = "ready" if prepared is not None else "missing"
         hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, lit)
-        print("home: point at an app and hold, or press Enter / 1 for Invisible Canvas, 2 for AI Learning; "
-              "C checks the setup again; Esc closes the home screen")
+        print("home: point at an app and hold, or press Enter / 1 for Invisible Canvas, 2 for AI Learning, 3 for "
+              "Settings; C checks the setup again; Esc closes the home screen")
         start, held_since, message_until, last_operator = time.perf_counter(), None, float("inf"), 0.0
         held_app = None                                  # §9.20: which app the cursor is held on
         while True:
@@ -230,18 +245,20 @@ def run(config: Config, args) -> int:
                 if hand is not None and hand.landmarks is not None:
                     draw_skeleton(view, hand.landmarks)
                 ready = "   ".join(f"{name}: {state}" for name, state in status.states.items())   # D84: here only
-                todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning" if hand is not None
+                todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning, 3: Settings"
+                        if hand is not None
                         else "SETUP CHECK FAILED: keep the projection clear, then c (details in the terminal)")
                 s.operator.show(view, lines=["HOME", ready, todo, "c: check the setup again   ESC: close"])
             clicked = next((home.app_at(c) for c in clicks if home.app_at(c) is not None), None)
             choice = (held_app if progress >= 1.0 else 0 if key in ENTER_KEYS else APP_KEYS.get(key, clicked))
             launch = choice is not None and choice < len(home.apps)
+            settings_chosen = launch and home.apps[choice] == SETTINGS_NAME          # D96: no checked setup needed
             clicks.clear()
             if key == 27:
                 break
             if args.seconds and now - start >= args.seconds:
                 break
-            if key in (ord("c"), ord("C")) or (launch and prepared is None):   # the setup check again (markers)
+            if key in (ord("c"), ord("C")) or (launch and prepared is None and not settings_chosen):   # the check again
                 prepared, message = prepare(config, s, tracker, prepared)
                 message_until = float("inf")
                 status.states["Camera"] = "ready" if prepared is not None else "missing"
@@ -249,6 +266,15 @@ def run(config: Config, args) -> int:
                 held_since = None
                 if prepared is None:
                     continue
+            if settings_chosen:                          # D96: Settings, in this loop; then the home screen anew
+                opened += 1
+                print(f"home: opening {SETTINGS_NAME} ({'held' if progress >= 1.0 else 'key / click'})")
+                settings_app.run(s, hand, clicks, SettingsScreen(size, config.root, settings_file,
+                                                                 store.load(settings_file)))
+                home = home_screen(config, size, store.load(settings_file))
+                held_app, held_since, message = None, None, ""
+                print("home: back on the home screen")
+                continue
             if launch:
                 opened += 1
                 print(f"home: opening {home.apps[choice]} ({'held' if progress >= 1.0 else 'key / click'})")

@@ -9,6 +9,10 @@ with a click. Pure: no camera, no window; `tools/home.py` runs it.
   canvas stopped hand detection (D34: grey 40 -> 0 %, 80+ -> 100 %).
 - An image file (`[home] wallpaper`) instead: white text over a soft shadow, as before (D82); the soft blue-to-pink
   gradient of D82 is kept (`gradient_wallpaper`) but no longer the default.
+- D96 (the user): a third app, Settings (a gear); the theme (`style.py`: the dark theme's plain screen charcoal) and
+  the wallpaper chosen there (`wallpapers.py`: mountain landscapes, the user's pictures). The clock, the date and the
+  names are dark on a light picture and white over a soft shadow on a dark one (`text_is_dark`); the tiles stay ink
+  blue.
 - Everything but the cursor and the hold-to-open ring is drawn once a minute (or when the weather or the status
   changes) and copied over each frame.
 """
@@ -21,12 +25,15 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from ..style import palette
 from ..weather import Weather, weather_kind
 from . import text as typeset
+from .wallpapers import image_wallpaper  # noqa: F401  (D82's, now beside the other wallpapers)
 
 APP_NAME = "Invisible Canvas"
 LEARN_NAME = "AI Learning"                 # §9.20: the second app
-APPS = (APP_NAME, LEARN_NAME)
+SETTINGS_NAME = "Settings"                 # D96: the third
+APPS = (APP_NAME, LEARN_NAME, SETTINGS_NAME)
 APP_GAP = 260                              # px between the apps' centres
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
 WHITE = (255, 255, 255)
@@ -41,15 +48,23 @@ TOAST = INK
 TILE = 112                         # px: the app icon's side
 TILE_REACH = 24                    # px around the icon (and over its name) that still opens it: easy to point at
 CURSOR_RADIUS = 38                 # the ring cursor, as the app's (D50 RING_RADIUS): outside the light
-ICON_FONT, CAP = "SegoeIcons.ttf", ""                   # Segoe Fluent Icons: a graduation cap
+ICON_FONT, CAP, GEAR = "SegoeIcons.ttf", "", ""   # Segoe Fluent Icons: a graduation cap, a gear
+DARK_TEXT_ABOVE = 140              # D96: mean grey behind the text above which the text is dark
 # The gradient's four corners (RGB), pastel and bright (D34): the mean luma ~165
 CORNERS_RGB = {"tl": (150, 172, 232), "tr": (92, 122, 214), "bl": (238, 182, 200), "br": (176, 150, 226)}
 
 
-def plain_wallpaper(size: tuple[int, int]) -> np.ndarray:
-    """D95: the default screen, off-white (BGR)."""
+def plain_wallpaper(size: tuple[int, int], theme: str = "light") -> np.ndarray:
+    """D95: the default screen, off-white (BGR); D96: charcoal in the dark theme."""
     w, h = size
-    return np.full((h, w, 3), PAPER, np.uint8)
+    return np.full((h, w, 3), palette(theme).bg, np.uint8)
+
+
+def text_is_dark(img: np.ndarray, box) -> bool:
+    """D96: whether text over `box` (x0, y0, x1, y1) of the wallpaper should be dark (the picture light there)."""
+    x0, y0, x1, y1 = box
+    region = img[max(y0, 0):y1, max(x0, 0):x1]
+    return region.size > 0 and float(cv2.cvtColor(region, cv2.COLOR_BGR2GRAY).mean()) > DARK_TEXT_ABOVE
 
 
 def gradient_wallpaper(size: tuple[int, int]) -> np.ndarray:
@@ -65,20 +80,6 @@ def gradient_wallpaper(size: tuple[int, int]) -> np.ndarray:
     sweep = np.exp(-(((u + v - 1.05) / 0.22) ** 2))[..., None] * 0.35
     img = img + (255.0 - img) * (0.35 * glow + 0.25 * sweep)
     return np.clip(img, 0, 255).astype(np.uint8)
-
-
-def image_wallpaper(path: Path, size: tuple[int, int]) -> np.ndarray | None:
-    """An image file scaled to cover the screen (cropped at the centre), or None when it cannot be read."""
-    data = np.fromfile(str(path), np.uint8) if Path(path).is_file() else None
-    img = None if data is None or not len(data) else cv2.imdecode(data, cv2.IMREAD_COLOR)
-    if img is None:
-        return None
-    w, h = size
-    scale = max(w / img.shape[1], h / img.shape[0])
-    img = cv2.resize(img, (max(round(img.shape[1] * scale), w), max(round(img.shape[0] * scale), h)),
-                     interpolation=cv2.INTER_AREA)
-    y0, x0 = (img.shape[0] - h) // 2, (img.shape[1] - w) // 2
-    return np.ascontiguousarray(img[y0:y0 + h, x0:x0 + w])
 
 
 def date_text(now: datetime) -> str:
@@ -132,12 +133,12 @@ class HomeScreen:
     """`frame(now, weather, status, cursor, progress)` -> the projector image of the home screen."""
 
     def __init__(self, size: tuple[int, int], place: str = "", wallpaper: np.ndarray | None = None,
-                 apps: tuple[str, ...] = APPS):
+                 apps: tuple[str, ...] = APPS, theme: str = "light"):
         self.size = (int(size[0]), int(size[1]))
         self.place = place
         self.apps = tuple(apps)
-        self.light = wallpaper is None                  # D95: the plain off-white screen, dark text
-        self.wallpaper = wallpaper if wallpaper is not None else plain_wallpaper(self.size)
+        self.theme = theme
+        self.wallpaper = wallpaper if wallpaper is not None else plain_wallpaper(self.size, theme)
         w, h = self.size
         cy = int(h * 0.70)
         first = w // 2 - APP_GAP * (len(self.apps) - 1) // 2
@@ -145,6 +146,12 @@ class HomeScreen:
                       for cx in (first + i * APP_GAP for i in range(len(self.apps)))]
         self.tile = self.tiles[0]                        # Invisible Canvas (D82's one app)
         self.label_y = self.tile[3] + 40
+        # D96: dark text where the picture is light (the clock and date; the names), white over a shadow elsewhere
+        self.clock_dark = text_is_dark(self.wallpaper, (w // 2 - 280, int(h * 0.30) - 80, w // 2 + 280,
+                                                         int(h * 0.30) + 160))
+        self.label_dark = text_is_dark(self.wallpaper, (self.tiles[0][0] - 60, self.label_y - 16,
+                                                         self.tiles[-1][2] + 60, self.label_y + 16))
+        self.light = self.clock_dark                     # D95's name: dark text on a light screen
         self._static: tuple | None = None
         self.redraws = 0
 
@@ -188,8 +195,10 @@ class HomeScreen:
         x0, y0, x1, y1 = self.tiles[app]
         typeset.draw(img, [("rrect", (x0, y0, x1 - 1, y1 - 1), 26, ACCENT, None)])
         cx, cy = self.centre_of(app)
-        if self.apps[app] != APP_NAME:                   # AI Learning: a graduation cap
-            typeset.draw(img, [("text", (cx, cy + 2), CAP, typeset.font(ICON_FONT, 64), WHITE, "mm")])
+        if self.apps[app] != APP_NAME:                   # AI Learning: a graduation cap; D96 Settings: a gear
+            icon = GEAR if self.apps[app] == SETTINGS_NAME else CAP
+            typeset.draw(img, [("text", (cx, cy + 2), icon, typeset.font(ICON_FONT, 60 if icon == GEAR else 64), WHITE,
+                                "mm")])
             return
         # the icon: a board on its stand with a stroke on it
         cv2.rectangle(img, (cx - 32, cy - 30), (cx + 32, cy + 14), WHITE, -1, cv2.LINE_AA)
@@ -210,21 +219,23 @@ class HomeScreen:
         w, h = self.size
         img = self.wallpaper.copy()
         cx = w // 2
-        ink, grey = (INK, GREY) if self.light else (WHITE, WHITE)     # D95: dark on the off-white screen
-        ops = [("text", (cx, int(h * 0.30)), f"{now:%H:%M}", typeset.font(CLOCK_FONT, 150), ink, "mm"),
+        ink, grey = (INK, GREY) if self.clock_dark else (WHITE, WHITE)    # D95 / D96: dark on a light picture
+        top = [("text", (cx, int(h * 0.30)), f"{now:%H:%M}", typeset.font(CLOCK_FONT, 150), ink, "mm"),
                ("text", (cx, int(h * 0.30) + 98), date_text(now), typeset.font(TEXT_FONT, 30), ink, "mm")]
         temperature = temperature_text(self.place, weather)
         if temperature:
             f = typeset.font(TEXT_FONT, 26)
             tw = typeset.width(temperature, f)
             ty = int(h * 0.30) + 146
-            ops.append(("text", (cx + 22, ty), temperature, f, grey, "mm"))
-        for i, name in enumerate(self.apps):
-            ops.append(("text", (self.centre_of(i)[0], self.label_y), name, typeset.font(LABEL_FONT, 24), ink, "mm"))
-        if self.light:
-            typeset.draw(img, ops)
-        else:
-            self._with_shadow(img, ops)                  # white text on an image wallpaper (D82)
+            top.append(("text", (cx + 22, ty), temperature, f, grey, "mm"))
+        name_ink = INK if self.label_dark else WHITE
+        names = [("text", (self.centre_of(i)[0], self.label_y), name, typeset.font(LABEL_FONT, 24), name_ink, "mm")
+                 for i, name in enumerate(self.apps)]
+        for ops, dark in ((top, self.clock_dark), (names, self.label_dark)):
+            if dark:
+                typeset.draw(img, ops)
+            else:
+                self._with_shadow(img, ops)              # white text over a soft shadow (D82)
         if temperature:
             weather_icon(img, weather_kind(weather.code), int(cx + 22 - tw / 2 - 26), ty, grey)
         for i in range(len(self.apps)):
@@ -245,7 +256,7 @@ class HomeScreen:
         cx, cy = self.centre_of(app)
         if progress > 0:                                 # the hold-to-open ring round the app being held
             cv2.ellipse(img, (cx, cy), (TILE // 2 + 16, TILE // 2 + 16), -90, 0, 360 * min(progress, 1.0),
-                        ACCENT if self.light else WHITE, 6, cv2.LINE_AA)
+                        ACCENT if self.label_dark else WHITE, 6, cv2.LINE_AA)
         if light is not None:                            # D50 / D70: the hand lit plain white, as in the app
             from ..display.handlight import paint
             paint(img, light)
