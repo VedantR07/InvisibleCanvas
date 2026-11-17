@@ -1,19 +1,21 @@
 """AI Learning's screen geometry (brain.md §9.20). Pure: no drawing, no I/O.
 
     +------------------------------------------------------------------------------+
-    | menu | Invisible Canvas · AI Learning                    | CHECK SETUP | HOME |   TOP
+    | menu | Invisible Canvas · AI Learning     | UNDERSTAND | CHECK SETUP | HOME |   TOP
     +------+-----------------------------------------------------------------------+
-    | LEARN|                                                                       |
-    |RECENT|                         the blackboard                                |
-    |      |                                                                       |
+    | LEARN|                                   |                                   |
+    |RECENT|     the blackboard                |  the lesson sheet (D89)           |
+    |      |                                   |                                   |
     +------+-----------------------------------------------------------------------+
-    | [pen][size][colour][eraser][select][undo][redo][clear]                       |   BOTTOM
+    | [pen][size][colour][eraser][select][undo][redo][clear] | [CORE][DEEP][PRACTICE]|   BOTTOM
     +------------------------------------------------------------------------------+
 
 Everything is in projector px. Strokes are kept in these (wall) coordinates; the bars, the sidebar and any open
 panel cover the board and are never drawn on (as the Invisible Canvas toolbar, D56). Buttons are pressed by holding
 the cursor on them (`DWELL_S`, CLEAR `CLEAR_DWELL_S`), as in Invisible Canvas (D46). Only controls that work are laid
-out: the tabs and the question bar come with the AI (§9.20 phase 2), My Materials with phase 3."""
+out: the question bar and My Materials come in later phases (§9.20). D89 (the user's three modes): AI CORE CONCEPTS,
+DEEP LEARNING and PRACTICE in their own framed group at the right of the bottom row, UNDERSTAND in the top bar (it
+reads the board's topic), and the lesson sheet at the right of the board while a mode is shown."""
 
 from __future__ import annotations
 
@@ -60,6 +62,7 @@ class Button:
     rect: Rect
     dwell_s: float = DWELL_S
     round: bool = False                    # a colour swatch: a circle
+    repeat_s: float = 0.0                  # D89: pressed again every repeat_s while still held (the sheet's arrows)
 
     def contains(self, p) -> bool:
         if not self.round:
@@ -75,7 +78,9 @@ class Button:
 
 ICONS = {"menu": "", "home": "", "learn": "", "recent": "", "pen": "",
          "eraser": "", "select": "", "undo": "", "redo": "", "clear": "",
-         "colour": "", "new": "", "check": ""}
+         "colour": "", "new": "", "check": "", "understand": "",
+         "mode:core": "", "mode:deep": "", "mode:practice": ""}
+MODES = (("mode:core", "AI CORE CONCEPTS"), ("mode:deep", "DEEP LEARNING"), ("mode:practice", "PRACTICE"))
 TOOLS = (("pen", "PEN"), ("size", "SIZE"), ("colour", "COLOUR"), ("eraser", "ERASER"), ("select", "SELECT"),
          ("undo", "UNDO"), ("redo", "REDO"), ("clear", "CLEAR"))
 NAV = (("nav:learn", "LEARN", "learn"), ("nav:recent", "RECENT", "recent"))
@@ -95,6 +100,9 @@ class LearningLayout:
         # D87: the setup checked again on request (the dark board hides the projection from the setup watch, R44);
         # held 2 s like CLEAR: a check by mistake would show the markers
         self.check = Button("check", "CHECK SETUP", ICONS["check"], Rect(w - 132 - 196, 0, 196, TOP), CLEAR_DWELL_S)
+        # D89: reads the board (or the selection) for the topic of the three modes
+        self.understand = Button("understand", "UNDERSTAND", ICONS["understand"],
+                                 Rect(self.check.rect.x - 12 - 200, 0, 200, TOP))
         x0 = 12 + GROUP_PAD
         y0 = h - BOTTOM + (BOTTOM - TOOL_H) // 2
         self.tools = [Button(name, label, ICONS.get(name, ""), Rect(x0 + i * (TOOL_W + TOOL_GAP), y0, TOOL_W, TOOL_H),
@@ -103,6 +111,12 @@ class LearningLayout:
         self.tool_group = Rect(12, y0 - GROUP_PAD, last.right + GROUP_PAD - 12, TOOL_H + 2 * GROUP_PAD)
         self.nav = [Button(name, label, ICONS[icon], Rect(0, TOP + 8 + i * NAV_H, SIDE, NAV_H))
                     for i, (name, label, icon) in enumerate(NAV)]
+        # D89: the three modes, equal and large, in their own framed group right of the drawing tools
+        gx0, gx1 = self.tool_group.right + 16, w - 12
+        mw = (gx1 - gx0 - 2 * GROUP_PAD - 2 * TOOL_GAP) // 3
+        self.modes = [Button(name, label, ICONS[name], Rect(gx0 + GROUP_PAD + i * (mw + TOOL_GAP), y0, mw, TOOL_H))
+                      for i, (name, label) in enumerate(MODES)]
+        self.mode_group = Rect(gx0, self.tool_group.y, gx1 - gx0, self.tool_group.h)
 
     def board(self, sidebar_open: bool) -> Rect:
         """The part of the wall that is the blackboard (the sidebar, when open, covers its left)."""

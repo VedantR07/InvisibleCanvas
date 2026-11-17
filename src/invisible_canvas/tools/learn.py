@@ -13,7 +13,14 @@ D87 (the user's choice after M1, 2026-11-17): the board is dark slate, which the
 see (R44), so there is no automatic move detection here. CHECK SETUP (held 2 s) or C on the laptop runs the setup
 check again (the markers; the validated recovery if the projector or camera moved).
 
-Keyboard (laptop): c check the setup, z undo, y redo, s save, ESC back. Report: data/reports/learn-*.json.
+D89 (the user's three modes): UNDERSTAND reads the board's topic (the selected strokes, or all of them) with the
+local model; AI CORE CONCEPTS, DEEP LEARNING and PRACTICE (the bottom row) show it on the lesson sheet; the requests
+run in a background worker (`learning/worker.py`, `runner.py`), so drawing goes on while the AI writes. The lesson is
+saved with the board (`lesson.json`). TYPE MY ANSWER (PRACTICE) takes the laptop keyboard until Enter or Esc.
+`--no-ai` (or `[ai] enabled = false`): the board without UNDERSTAND and the modes.
+
+Keyboard (laptop): c check the setup, z undo, y redo, s save, ESC back (while an answer is typed, keys type it).
+Report: data/reports/learn-*.json.
 """
 
 from __future__ import annotations
@@ -31,10 +38,14 @@ from ..display import patterns
 from ..display.handlight import HandLight, LightParams
 from ..interaction.engine import InteractionEngine
 from ..learning import theme
+from ..learning.ai import LearningAI, board_png
 from ..learning.controller import LearningController
 from ..learning.layout import LearningLayout
+from ..learning.lesson import MODES
 from ..learning.project import ProjectError, ProjectStore
 from ..learning.render import LearningRenderer
+from ..learning.runner import LessonRunner
+from ..learning.worker import LearningWorker
 from ..vision.hands import HandTracker, HandTrackingError
 from .common import add_device_args, current_seq, now_iso, open_session, save_report
 from .draw import OPERATOR_HZ, with_message
@@ -62,6 +73,7 @@ def add_parser(subparsers) -> None:
     p.add_argument("--new", action="store_true", help="start a new board")
     p.add_argument("--no-recalibrate", action="store_true", help="stop instead of recalibrating a moved setup")
     p.add_argument("--no-light", action="store_true", help="switch the light on the hand off for this session")
+    p.add_argument("--no-ai", action="store_true", help="the board without UNDERSTAND and the three modes (D89)")
     p.set_defaults(func=run)
 
 
@@ -82,6 +94,13 @@ def _percentiles(values) -> dict | None:
     a = np.asarray(values, dtype=np.float64)
     return {"median": round(float(np.median(a)), 2), "p95": round(float(np.percentile(a, 95)), 2),
             "max": round(float(a.max()), 2)}
+
+
+def _busy_fps(records: list, busy: list, state: bool) -> float | None:
+    """D89: the frame rate over the frames whose AI-busy flag is `state` (blocks of consecutive frames)."""
+    times = [r["t"] for r, b in zip(records, busy) if b == state]
+    dts = [b - a for a, b in zip(times, times[1:]) if 0 < b - a < 0.5]
+    return round(len(dts) / sum(dts), 1) if dts else None
 
 
 def open_project(store: ProjectStore, args):
@@ -111,6 +130,13 @@ def run(config: Config, args, prepared=None) -> int:
     except ProjectError as e:
         print(f"learn: {e}")
         return 2
+    ai_on = config.ai.enabled and not getattr(args, "no_ai", False)
+    worker = runner = None
+    if ai_on:                                          # D89: the local model, in a background thread
+        ai = LearningAI(config.ai)
+        worker = LearningWorker()
+        worker.submit("warm-up", ai.warm_up)           # the model loaded before the first question
+        runner = LessonRunner(ai, worker)
     opened = contextlib.nullcontext(prepared.session) if prepared is not None else open_session(config, args)
     records, setup_checks, saves = [], [], []
     with (contextlib.nullcontext() if prepared is not None else tracker), opened as s:
@@ -125,6 +151,7 @@ def run(config: Config, args, prepared=None) -> int:
         size = s.canvas_size
         layout = LearningLayout(size)
         controller = LearningController(layout)
+        controller.ai = ai_on
         renderer = LearningRenderer(size)
 
         def load(p) -> None:
@@ -138,8 +165,14 @@ def run(config: Config, args, prepared=None) -> int:
             project = p
             controller.load(canvas, p.title)
             controller.projects = [(q.id, q.title) for q in store.projects()]
+            if runner is not None:                     # D89: the board's own lesson
+                runner.load(store.load_lesson(p))
+                controller.lesson = runner.lesson
+                controller.sheet_open = bool(runner.lesson.topic)
 
         def save(reason: str) -> None:
+            if runner is not None:
+                store.save_lesson(project, runner.lesson)
             path = store.save(project, controller.canvas)
             saves.append({"t": round(time.perf_counter() - start, 2), "reason": reason, "project": project.id,
                           "strokes": len(controller.canvas.strokes)})
@@ -187,6 +220,8 @@ def run(config: Config, args, prepared=None) -> int:
         s.camera.reset_stats()
         seq, last_t, last_operator = current_seq(s), None, float("-inf")
         saved_version, changed_at = (id(controller.canvas), controller.canvas.version), None
+        lesson_version = None if runner is None else (id(runner.lesson), runner.lesson.version)
+        ai_frames = []                                 # D89: per frame, an AI request was running (S3-like)
         start = time.perf_counter()
         ended_by = "seconds"
         while True:
@@ -223,7 +258,39 @@ def run(config: Config, args, prepared=None) -> int:
                         save("switch")
                         load(target)
                         controller.show_notice(f"{controller.title} opened.")
+                elif runner is not None:                # D89: the three modes
+                    if request == "understand":
+                        ids = controller.live_selection()
+                        strokes = [controller.canvas.strokes[i] for i in ids] or list(controller.canvas.strokes.values())
+                        runner.understand(board_png(strokes))
+                    elif request.startswith("ensure:"):
+                        runner.ensure(request[7:])
+                    elif request.startswith("retry:"):
+                        runner.retry(request[6:])
+                    elif request.startswith("newset:"):
+                        controller.scroll["practice"] = 0
+                        runner.new_set(request[7:])
+                    elif request == "evaluate":
+                        runner.evaluate(controller.typed)
             controller.requests.clear()
+            if runner is not None:
+                for event in runner.poll():
+                    if event == "topic":                 # a topic was read: the mode on show, from the top
+                        controller.lesson = runner.lesson
+                        controller.on_topic()
+                        runner.ensure(controller.mode)
+                controller.lesson = runner.lesson
+                for text in runner.notices:
+                    controller.show_notice(text, 8.0)
+                runner.notices.clear()
+                controller.busy = {m: runner.busy(m) for m in MODES}
+                controller.reading = runner.reading
+                if controller.sheet_shown:
+                    runner.ensure(controller.mode)       # e.g. the rest of a lesson after a retry
+                version = (id(runner.lesson), runner.lesson.version)
+                if version != lesson_version:
+                    lesson_version, changed_at = version, frame.timestamp
+                ai_frames.append(worker.busy)
             ink = (id(controller.canvas), controller.canvas.version)
             if ink != saved_version:
                 changed_at, saved_version = frame.timestamp, ink
@@ -236,6 +303,9 @@ def run(config: Config, args, prepared=None) -> int:
                 img = with_message(img, warning)
             s.projector.show(img)
             key = cv2.pollKey()
+            typed_key = 0 < key < 256 and controller.type_key(key)     # D89: an answer being typed takes the keys
+            if typed_key:
+                key = -1
             t2 = time.perf_counter()
             records.append({"t": frame.timestamp - start, "hand": obs is not None, "mode": step.mode,
                             "inference_ms": (t1 - t0) * 1000, "pipeline_ms": (t2 - frame.timestamp) * 1000})
@@ -250,7 +320,10 @@ def run(config: Config, args, prepared=None) -> int:
                     f"AI LEARNING - {controller.title}", f"mode: {step.mode.upper()}   {fps:.1f} fps",
                     f"tool {controller.tool.upper()} | ink {controller.ink} | size {controller.size} | "
                     f"strokes {len(controller.canvas.strokes)} | selected {len(controller.selection)}",
-                    HELP, "keys: c check the setup  z undo  y redo  s save  ESC back to the home screen"])
+                    f"AI: {'off' if runner is None else ('working: ' + str(worker.running)) if worker.busy else 'ready'}"
+                    + (f" | topic: {runner.lesson.topic}" if runner is not None and runner.lesson.topic else ""),
+                    f"TYPE THE ANSWER (Enter sends, Esc cancels): {controller.typed}_" if controller.typing else HELP,
+                    "keys: c check the setup  z undo  y redo  s save  ESC back to the home screen"])
             if check or key in (ord("c"), ord("C")):
                 check_setup(frame.timestamp, "button" if check else "key")
             now = time.perf_counter()
@@ -272,6 +345,8 @@ def run(config: Config, args, prepared=None) -> int:
         if prepared is not None:                        # a recalibration during the session stays for the next
             prepared.mapper, prepared.calibration = mapper, calibration
     board_path = save("exit")
+    if worker is not None:
+        worker.close(timeout=0.2)                       # a request still running is abandoned (daemon thread)
     duration = records[-1]["t"] - records[0]["t"] if len(records) > 1 else 0.0
     hand = [r for r in records if r["hand"]]
     losses = sum(1 for a, b in zip(records, records[1:]) if a["hand"] and not b["hand"] and b["t"] - a["t"] < 0.5)
@@ -290,6 +365,14 @@ def run(config: Config, args, prepared=None) -> int:
         "actions": dict(controller.log), "strokes_on_board": len(controller.canvas.strokes),
         "tool_at_end": controller.tool, "saves": saves,
         "setup_watch": "off (D87: the dark board, R44)", "setup_checks": setup_checks,
+        "ai": None if runner is None else {                       # D89
+            "topic": runner.lesson.topic, "written": runner.lesson.written, "mode_at_end": controller.mode,
+            "requests": dict(runner.log), "latency_s": dict(runner.latency),
+            "ready": {m: runner.lesson.ready(m) for m in MODES}, "errors": dict(runner.lesson.errors),
+            "deep_sections": len(runner.lesson.sections),
+            "practice": {"answered": runner.lesson.answered, "right": runner.lesson.right, "level": runner.lesson.level},
+            "fps_while_ai_busy": _busy_fps(records, ai_frames, True),
+            "fps_while_ai_idle": _busy_fps(records, ai_frames, False)},
     }
     path = save_report(config, "learn", report)
     print(f"{len(records)} frames over {duration:.1f} s: processing {report['processing_fps']:.1f} fps; "

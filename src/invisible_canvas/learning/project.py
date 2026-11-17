@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..canvas.model import Canvas
+from .lesson import Lesson
 
 FORMAT = "invisible-canvas/learning-project"
 BOARD_FORMAT = "invisible-canvas/learning-board"
@@ -97,6 +98,20 @@ class ProjectStore:
             raise ProjectError(f"the board of '{project.title}' is {canvas.size[0]} x {canvas.size[1]} px, "
                                f"not {size[0]} x {size[1]}")
         return canvas
+
+    def load_lesson(self, project: Project) -> Lesson:
+        """D89: the board's lesson (its topic and the three modes' content); a new lesson if there is none or it
+        cannot be read (the board itself is unaffected)."""
+        path = project.directory / "lesson.json"
+        try:
+            return Lesson.from_dict(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else Lesson()
+        except (OSError, ValueError, KeyError, TypeError):
+            return Lesson()
+
+    def save_lesson(self, project: Project, lesson: Lesson) -> Path:
+        path = project.directory / "lesson.json"
+        _write(path, lesson.to_dict())
+        return path
 
     def save(self, project: Project, canvas: Canvas, now: datetime | None = None) -> Path:
         project.updated_at = _now(now).isoformat(timespec="seconds")

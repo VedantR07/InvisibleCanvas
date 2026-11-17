@@ -5,7 +5,13 @@ and keeps the board: PEN draws, ERASER rubs out only the ink it touches, SELECT 
 loop closing; nothing inside it = deselect), UNDO / REDO, CLEAR (held 2 s). A stroke never starts on, and ends
 when it reaches, a bar, the sidebar or an open panel (as Invisible Canvas, D56); nothing is drawn until the pen
 lifts. Buttons are pressed by holding the cursor on them. What the app must do outside the board (go home, list,
-create or open projects) is put in `requests` for the app's loop to take."""
+create or open projects) is put in `requests` for the app's loop to take.
+
+D89 (the user's three modes): AI CORE CONCEPTS, DEEP LEARNING, PRACTICE (`mode`), shown on the lesson sheet at the
+right of the board (`sheet_open`; nothing is drawn on it). A mode without a topic yet asks the app to read the board
+("understand"), then shows that mode; pressing the mode on show again folds the sheet away (or retries after a
+failure); the topic and every mode's content stay when switching (the lesson belongs to the board). PRACTICE: MCQ
+options are marked at once; TYPE MY ANSWER takes the laptop keyboard (`type_key`: Enter sends, Esc cancels)."""
 
 from __future__ import annotations
 
@@ -16,12 +22,17 @@ from ..canvas.model import Canvas, Stroke
 from ..canvas.selection import select_in_loop
 from . import theme
 from .layout import Button, LearningLayout
+from .lesson import MODES, Lesson
+from .sheet import SheetGeometry, build, max_scroll, visible_buttons
 
 NOTICE_S = 4.0
+SCROLL_STEP = 0.7          # of the sheet's height per press of an arrow
+TYPED_MAX = 400            # characters of a typed answer
 
 
 class Dwell:
-    """Hold the cursor on a button to press it once; moving off it arms it again (D46)."""
+    """Hold the cursor on a button to press it once; moving off it arms it again (D46). D89: a button with `repeat_s`
+    is pressed again every `repeat_s` while it is still held (the sheet's scroll arrows)."""
 
     def __init__(self):
         self.name: str | None = None
@@ -29,6 +40,7 @@ class Dwell:
         self.since = 0.0
         self.elapsed = 0.0
         self.fired = False
+        self._last_fire = 0.0
 
     def update(self, t: float, button: Button | None) -> Button | None:
         if button is None:
@@ -39,7 +51,10 @@ class Dwell:
             return None
         self.elapsed = t - self.since
         if not self.fired and self.elapsed >= self.dwell_s:
-            self.fired = True
+            self.fired, self._last_fire = True, t
+            return button
+        if self.fired and button.repeat_s > 0 and t - self._last_fire >= button.repeat_s:
+            self._last_fire = t
             return button
         return None
 
@@ -73,6 +88,17 @@ class LearningController:
         self.log: Counter = Counter()
         self.notice, self.notice_until = "", 0.0
         self.now = 0.0
+        # D89: the three modes and the lesson sheet
+        self.ai = True                                 # the app sets False without the AI: no UNDERSTAND, no modes
+        self.mode = "core"
+        self.sheet_open = False
+        self.lesson = Lesson()                         # the app keeps it the runner's
+        self.busy = {m: False for m in MODES}          # set by the app every frame
+        self.reading = False
+        self.scroll = {m: 0 for m in MODES}
+        self.typing, self.typed = False, ""
+        self._content: tuple | None = None
+        self._answered: tuple | None = None            # (lesson, question, answered) when the content was laid out
 
     # -- what is where ------------------------------------------------------------------------------------------
 
@@ -86,6 +112,35 @@ class LearningController:
     def recent(self):
         return self.layout.recent_panel(self.projects)
 
+    @property
+    def sheet_shown(self) -> bool:
+        return self.ai and self.sheet_open
+
+    def sheet_geo(self) -> SheetGeometry:
+        return SheetGeometry(self.board_rect)
+
+    def content(self):
+        """The sheet's laid-out content for the mode on show (laid out again only when something in it changed)."""
+        geo = self.sheet_geo()
+        key = (id(self.lesson), self.lesson.version, self.mode, self.busy[self.mode], self.typing, self.typed,
+               geo.content.w)
+        if self._content is None or self._content[0] != key:
+            self._content = (key, build(self.lesson, self.mode, geo.content.w, self.busy[self.mode], self.typing,
+                                        self.typed))
+            answered = (id(self.lesson), self.lesson.current, self.lesson.answer is not None)
+            if self.mode == "practice" and answered != self._answered and answered[2]:
+                # an answer was just marked: its marking and NEXT QUESTION in view (below the options)
+                self.scroll["practice"] = max_scroll(self._content[1], geo)
+            self._answered = answered
+        return self._content[1]
+
+    def sheet_buttons(self) -> list[Button]:
+        geo, content = self.sheet_geo(), self.content()
+        scroll = self.scroll[self.mode] = min(self.scroll[self.mode], max_scroll(content, geo))
+        shown = [Button("sheet:up", "", "", geo.up, repeat_s=0.6), Button("sheet:down", "", "", geo.down, repeat_s=0.6)]
+        return shown + [Button(b.name, "", "", rect) for b, rect in visible_buttons(content, geo, scroll)
+                        if b.style != "off"]
+
     def buttons(self) -> list[Button]:
         """The buttons on the wall now, the top-most first (an open palette or panel lies over the board)."""
         shown: list[Button] = []
@@ -93,10 +148,13 @@ class LearningController:
             shown += self.palette()[1]
         if self.panel == "recent":
             shown += self.recent()[1]
-        shown += [self.layout.menu, self.layout.check, self.layout.home]
+        if self.sheet_shown:
+            shown += self.sheet_buttons()
+        shown += [self.layout.menu] + ([self.layout.understand] if self.ai else []) + [self.layout.check,
+                                                                                    self.layout.home]
         if self.sidebar_open:
             shown += self.layout.nav
-        return shown + self.layout.tools
+        return shown + self.layout.tools + (self.layout.modes if self.ai else [])
 
     def hit(self, point) -> Button | None:
         return next((b for b in self.buttons() if b.contains(point)), None)
@@ -111,6 +169,8 @@ class LearningController:
         if self.palette_open and self.palette()[0].contains(point):
             return True
         if self.panel == "recent" and self.recent()[0].contains(point):
+            return True
+        if self.sheet_shown and self.sheet_geo().rect.contains(point):
             return True
         return not self.board_rect.contains(point)
 
@@ -227,6 +287,27 @@ class LearningController:
             self.requests.append("home")
         elif name == "check":                          # D87
             self.requests.append("check_setup")
+        elif name == "understand":                     # D89
+            self.sheet_open = True
+            self.requests.append("understand")
+        elif name.startswith("mode:"):
+            self.choose_mode(name[5:])
+        elif name in ("sheet:up", "sheet:down"):
+            geo = self.sheet_geo()
+            step = int(geo.content.h * SCROLL_STEP) * (-1 if name == "sheet:up" else 1)
+            self.scroll[self.mode] = min(max(self.scroll[self.mode] + step, 0), max_scroll(self.content(), geo))
+        elif name.startswith("level:"):
+            self.requests.append("newset:" + name[6:])
+        elif name.startswith("option:"):
+            if self.lesson.choose(int(name[7:])) is not None:
+                self.log["practice:answered"] += 1
+        elif name == "practice:type":
+            self.typing, self.typed = True, ""
+        elif name == "practice:next":
+            self.lesson.next()
+            self.scroll["practice"] = 0
+        elif name == "practice:new":
+            self.requests.append("newset:" + self.lesson.level)
         elif name == "nav:learn":
             self.panel = None
         elif name == "nav:recent":
@@ -248,6 +329,45 @@ class LearningController:
             self.redo()
         elif name == "clear":
             self.clear()
+
+    def choose_mode(self, mode: str) -> None:
+        """D89: show `mode`; with no topic yet, read the board first; the mode on show pressed again folds the sheet
+        away, or retries after a failure."""
+        if mode != self.mode:
+            self.typing = False
+        lesson = self.lesson
+        if not lesson.topic:
+            self.mode, self.sheet_open = mode, True
+            self.requests.append("understand")
+            return
+        if mode == self.mode and self.sheet_open and mode not in lesson.errors:
+            self.sheet_open = False
+            return
+        self.mode, self.sheet_open = mode, True
+        self.requests.append(("retry:" if mode in lesson.errors else "ensure:") + mode)
+
+    def on_topic(self) -> None:
+        """A topic was read: the sheet shows it from the top."""
+        self.sheet_open = True
+        self.scroll = {m: 0 for m in MODES}
+        self.typing = False
+
+    def type_key(self, key: int) -> bool:
+        """D89: while TYPE MY ANSWER is on, the laptop's keys type the answer (Enter sends it, Esc cancels, Backspace
+        deletes); True when the key was taken."""
+        if not self.typing:
+            return False
+        if key == 27:
+            self.typing, self.typed = False, ""
+        elif key in (13, 10):
+            if self.typed.strip():
+                self.typing = False
+                self.requests.append("evaluate")
+        elif key == 8:
+            self.typed = self.typed[:-1]
+        elif 32 <= key < 127 and len(self.typed) < TYPED_MAX:
+            self.typed += chr(key)
+        return True
 
     def deselect(self) -> None:
         if self.selection:
@@ -283,3 +403,4 @@ class LearningController:
         self.canvas, self.history, self.title = canvas, History(), title
         self.active = self.loop = self._erase = None
         self.selection, self._selected_at, self.blocked, self.panel = [], None, None, None
+        self.typing, self.typed, self.scroll = False, "", {m: 0 for m in MODES}

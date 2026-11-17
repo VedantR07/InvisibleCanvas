@@ -77,19 +77,34 @@ Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisibl
 
 ## AI Learning (`learn`, brain.md §9.20)
 
-The second app on the home screen, beside Invisible Canvas: a dark learning blackboard. **Phase 1 (built):** the
-board with its bars: PEN (white chalk; COLOUR opens six neon inks), SIZE (thin / medium / thick, also the eraser's
-reach), ERASER (rubs out only what it touches), SELECT (a loop round strokes; UNDO right after it, or a loop round
-nothing, deselects), UNDO, REDO, CLEAR (hold 2 s). The menu button folds the sidebar away; RECENT lists the boards
-(each board is a learning project, saved in `data/learning/projects/<id>/` a few seconds after every change, when
-another board is opened and on exit) and NEW BOARD starts one; HOME (or Esc on the laptop) goes back to the home
-screen. Keys: `z` undo, `y` redo, `s` save. The same gestures as Invisible Canvas (index finger = use the tool,
-open hand or fist = cursor, hold 1 s on a button to press it) and the light on the hand. Coming next, phase by
-phase: UNDERSTAND and the four tabs (ANALYSE, CORE CONCEPTS, DEEP, PRACTICE), My Materials, the question bar.
-**The board is dark slate (D87, the user's choice):** the hand is tracked on it as well as on white (measured in a
-lit room), but the automatic move detection of Invisible Canvas cannot see a dark board, so if the projector or
-camera is moved, hold **CHECK SETUP** (top bar, 2 s) or press `c` on the laptop: the setup is checked and
-recalibrated if needed.
+The second app on the home screen, beside Invisible Canvas: a dark learning blackboard. Write a topic or a question
+on the board (or loop SELECT round part of it) and choose one of the **three modes** at the right of the bottom row
+(D89); the first one reads the board with the local AI (or press **UNDERSTAND** in the top bar to read new writing):
+
+- **AI CORE CONCEPTS**: the essentials, short: full form, definition, purpose, uses, 3-4 key points, one example (with
+  code where the subject has code), a small step diagram only when it helps. A few seconds.
+- **DEEP LEARNING**: a full lesson planned for the subject (6-9 sections, beginner to advanced: headings,
+  paragraphs, points, code, formulas, worked examples, step diagrams), shown section by section as the AI writes it
+  (the first after ~10-15 s; a whole lesson ~1-2 min); scroll with the arrows (hold them to keep scrolling).
+- **PRACTICE**: EASY / MEDIUM / HARD sets of 5 questions (3 multiple choice, 1 short answer, 1 practical); hold an
+  option to answer (marked at once, with the reason), or TYPE MY ANSWER on the laptop keyboard (Enter sends, Esc
+  cancels; marked by the AI with the correct answer, the mistakes and what to revise); NEXT QUESTION, NEW SET.
+
+The lesson sheet shows the mode at the right of the board; press the mode on show again to fold it away. The topic
+and every mode's content stay when you switch modes, and are saved with the board (`lesson.json`). Drawing goes on
+while the AI writes. Everything runs on the laptop's own AI (Ollama, free); `learn --no-ai` (or `home --no-ai`) for
+the board alone.
+
+The board: PEN (white chalk; COLOUR opens six neon inks), SIZE, ERASER, SELECT (UNDO right after it deselects),
+UNDO, REDO, CLEAR (hold 2 s); the menu button folds the sidebar away; RECENT lists the boards (each one a learning
+project in `data/learning/projects/<id>/`, saved a few seconds after every change, when another is opened and on
+exit), NEW BOARD starts one; HOME (top right, or Esc) goes back to the home screen. Keys: `z` undo, `y` redo, `s`
+save, `c` check the setup. **The board is dark slate (D87):** the hand is tracked on it as well as on white, but the
+automatic move detection cannot see a dark board, so if the projector or camera is moved, hold **CHECK SETUP** (2 s:
+a 4-s countdown, step out of the picture) or press `c`.
+
+**Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
+screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
 ## Pages, documents and the AI on documents (`draw`)
 

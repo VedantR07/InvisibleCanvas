@@ -74,7 +74,8 @@ def learn_args(args) -> argparse.Namespace:
     """AI Learning's arguments (§9.20), as from its own command line."""
     parser = argparse.ArgumentParser()
     learn_tool.add_parser(parser.add_subparsers(dest="command"))
-    argv = ["learn"] + [("--" + flag.replace("_", "-")) for flag in ("windowed", "no_light") if getattr(args, flag, False)]
+    argv = ["learn"] + [("--" + flag.replace("_", "-")) for flag in ("windowed", "no_light", "no_ai")
+                        if getattr(args, flag, False)]
     return parser.parse_args(argv)
 
 
