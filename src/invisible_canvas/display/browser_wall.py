@@ -10,8 +10,10 @@ browser's window or the laptop's mouse: everything goes to the browser as words 
 - The dock (`DOCK_H`, the bottom of the wall): BACK, FORWARD, RELOAD (STOP while loading), HOME, the address (held:
   the keyboard, to type an address or a search), KEYBOARD, TABS (the open tabs: switch, close, new), ZOOM - / +,
   BOARD (back to the board). Held as every Invisible Canvas button (`toolbar.DWELL_S`).
-- The keyboard: opens by itself when a text box of the page is typed in (the browser says so), closes when it is
-  left; KEYBOARD opens and closes it. Keys held `KEY_DWELL_S` (shorter than a button: typing); BACKSPACE repeats
+- The keyboard: opens by itself when a text box of the page is tapped (held) by the hand (the browser says a text
+  box has the focus within `OPEN_AFTER_CLICK_S` of the click: live 2026-11-18, a page whose search box had the
+  focus when it loaded opened the keyboard uninvited; sites like Google do that), closes when the box is left;
+  KEYBOARD opens and closes it. Keys held `KEY_DWELL_S` (shorter than a button: typing); BACKSPACE repeats
   while held. What is typed shows above the keys (a password as dots).
 - Drawn in the light palette (style.LIGHT) whatever the theme: the wall's light lets the camera find the hand (D34).
   The dock, keyboard and tab list are drawn once into a layer when they change (`_layer`); each frame only the
@@ -40,6 +42,7 @@ HOVER_EVERY_S = 0.1
 HOVER_MOVE_PX = 4.0
 SCROLL_DEAD_PX = 10.0              # the V moves this far before the content follows (D90's)
 SCROLL_GAIN = 1.5                  # content px per hand px
+OPEN_AFTER_CLICK_S = 2.5           # a text box focused this soon after the hand's click opens the keyboard
 UI, SEMI, ICON = "segoeui.ttf", "seguisb.ttf", "SegoeIcons.ttf"
 P = style.LIGHT
 GLYPH = {
@@ -239,7 +242,10 @@ class Wall:
         self.keys = keyboard_keys(self.size)
         self.state: dict = {}
         self.keyboard = None                           # None | "page" | "address"
-        self.dismissed = False                         # HIDE pressed: not opened again until the box is left
+        self.dismissed = False                         # HIDE pressed (kept for the log; a new tap opens it again)
+        self.now = 0.0
+        self.clicked_at = -1e9                         # the hand's last click on the page
+        self.opened_for = None                         # ... the click the keyboard last opened for
         self.shift = False
         self.typed = ""                                # what was typed since the keyboard opened (shown)
         self.tabs_open = False
@@ -260,7 +266,9 @@ class Wall:
         before = self.state.get("editing", "")
         self.state = state
         editing = state.get("editing", "")
-        if editing and not before and self.keyboard is None and not self.dismissed:
+        if (editing and self.keyboard is None and self.opened_for != self.clicked_at
+                and self.now - self.clicked_at <= OPEN_AFTER_CLICK_S):
+            self.opened_for = self.clicked_at              # a text box tapped: the keyboard (once for that tap)
             self.open_keyboard("page")
         elif not editing and before:
             self.dismissed = False
@@ -299,6 +307,7 @@ class Wall:
 
     def update(self, t: float, pointer, two: bool) -> str | None:
         """Every frame. Returns 'board' when BOARD was pressed (the board comes back)."""
+        self.now = t
         p = None if pointer is None else (float(pointer[0]), float(pointer[1]))
         button = next((b for b in self.controls() if b.contains(p)), None) if p is not None else None
         on_page = (p is not None and button is None and not self.covered(p)
@@ -314,6 +323,8 @@ class Wall:
             if fx is None:
                 continue
             self.send(word, f"{fx:.5f} {fy:.5f}" + (f" {args[2]:.1f}" if word == "scroll" else ""))
+            if word == "click":
+                self.clicked_at = t
         return result
 
     def fraction(self, x: float, y: float):

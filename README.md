@@ -116,16 +116,27 @@ screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 Invisible Canvas has its own browser: Chromium through Qt WebEngine (PySide6), with its own profiles and data. The
 laptop's Chrome is never started, controlled or read.
 
-- **From the home screen**: the **Browser** tile (key **3** on the laptop) opens it full screen on the laptop and
-  shows it live on the whole board; use it with the laptop's mouse and keyboard. **W** (from any screen) or holding
-  **Back to board** on the wall brings the board back; the app underneath keeps running, nothing drawn meanwhile.
+- **From the home screen**: the **Browser** tile (key **3** on the laptop) opens it and shows it on the whole
+  board; **W** (from any screen) or holding **Board** on the wall brings the board back; the app underneath keeps
+  running, nothing drawn meanwhile.
+- **By hand on the wall (D101)**: the page fills the wall above a dock, one page pixel to one wall pixel.
+  - **Hold still** on a link, a button or a video for about a second: it is clicked (once; move the hand away
+    before the next). The ring fills while you hold.
+  - **Two fingers apart (a V)** drag the page up and down, as in AI Learning; the box under the hand scrolls
+    (a list inside a page, a YouTube comment area), else the page.
+  - **The dock** (held, as every button): Back, Forward, Reload, Home, the address (held: type an address or a
+    search), the keyboard, the tabs (switch, close, new), zoom - / +, **Board**.
+  - **The wall keyboard** opens when you tap a text box (a search box, YouTube's search, a form); hold a key for
+    about half a second; Backspace repeats while held; what you type shows above the keys (a password as dots).
+  - The laptop's mouse and keyboard keep working at the same time; nothing moves the laptop's mouse pointer.
 - **On its own**: `python -m invisible_canvas browser` (`--profile personal|guest`, `--layout full|window|split`,
   `--url ADDRESS`). Install: `pip install -e .[browser]` (PySide6 6.12, tested).
-- **The bar** (large, touch-sized): Back, Forward, Reload, Home, the address bar (an address opens with https://,
-  words are searched), the star (bookmark), Bookmarks, History, the profile (Personal / Guest), Split screen, Full
-  screen, Settings, Close. Large tabs, **+** for a new one; a `target=_blank` link, Ctrl+click or "Open link in new
-  tab" opens a tab. Ctrl+T, Ctrl+W, Ctrl+L, Alt+Left / Right, F5, F11, Ctrl+D, Ctrl+H work too. Narrower than 1100
-  px (the split's half) Home, Bookmarks, History and Settings fold into **...**.
+- **The look (D101)**: the tabs on top as in Chrome and Edge (**+** right after them), one clean bar under them:
+  Back, Forward, Reload, Home, the address bar (an address opens with https://, words are searched), the star
+  (bookmark), Split screen, Full screen, the profile (Personal / Guest), **...** (new tab, bookmarks, history,
+  zoom, settings), Close. A new tab opens the **start page**: a large search box and big tiles of your sites (your
+  bookmarks, the sites you visit most, then Wikipedia, YouTube, Khan Academy, NCERT, Google); it is also the home
+  page unless Settings chooses another. Ctrl+T, Ctrl+W, Ctrl+L, Alt+Left / Right, F5, F11, Ctrl+D, Ctrl+H work too.
 - **Personal** keeps its sign-ins (cookies, session cookies too), site data, bookmarks, history and open tabs in
   `%LOCALAPPDATA%\InvisibleCanvas\Browser\Personal`. **Guest** is off the record: nothing is written, everything
   is gone when it closes; it never sees Personal's cookies, and Personal never sees Guest's. Switching profile

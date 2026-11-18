@@ -22,17 +22,19 @@ from __future__ import annotations
 import json
 import time
 from pathlib import Path
+from urllib.parse import parse_qs
 
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtWebEngineCore import (QWebEngineDownloadRequest, QWebEnginePage, QWebEnginePermission,
                                      QWebEngineProfile, QWebEngineProfileBuilder, QWebEngineScript,
-                                     QWebEngineSettings)
+                                     QWebEngineSettings, QWebEngineUrlRequestJob, QWebEngineUrlScheme,
+                                     QWebEngineUrlSchemeHandler)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from .. import style
 from ..display import windows
-from . import actions, launcher, link, paths, store, urls
+from . import actions, launcher, link, paths, start_page, store, urls
 
 ICON_FONT = "Segoe Fluent Icons"
 ICONS = {
@@ -106,61 +108,175 @@ def hex_of(bgr) -> str:
 
 
 def stylesheet(theme: str) -> str:
+    """D101 (the user's choice "Familiar, refined"): the tabs on top as in Chrome and Edge, the selected one joined to
+    one clean white bar under them; soft greys, the ink blue only where something is in use or has the focus."""
     p = style.palette(theme)
     c = {k: hex_of(getattr(p, k)) for k in ("bg", "surface", "surface_2", "edge", "text", "muted", "off", "accent",
                                             "accent_tint", "on_accent", "toast")}
     return """
 QMainWindow, QWidget#central {{ background: {bg}; }}
-QWidget {{ font-family: "Segoe UI"; font-size: 15px; color: {text}; }}
+QWidget {{ font-family: "Segoe UI"; font-size: 14px; color: {text}; }}
+QFrame#tabrow {{ background: {bg}; }}
+QTabBar#tabs {{ background: transparent; }}
+QTabBar#tabs::tab {{ font-size: 14px; color: {muted}; background: transparent; min-width: 150px; max-width: 240px;
+                    min-height: 38px; padding: 0 2px 0 14px; margin: 0 1px; border-top-left-radius: 10px;
+                    border-top-right-radius: 10px; }}
+QTabBar#tabs::tab:selected {{ background: {surface}; color: {text}; }}
+QTabBar#tabs::tab:hover:!selected {{ background: {surface_2}; }}
+QTabBar#tabs QToolButton {{ background: {bg}; min-width: 28px; min-height: 28px; max-height: 28px; font-size: 12px; }}
 QFrame#bar {{ background: {surface}; border-bottom: 1px solid {edge}; }}
-QToolButton {{ font-family: "{icon}"; font-size: 21px; color: {text}; background: transparent; border: none;
-              border-radius: 14px; min-width: 54px; min-height: 54px; max-height: 54px; }}
+QToolButton {{ font-family: "{icon}"; font-size: 17px; color: {text}; background: transparent; border: none;
+              border-radius: 10px; min-width: 42px; min-height: 42px; max-height: 42px; }}
 QToolButton:hover {{ background: {surface_2}; }}
 QToolButton:pressed, QToolButton:checked {{ background: {accent_tint}; color: {accent}; }}
 QToolButton:disabled {{ color: {off}; }}
-QToolButton#tabclose {{ font-size: 13px; min-width: 34px; min-height: 34px; max-height: 34px; border-radius: 10px; }}
-QToolButton#profile {{ font-family: "Segoe UI Semibold"; font-size: 15px; padding: 0 16px; border: 1px solid {edge};
-                      border-radius: 27px; }}
+QToolButton#newtab {{ font-size: 14px; min-width: 34px; min-height: 34px; max-height: 34px; border-radius: 17px; }}
+QToolButton#tabclose {{ font-size: 10px; min-width: 24px; min-height: 24px; max-height: 24px; border-radius: 12px; }}
+QToolButton#profile {{ font-family: "Segoe UI Semibold"; font-size: 14px; padding: 0 14px; border: 1px solid {edge};
+                      border-radius: 21px; }}
 QToolButton#profile[guest="true"] {{ background: {text}; color: {surface}; border-color: {text}; }}
 QToolButton::menu-indicator {{ image: none; width: 0; }}
-QLineEdit#address {{ font-size: 18px; background: {surface_2}; border: 2px solid transparent; border-radius: 27px;
-                    padding: 0 18px 0 50px; min-height: 50px; selection-background-color: {accent_tint};
+QLineEdit#address {{ font-size: 15px; background: {surface_2}; border: 1px solid transparent; border-radius: 21px;
+                    padding: 0 16px 0 42px; min-height: 40px; selection-background-color: {accent_tint};
                     selection-color: {text}; }}
-QLineEdit#address:focus {{ border-color: {accent}; background: {surface}; }}
-QLabel#secure {{ font-family: "{icon}"; font-size: 17px; color: {muted}; background: transparent; }}
+QLineEdit#address:hover {{ border-color: {edge}; }}
+QLineEdit#address:focus {{ border: 2px solid {accent}; background: {surface}; padding-left: 41px; }}
+QLabel#secure {{ font-family: "{icon}"; font-size: 14px; color: {muted}; background: transparent; }}
 QLabel#secure[state="insecure"] {{ color: #b3261e; }}
-QTabWidget::pane {{ border: none; background: {surface}; }}
-QTabBar {{ background: {bg}; }}
-QTabBar::tab {{ font-size: 15px; color: {muted}; background: {bg}; min-width: 170px; max-width: 280px;
-               min-height: 48px; padding: 0 6px 0 16px; margin: 6px 2px 0 2px; border-top-left-radius: 12px;
-               border-top-right-radius: 12px; }}
-QTabBar::tab:selected {{ background: {surface}; color: {text}; }}
-QTabBar::tab:hover:!selected {{ background: {surface_2}; }}
-QTabBar QToolButton {{ background: {bg}; }}
-QProgressBar#loading {{ background: transparent; border: none; max-height: 3px; }}
+QStackedWidget#pages {{ background: {surface}; }}
+QProgressBar#loading {{ background: {surface}; border: none; max-height: 2px; }}
 QProgressBar#loading::chunk {{ background: {accent}; }}
 QFrame#panel {{ background: {surface}; border-left: 1px solid {edge}; }}
-QLabel#panelTitle {{ font-family: "Segoe UI Semibold"; font-size: 20px; }}
-QLabel#hint {{ color: {muted}; font-size: 14px; }}
-QListWidget {{ background: {surface}; border: none; font-size: 16px; outline: none; }}
-QListWidget::item {{ min-height: 58px; padding: 4px 12px; border-radius: 12px; }}
+QLabel#panelTitle {{ font-family: "Segoe UI Semibold"; font-size: 18px; }}
+QLabel#hint {{ color: {muted}; font-size: 13px; }}
+QListWidget {{ background: {surface}; border: none; font-size: 15px; outline: none; }}
+QListWidget::item {{ min-height: 54px; padding: 4px 12px; border-radius: 10px; }}
 QListWidget::item:hover {{ background: {surface_2}; }}
 QListWidget::item:selected {{ background: {accent_tint}; color: {text}; }}
-QPushButton {{ font-family: "Segoe UI Semibold"; font-size: 15px; color: {text}; background: {surface_2};
-              border: 1px solid {edge}; border-radius: 12px; min-height: 48px; padding: 0 18px; }}
-QPushButton:hover {{ border-color: {accent}; }}
+QPushButton {{ font-family: "Segoe UI Semibold"; font-size: 14px; color: {text}; background: {surface};
+              border: 1px solid {edge}; border-radius: 10px; min-height: 42px; padding: 0 18px; }}
+QPushButton:hover {{ background: {surface_2}; }}
 QPushButton#primary {{ background: {accent}; color: {on_accent}; border-color: {accent}; }}
-QComboBox, QLineEdit {{ font-size: 16px; background: {surface_2}; border: 1px solid {edge}; border-radius: 12px;
-                       min-height: 46px; padding: 0 12px; }}
-QComboBox QAbstractItemView {{ font-size: 16px; background: {surface}; selection-background-color: {accent_tint};
+QComboBox, QLineEdit {{ font-size: 15px; background: {surface}; border: 1px solid {edge}; border-radius: 10px;
+                       min-height: 42px; padding: 0 12px; }}
+QComboBox:focus, QLineEdit:focus {{ border: 2px solid {accent}; }}
+QComboBox QAbstractItemView {{ font-size: 15px; background: {surface}; selection-background-color: {accent_tint};
                               selection-color: {text}; }}
-QLabel#toast {{ background: {toast}; color: {toast_text}; border-radius: 14px; padding: 12px 22px;
-               font-family: "Segoe UI Semibold"; font-size: 16px; }}
-QMenu {{ background: {surface}; border: 1px solid {edge}; padding: 6px; font-size: 16px; }}
-QMenu::item {{ padding: 12px 28px; border-radius: 10px; }}
-QMenu::item:selected {{ background: {accent_tint}; }}
-QMessageBox QLabel {{ font-size: 16px; }}
+QLabel#toast {{ background: {toast}; color: {toast_text}; border-radius: 12px; padding: 11px 20px;
+               font-family: "Segoe UI Semibold"; font-size: 15px; }}
+QMenu {{ background: {surface}; border: 1px solid {edge}; border-radius: 10px; padding: 6px; font-size: 14px; }}
+QMenu::item {{ padding: 9px 28px 9px 18px; border-radius: 8px; }}
+QMenu::item:selected {{ background: {surface_2}; }}
+QMenu::separator {{ height: 1px; background: {edge}; margin: 6px 10px; }}
+QMessageBox QLabel {{ font-size: 15px; }}
 """.format(icon=ICON_FONT, toast_text=c["surface"] if theme == "dark" else "#ffffff", **c)
+
+
+def register_schemes() -> None:
+    """D101: Invisible Canvas's own scheme for the start page (`ic://start`), registered once, before Qt starts.
+    A local scheme: web pages cannot open or frame it."""
+    if not QWebEngineUrlScheme.schemeByName(b"ic").name().isEmpty():
+        return
+    scheme = QWebEngineUrlScheme(b"ic")
+    scheme.setSyntax(QWebEngineUrlScheme.Syntax.Host)
+    scheme.setFlags(QWebEngineUrlScheme.Flag.SecureScheme | QWebEngineUrlScheme.Flag.LocalScheme)
+    QWebEngineUrlScheme.registerScheme(scheme)
+
+
+class StartPages(QWebEngineUrlSchemeHandler):
+    """`ic://start`: the start page (built for this profile now); `ic://go?q=...`: its search box, turned into an
+    address or a search (`urls.to_url`) and opened."""
+
+    def __init__(self, browser: BrowserWindow):
+        super().__init__(browser)
+        self._browser = browser
+
+    def requestStarted(self, job: QWebEngineUrlRequestJob) -> None:
+        url = job.requestUrl()
+        if url.host() == "start":
+            buf = QtCore.QBuffer(job)
+            buf.setData(self._browser.start_html().encode("utf-8"))
+            buf.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
+            job.reply(b"text/html", buf)
+        elif url.host() == "go":
+            q = parse_qs(url.query(QUrl.ComponentFormattingOption.FullyEncoded)).get("q", [""])[0]
+            target = urls.to_url(q, self._browser.settings.search_engine)
+            job.redirect(QUrl(target if urls.security(target) in ("secure", "insecure") else start_page.START_URL))
+        else:
+            job.fail(QWebEngineUrlRequestJob.Error.UrlNotFound)
+
+
+class Tabs(QtCore.QObject):
+    """D101: the tab bar on its own row on top (as Chrome and Edge), the pages in a stack under the bar; the
+    QTabWidget calls the window used before (addTab, widget, indexOf, ...) kept."""
+
+    currentChanged = QtCore.Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.bar = QtWidgets.QTabBar(objectName="tabs")
+        self.bar.setDocumentMode(True)
+        self.bar.setMovable(True)
+        self.bar.setExpanding(False)
+        self.bar.setDrawBase(False)
+        self.bar.setElideMode(Qt.TextElideMode.ElideRight)
+        self.bar.setUsesScrollButtons(True)
+        self.bar.setSizePolicy(QtWidgets.QSizePolicy.Policy.Preferred, QtWidgets.QSizePolicy.Policy.Fixed)
+        self.stack = QtWidgets.QStackedWidget(objectName="pages")
+        self.bar.currentChanged.connect(self._changed)
+        self.bar.tabMoved.connect(self._moved)
+
+    def _changed(self, index: int) -> None:
+        if 0 <= index < self.stack.count():
+            self.stack.setCurrentIndex(index)
+        self.currentChanged.emit(index)
+
+    def _moved(self, a: int, b: int) -> None:
+        w = self.stack.widget(a)
+        self.stack.removeWidget(w)
+        self.stack.insertWidget(b, w)
+        self.stack.setCurrentIndex(self.bar.currentIndex())
+
+    def tabBar(self) -> QtWidgets.QTabBar:
+        return self.bar
+
+    def addTab(self, widget, text: str) -> int:
+        self.stack.addWidget(widget)
+        return self.bar.addTab(text)
+
+    def removeTab(self, index: int) -> None:
+        self.stack.removeWidget(self.stack.widget(index))
+        self.bar.removeTab(index)
+        if self.bar.currentIndex() >= 0:
+            self.stack.setCurrentIndex(self.bar.currentIndex())
+
+    def widget(self, index: int):
+        return self.stack.widget(index)
+
+    def indexOf(self, widget) -> int:
+        return self.stack.indexOf(widget)
+
+    def count(self) -> int:
+        return self.bar.count()
+
+    def currentIndex(self) -> int:
+        return self.bar.currentIndex()
+
+    def setCurrentIndex(self, index: int) -> None:
+        self.bar.setCurrentIndex(index)
+
+    def currentWidget(self):
+        index = self.bar.currentIndex()
+        return self.stack.widget(index) if index >= 0 else None
+
+    def setTabText(self, index: int, text: str) -> None:
+        self.bar.setTabText(index, text)
+
+    def setTabToolTip(self, index: int, text: str) -> None:
+        self.bar.setTabToolTip(index, text)
+
+    def setTabIcon(self, index: int, icon) -> None:
+        self.bar.setTabIcon(index, icon)
 
 
 def wrappable(path) -> str:
@@ -238,6 +354,18 @@ class Page(QWebEnginePage):
         self.certificateError.connect(self._certificate)
         self.fullScreenRequested.connect(browser._page_full_screen)
 
+    def acceptNavigationRequest(self, url, kind, main_frame):
+        """D101: the start page's search box (ic://go?q=...): its address or search opened instead (live 2026-11-18:
+        a redirect from the ic:// scheme to a web address was not followed)."""
+        if url.scheme() == "ic" and url.host() == "go":
+            if main_frame:
+                q = parse_qs(url.query(QUrl.ComponentFormattingOption.FullyEncoded)).get("q", [""])[0]
+                target = urls.to_url(q, self._browser.settings.search_engine)
+                if urls.security(target) in ("secure", "insecure"):
+                    QTimer.singleShot(0, lambda: self.setUrl(QUrl(target)))
+            return False
+        return super().acceptNavigationRequest(url, kind, main_frame)
+
     def createWindow(self, kind):                        # a link to a new tab (target=_blank, Ctrl / middle click)
         background = kind == QWebEnginePage.WebWindowType.WebBrowserBackgroundTab
         return self._browser.new_tab(None, background=background).page()
@@ -272,12 +400,12 @@ class AddressBar(QtWidgets.QLineEdit):
         self.setPlaceholderText("Search or type an address")
         self.secure = QtWidgets.QLabel(self)
         self.secure.setObjectName("secure")
-        self.secure.setGeometry(18, 0, 26, 50)
+        self.secure.setGeometry(14, 0, 24, 40)
         self.secure.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self.secure.setGeometry(18, 0, 26, self.height())
+        self.secure.setGeometry(14, 0, 24, self.height())
 
     def mousePressEvent(self, e):
         first = not self.hasFocus()
@@ -287,7 +415,7 @@ class AddressBar(QtWidgets.QLineEdit):
 
     def show_url(self, url: str) -> None:
         if not (self.hasFocus() and self.isModified()):
-            self.setText("" if url in ("about:blank", "") else url)
+            self.setText("" if url in ("about:blank", "") or url.startswith("ic:") else url)
             self.setCursorPosition(0)
         state = urls.security(url)
         self.secure.setText(ICONS["lock"] if state == "secure" else ICONS["warning"] if state == "insecure" else
@@ -322,6 +450,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.setStyleSheet(stylesheet(theme))
         self.setWindowIcon(self._glyph_icon(ICONS["globe"]))
         self.setMinimumSize(560, 420)
+        self._start_pages = StartPages(self)                 # D101: the start page (ic://start)
+        self.profile.installUrlSchemeHandler(b"ic", self._start_pages)
         self._build()
         self.profile.downloadRequested.connect(self._download)
         self._save_timer = QTimer(self, singleShot=True, interval=SESSION_SAVE_MS, timeout=self.save_session)
@@ -368,10 +498,27 @@ class BrowserWindow(QtWidgets.QMainWindow):
         outer = QtWidgets.QVBoxLayout(central)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
+
+        # D101: the tabs on their own row on top, + right after the last one
+        self.tabs = Tabs(self)
+        self.tabs.currentChanged.connect(lambda _i: (self._sync(), self._save_soon()))
+        self.tabs.tabBar().tabMoved.connect(lambda *_: self._save_soon())
+        tabrow = QtWidgets.QFrame(objectName="tabrow")
+        trow = QtWidgets.QHBoxLayout(tabrow)
+        trow.setContentsMargins(8, 6, 8, 0)
+        trow.setSpacing(6)
+        trow.addWidget(self.tabs.tabBar(), 0, Qt.AlignmentFlag.AlignBottom)
+        self.new_tab_btn = self._button("add", "New tab (Ctrl+T)", self.new_start_tab, name="newtab")
+        trow.addWidget(self.new_tab_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        trow.addStretch(1)
+        self.tabrow = tabrow
+        outer.addWidget(tabrow)
+
+        # one bar under them
         bar = QtWidgets.QFrame(objectName="bar")
         row = QtWidgets.QHBoxLayout(bar)
-        row.setContentsMargins(10, 8, 10, 8)
-        row.setSpacing(4)
+        row.setContentsMargins(8, 6, 8, 6)
+        row.setSpacing(2)
         self.back_btn = self._button("back", "Back (Alt+Left)", lambda: self.go(-1))
         self.forward_btn = self._button("forward", "Forward (Alt+Right)", lambda: self.go(1))
         self.reload_btn = self._button("reload", "Reload (F5)", self._reload_or_stop)
@@ -380,10 +527,6 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.address.setMinimumWidth(220)
         self.address.returnPressed.connect(lambda: self.navigate(self.address.text()))
         self.star_btn = self._button("star", "Bookmark this page (Ctrl+D)", self.toggle_bookmark)
-        self.bookmarks_btn = self._button("bookmarks", "Bookmarks", lambda: self.show_panel("bookmarks"),
-                                          checkable=True)
-        self.history_btn = self._button("history", "History (Ctrl+H)", lambda: self.show_panel("history"),
-                                        checkable=True)
         self.profile_btn = QtWidgets.QToolButton(objectName="profile")
         self.profile_btn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         self.profile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -403,51 +546,56 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.split_btn = self._button("split", "Split screen: the browser on the left, Invisible Canvas on the right",
                                       self.toggle_split, checkable=True)
         self.full_btn = self._button("full", "Full screen (F11)", self.toggle_full_screen)
-        self.settings_btn = self._button("settings", "Settings", lambda: self.show_panel("settings"), checkable=True)
         self.close_btn = self._button("close", "Close the browser", self.close)
-        self.more_btn = self._button("more", "More: bookmarks, history, settings, home page", lambda: None)
+        # the panels' buttons live in MORE (D101: one clean bar); kept for their checked state
+        self.bookmarks_btn = self._button("bookmarks", "Bookmarks", lambda: self.show_panel("bookmarks"),
+                                          checkable=True)
+        self.history_btn = self._button("history", "History (Ctrl+H)", lambda: self.show_panel("history"),
+                                        checkable=True)
+        self.settings_btn = self._button("settings", "Settings", lambda: self.show_panel("settings"), checkable=True)
+        for hidden in (self.bookmarks_btn, self.history_btn, self.settings_btn):
+            hidden.setParent(bar)
+            hidden.hide()
+        self.more_btn = self._button("more", "Bookmarks, history, settings", lambda: None)
         self.more_btn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         more = QtWidgets.QMenu(self.more_btn)
+        more.addAction("New tab\tCtrl+T", self.new_start_tab)
         more.addAction("Home page", self.go_home)
-        more.addAction("Bookmarks", lambda: self.show_panel("bookmarks"))
-        more.addAction("History", lambda: self.show_panel("history"))
+        more.addSeparator()
+        more.addAction("Bookmarks\tCtrl+Shift+O", lambda: self.show_panel("bookmarks"))
+        more.addAction("History\tCtrl+H", lambda: self.show_panel("history"))
+        more.addSeparator()
+        more.addAction("Zoom in\tCtrl++", lambda: self._zoom_by(0.1))
+        more.addAction("Zoom out\tCtrl+-", lambda: self._zoom_by(-0.1))
+        more.addSeparator()
         more.addAction("Settings", lambda: self.show_panel("settings"))
         self.more_btn.setMenu(more)
-        self.more_btn.hide()
         for w in (self.back_btn, self.forward_btn, self.reload_btn, self.home_btn):
             row.addWidget(w)
         row.addSpacing(6)
         row.addWidget(self.address, 1)
-        row.addSpacing(6)
-        for w in (self.star_btn, self.bookmarks_btn, self.history_btn, self.more_btn):
+        row.addSpacing(4)
+        row.addWidget(self.star_btn)
+        row.addSpacing(10)
+        for w in (self.split_btn, self.full_btn):
             row.addWidget(w)
-        row.addSpacing(6)
+        row.addSpacing(8)
         row.addWidget(self.profile_btn)
-        row.addSpacing(6)
-        for w in (self.split_btn, self.full_btn, self.settings_btn, self.close_btn):
+        row.addSpacing(4)
+        for w in (self.more_btn, self.close_btn):
             row.addWidget(w)
         self.bar = bar
         outer.addWidget(bar)
         self.loading = QtWidgets.QProgressBar(objectName="loading", textVisible=False)
         self.loading.setRange(0, 100)
-        self.loading.setFixedHeight(3)
+        self.loading.setFixedHeight(2)
         self.loading.hide()
         outer.addWidget(self.loading)
 
         body = QtWidgets.QHBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
-        self.tabs = QtWidgets.QTabWidget()
-        self.tabs.setDocumentMode(True)
-        self.tabs.setMovable(True)
-        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
-        self.tabs.setUsesScrollButtons(True)
-        self.tabs.tabBar().setExpanding(False)
-        self.tabs.currentChanged.connect(lambda _i: (self._sync(), self._save_soon()))
-        self.tabs.tabBar().tabMoved.connect(lambda *_: self._save_soon())
-        self.new_tab_btn = self._button("add", "New tab (Ctrl+T)", lambda: self.new_tab(self.settings.home_page))
-        self.tabs.setCornerWidget(self.new_tab_btn, Qt.Corner.TopRightCorner)
-        body.addWidget(self.tabs, 1)
+        body.addWidget(self.tabs.stack, 1)
         self.panel = self._build_panel()
         self.panel.hide()
         body.addWidget(self.panel)
@@ -508,12 +656,15 @@ class BrowserWindow(QtWidgets.QMainWindow):
         form.setContentsMargins(0, 0, 0, 0)
         form.setSpacing(8)
         form.addWidget(QtWidgets.QLabel("Home page"))
-        self.home_edit = QtWidgets.QLineEdit(self.settings.home_page)
+        self.home_edit = QtWidgets.QLineEdit("" if self.settings.home_page == start_page.START_URL
+                                             else self.settings.home_page)
+        self.home_edit.setPlaceholderText("The start page")
         self.home_edit.editingFinished.connect(self._home_changed)
         form.addWidget(self.home_edit)
         use_this = QtWidgets.QPushButton("Use the page open now")
-        use_this.clicked.connect(lambda: (self.home_edit.setText(self.current().url().toString()),
-                                          self._home_changed()))
+        use_this.clicked.connect(lambda: (self.home_edit.setText(
+            "" if self.current().url().toString().startswith("ic:") else self.current().url().toString()),
+            self._home_changed()))
         form.addWidget(use_this)
         form.addWidget(QtWidgets.QLabel("Search with"))
         self.engine_box = QtWidgets.QComboBox()
@@ -556,7 +707,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         def key(seq, slot):
             QtGui.QShortcut(QtGui.QKeySequence(seq), self, activated=slot)
 
-        key("Ctrl+T", lambda: self.new_tab(self.settings.home_page))
+        key("Ctrl+T", self.new_start_tab)
         key("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))
         key("Ctrl+Tab", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % self.tabs.count()))
         key("Ctrl+Shift+Tab", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() - 1) % self.tabs.count()))
@@ -605,6 +756,17 @@ class BrowserWindow(QtWidgets.QMainWindow):
             self.tabs.setCurrentIndex(index)
         self._save_soon()
         return tab
+
+    def new_start_tab(self) -> Tab:
+        """D101: a new tab opens on the start page (the search box and the tiles), as in Chrome and Edge."""
+        tab = self.new_tab(start_page.START_URL)
+        if self.wall is None:
+            self.address.setFocus()
+        return tab
+
+    def start_html(self) -> str:
+        return start_page.page(start_page.tiles(self.bookmarks.items(), self.history.items()), self.profile_name,
+                               self.theme, focus=self.wall is None)
 
     def close_tab(self, index: int) -> None:
         if index < 0 or index >= self.tabs.count():
@@ -791,11 +953,12 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.settings.save(paths.settings_file())
 
     def _home_changed(self) -> None:
-        url = urls.to_url(self.home_edit.text())
-        if urls.security(url) in ("secure", "insecure"):
+        text = self.home_edit.text().strip()
+        url = start_page.START_URL if not text else urls.to_url(text)
+        if url == start_page.START_URL or urls.security(url) in ("secure", "insecure"):
             self.settings.home_page = url
             self._save_settings()
-        self.home_edit.setText(self.settings.home_page)
+        self.home_edit.setText("" if self.settings.home_page == start_page.START_URL else self.settings.home_page)
 
     def _engine_changed(self, name: str) -> None:
         if name in urls.SEARCH_ENGINES:
@@ -919,9 +1082,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self._page_full = request.toggleOn()
         if self.wall is not None:
             return
+        self.tabrow.setVisible(not self._page_full)
         self.bar.setVisible(not self._page_full)
-        self.tabs.tabBar().setVisible(not self._page_full)
-        self.tabs.cornerWidget(Qt.Corner.TopRightCorner).setVisible(not self._page_full)
         if self._page_full:
             self.hide_panel()
             self._before_page_full = self.layout_name
@@ -932,9 +1094,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
     # -- the wall (D101): the page alone, steered by the hand on the wall ----------------------------------------
 
     def _chrome_shown(self, on: bool) -> None:
+        self.tabrow.setVisible(on)
         self.bar.setVisible(on)
-        self.tabs.tabBar().setVisible(on)
-        self.tabs.cornerWidget(Qt.Corner.TopRightCorner).setVisible(on)
         if not on:
             self.loading.hide()
             self.hide_panel()
@@ -1024,7 +1185,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
             self.navigate(link.unquoted(arg)[:2000])
         elif word == "tab":
             if parts[0] == "new":
-                self.new_tab(self.settings.home_page)
+                self.new_start_tab()
             elif parts[0] == "next":
                 self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % self.tabs.count())
             elif parts[0] == "select":
@@ -1142,10 +1303,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
 
     def _fit_bar(self) -> None:
         compact = self.width() < COMPACT_BELOW
-        for b in (self.home_btn, self.bookmarks_btn, self.history_btn, self.settings_btn):
-            b.setVisible(not compact)
-        self.more_btn.setVisible(compact)
-        self.panel.setFixedWidth(360 if compact else 440)
+        self.home_btn.setVisible(not compact)                # HOME is in MORE too
+        self.panel.setFixedWidth(360 if compact else 420)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

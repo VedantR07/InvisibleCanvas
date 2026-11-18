@@ -44,12 +44,13 @@ def theme_for(config) -> str:
 def run(config, args) -> int:
     from PySide6 import QtCore, QtWidgets
 
-    from .window import BrowserWindow, make_profile
+    from .window import BrowserWindow, make_profile, register_schemes
 
     QtCore.QCoreApplication.setOrganizationName("InvisibleCanvas")
     QtCore.QCoreApplication.setApplicationName("Browser")
     settings = store.BrowserSettings.load(paths.settings_file())
     profile_name = getattr(args, "profile", None) or settings.start_profile
+    register_schemes()                                   # D101: ic://start, before Qt starts
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([sys.argv[0]])
     profile = make_profile(profile_name, app)
     window = BrowserWindow(profile_name, profile, settings, theme=theme_for(config), placement=placement_for(config))

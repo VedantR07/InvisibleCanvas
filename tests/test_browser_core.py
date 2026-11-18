@@ -271,3 +271,43 @@ def test_the_laptop_is_cut_in_two_halves_with_no_gap():
     assert left == (0, 0, 1280, 1528) and right == (1280, 0, 1280, 1528)
     left, right = windows.halves((10, 0, 1365, 700))
     assert left[0] + left[2] == right[0] and left[2] + right[2] == 1365
+
+
+# -- D101: the start page --------------------------------------------------------------------------------------------
+
+def test_the_start_page_tiles_are_bookmarks_then_frequent_sites_then_classroom_ones():
+    from invisible_canvas.browser import start_page
+    bookmarks = [{"title": "Cells - Khan Academy", "url": "https://www.khanacademy.org/science/biology/cells"}]
+    history = [{"title": "x", "url": "https://en.wikipedia.org/wiki/Cell"}, {"title": "x", "url": "https://en.wikipedia.org/wiki/Leaf"},
+               {"title": "y", "url": "https://www.bbc.co.uk/news"}, {"title": "z", "url": "about:blank"}]
+    tiles = start_page.tiles(bookmarks, history)
+    assert tiles[0] == ("Cells - Khan Academy", "https://www.khanacademy.org/science/biology/cells")
+    assert tiles[1] == ("En", "https://en.wikipedia.org/") and tiles[2][1] == "https://www.bbc.co.uk/"
+    hosts = [t[1] for t in tiles]
+    assert "https://www.khanacademy.org/" not in hosts                  # one tile per site: the bookmark kept
+    assert len(tiles) <= start_page.TILES and all(u.startswith("https://") for u in hosts)
+    assert [n for n, _ in start_page.tiles([], [])] == ["Wikipedia", "YouTube", "Khan Academy", "NCERT", "Google"]
+
+
+def test_the_start_page_escapes_what_pages_gave_and_links_only_to_web_addresses():
+    from invisible_canvas.browser import start_page
+    evil = [{"title": '<img src=x onerror="alert(1)">', "url": "https://a.org/?q=\"><script>"},
+            {"title": "js", "url": "javascript:alert(1)"}, {"title": "file", "url": "file:///C:/x"}]
+    html = start_page.page(start_page.tiles(evil, []), paths.PERSONAL)
+    assert "<img src=x" not in html and "&lt;img" in html and "<script>" not in html
+    assert "javascript:" not in html and "file:" not in html
+    assert 'action="ic://go"' in html and "autofocus" in html
+    assert "autofocus" not in start_page.page([], paths.PERSONAL, focus=False)      # on the wall: no keyboard at once
+    assert "erased when Guest closes" in start_page.page([], paths.GUEST)
+    assert "repeat(3, 156px)" in html                    # 6 tiles (one site of a.org + 5): 3 + 3, none alone
+    assert "repeat(5, 156px)" in start_page.page(start_page.tiles([], []), paths.PERSONAL)   # 5: one row
+
+
+def test_the_home_page_is_the_start_page_unless_a_web_page_is_chosen(tmp_path):
+    from invisible_canvas.browser import start_page
+    assert store.BrowserSettings().home_page == start_page.START_URL
+    f = tmp_path / "b.json"
+    store.BrowserSettings(home_page=start_page.START_URL).save(f)
+    assert store.BrowserSettings.load(f).home_page == start_page.START_URL
+    f.write_text(json.dumps({"home_page": "ic://elsewhere"}), encoding="utf-8")
+    assert store.BrowserSettings.load(f).home_page == start_page.START_URL      # anything else of ours: the default

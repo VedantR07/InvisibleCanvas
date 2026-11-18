@@ -221,6 +221,16 @@ def test_the_hand_on_the_wall_clicks_types_scrolls_and_navigates_with_the_token_
     assert r["unwall"] == {"bar": True, "state": False}
 
 
+def test_a_new_tab_is_the_start_page_its_search_opens_and_web_pages_cannot_open_it(server, tmp_path):
+    """D101: the start page (ic://start): a large search box and the tiles; typed there, an address opens."""
+    r = drive("start", server.server_address[1], tmp_path)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    assert r["start"]["url"].startswith("ic://start") and r["start"]["title"] == "New tab" and r["start"]["address"] == ""
+    assert r["start"]["tabs"] == 2 and r["start"]["tile"].split("|")[0] == "Calvin cycle"   # the bookmark first
+    assert r["searched"] == f"{base}/b"                                            # through ic://go: http (local)
+    assert r["from_web"] == f"{base}/a"                                            # a web page stays where it is
+
+
 def test_tabs_back_forward_reload_new_tab_links_and_the_address_bar(server, tmp_path):
     r = drive("nav", server.server_address[1], tmp_path)
     base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -325,6 +335,7 @@ def main(scenario: str, port: int, out: str) -> int:
 
     QtCore.QCoreApplication.setOrganizationName("InvisibleCanvas")
     QtCore.QCoreApplication.setApplicationName("Browser")
+    bw.register_schemes()
     qapp = QtWidgets.QApplication([sys.argv[0]])
     base = f"http://127.0.0.1:{port}"
     result: dict = {}
@@ -573,6 +584,21 @@ def main(scenario: str, port: int, out: str) -> int:
         wait(lambda: win.wall is None and heard().get("wall") is False, 5)
         result["unwall"] = {"bar": win.bar.isVisible(), "state": heard().get("wall")}
         ic.close()
+    elif scenario == "start":                                                   # D101: the start page
+        win.bookmarks.add(f"{base}/c", "Calvin cycle")
+        tab = win.new_start_tab()
+        wait(lambda: finished[id(tab)])
+        result["start"] = {"url": tab.url().toString(), "title": tab.title(), "address": win.address.text(),
+                           "tabs": win.tabs.count(), "tile": js("[...document.querySelectorAll('.tile .name')]"
+                                                                ".map(e => e.textContent).join('|')")}
+        load(action=lambda: js(f"document.querySelector('input[name=q]').value = '127.0.0.1:{port}/b'; "
+                               "document.querySelector('form').submit(); 1"))
+        wait(lambda: tab.url().toString().endswith("/b"), 5)
+        result["searched"] = tab.url().toString()
+        load(f"{base}/a")
+        js("location.href = 'ic://start'; 1")                                   # a web page may not open it
+        wait(lambda: False, 1.0)
+        result["from_web"] = tab.url().toString()
     elif scenario == "switch":
         ic = link.Listener(link.ic_port())
         win.layout_name = "split"                                               # as if on the left half

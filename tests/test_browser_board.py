@@ -264,12 +264,25 @@ def _press_key(w, value, t0):
     return t + 0.05
 
 
-def test_the_wall_keyboard_opens_for_a_text_box_and_types_into_the_page():
+def _tap_page(w, point=(300, 200), start=0.0):
+    """Hold still on the page until it clicks (as the hand does on a text box)."""
+    from invisible_canvas.display import browser_wall as bw
+    t = start
+    while w.clicked_at < start and t < start + bw.CLICK_HOLD_S + 1.0:
+        w.update(t, point, False)
+        t += 0.05
+    return t
+
+
+def test_the_wall_keyboard_opens_when_a_text_box_is_tapped_not_when_a_page_focuses_one():
     w, sent = wall_with()
-    assert w.keyboard is None
-    w.set_state(dict(w.state, editing="text"))                                     # a search box tapped
+    w.set_state(dict(w.state, editing="text"))                                     # a page focused its search box
+    assert w.keyboard is None                                                       # by itself: no keyboard
+    t = _tap_page(w)
+    w.set_state(dict(w.state, editing="text"))                                     # the hand tapped a text box
     assert w.keyboard == "page"
-    t = _press_key(w, "h", 0.0)
+    sent.clear()
+    t = _press_key(w, "h", t + 0.5)
     t = _press_key(w, "shift", t)
     t = _press_key(w, "i", t)
     t = _press_key(w, " ", t)
@@ -280,23 +293,26 @@ def test_the_wall_keyboard_opens_for_a_text_box_and_types_into_the_page():
     assert w.keyboard is None
 
 
-def test_backspace_repeats_while_held_and_hide_keeps_it_closed_until_the_box_is_left():
+def test_backspace_repeats_while_held_and_hide_keeps_it_closed_until_a_box_is_tapped_again():
     from invisible_canvas.display import browser_wall as bw
     w, sent = wall_with(None)
+    t0 = _tap_page(w)
     w.set_state(dict(w.state, editing="text"))
+    sent.clear()
     k = next(k for k in w.keys if k.value == "backspace")
     p = ((k.rect[0] + k.rect[2]) / 2, (k.rect[1] + k.rect[3]) / 2)
-    t = 0.0
-    while t < bw.KEY_DWELL_S + 3 * bw.REPEAT_S + 0.05:
+    t = t0 + 0.5
+    while t < t0 + 0.5 + bw.KEY_DWELL_S + 3 * bw.REPEAT_S + 0.05:
         w.update(t, p, False)
         t += 0.05
     assert sent.count(("key", "backspace")) >= 3
-    _press_key(w, "hide", t + 0.1)
+    t = _press_key(w, "hide", t + 0.1)
     assert w.keyboard is None and w.dismissed
     w.set_state(dict(w.state, editing="text"))                                     # still the same box: closed
     assert w.keyboard is None
-    w.set_state(dict(w.state, editing=""))
-    w.set_state(dict(w.state, editing="text"))                                     # another box: opens again
+    w.update(t + 3.0, None, False)
+    _tap_page(w, (500, 200), t + 3.1)                                              # tapped again: open again
+    w.set_state(dict(w.state, editing="text"))
     assert w.keyboard == "page"
 
 

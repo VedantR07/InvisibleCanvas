@@ -218,9 +218,11 @@ class BrowserBoard:
         return img
 
     def _toast(self, img: np.ndarray, text: str) -> None:
+        from .browser_wall import keyboard_rect
         w, h = self.size
         f = typeset.font(UI_SEMIBOLD, 20)
         tw = int(typeset.width(text, f))
-        x0, y0 = (w - tw) // 2 - 20, h - DOCK_H - 64
+        bottom = keyboard_rect(self.size)[1] - 10 if self.wall.keyboard is not None else h - DOCK_H - 18
+        x0, y0 = (w - tw) // 2 - 20, bottom - 46
         typeset.draw(img, [("rrect", (x0, y0, x0 + tw + 40, y0 + 46), 10, INK, None),
                            ("text", (x0 + 20, y0 + 23), text, f, WHITE, "lm")])

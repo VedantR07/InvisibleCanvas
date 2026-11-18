@@ -14,7 +14,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-from . import paths, urls
+from . import paths, start_page, urls
 
 HISTORY_LIMIT = 5000
 ZOOMS = (80, 90, 100, 110, 125, 150, 175, 200)
@@ -137,7 +137,7 @@ class Session:
 
 @dataclass
 class BrowserSettings:
-    home_page: str = urls.DEFAULT_HOME
+    home_page: str = start_page.START_URL      # D101: the start page (or an http(s) page)
     search_engine: str = urls.DEFAULT_ENGINE
     zoom: int = 100                          # percent: larger reads better on the wall
     start_profile: str = paths.PERSONAL
@@ -150,7 +150,7 @@ class BrowserSettings:
         if not isinstance(raw, dict):
             return s
         home = raw.get("home_page")
-        if isinstance(home, str) and urls.security(home) in ("secure", "insecure"):
+        if isinstance(home, str) and (home == start_page.START_URL or urls.security(home) in ("secure", "insecure")):
             s.home_page = home
         if raw.get("search_engine") in urls.SEARCH_ENGINES:
             s.search_engine = raw["search_engine"]
