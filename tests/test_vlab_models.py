@@ -12,7 +12,7 @@ from invisible_canvas.vlab import catalog, shapes as sh
 from invisible_canvas.vlab.lab import SPEEDS, VIEW, VirtualLab
 
 SIZE = (1280, 720)
-MADE = [m for m in catalog.all_models() if m.make is not None]
+MADE = [m for m in catalog.all_models() if m.make is not None and m.file is None]     # made in code alone
 
 
 # -- the shapes ------------------------------------------------------------------------------------------------------
@@ -229,3 +229,88 @@ def test_a_lamp_s_colour_from_the_animation_reaches_the_renderer(tmp_path):
     lab.frame()
     assert fake.colours["lamp"] == physics.AC_GENERATOR.scene(2.5 / 4).colours["lamp"]
     assert "lamp" in fake.scenes[-1][1]
+
+
+# -- chemistry: PubChem's records, molecules, crystals, DNA -----------------------------------------------------------
+
+WATER_SDF = """962
+  -OEChem-
+
+  3  2  0     0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    0.2774    0.8929    0.2544 H   0  0  0  0  0  0  0  0  0  0  0  0
+    0.6068   -0.2383   -0.7169 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0  0  0  0
+  1  3  1  0  0  0  0
+M  END
+$$$$
+"""
+
+
+def test_pubchem_records_are_read_and_fetched_into_small_files(tmp_path):
+    from invisible_canvas.vlab.subjects import chemistry as ch
+    atoms, bonds = ch.parse_sdf(WATER_SDF)
+    assert [a[0] for a in atoms] == ["O", "H", "H"] and bonds == [(0, 1, 1), (0, 2, 1)]
+    asked = []
+
+    class Reply:
+        def __init__(self, body):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self.body
+
+    def opener(req, timeout):
+        asked.append(req.full_url)
+        return Reply(WATER_SDF.encode())
+
+    made = ch.fetch_molecules(tmp_path, opener=opener, pause_s=0)
+    assert made == [m["id"] for m in ch.MOLECULES] and len(asked) == len(ch.MOLECULES)
+    assert all("pubchem.ncbi.nlm.nih.gov" in u and "record_type=3d" in u for u in asked)   # PubChem only
+    water = next(m for m in ch.MODELS if m.id == "water")
+    assert not water.installed(tmp_path / "elsewhere")                        # not fetched: not offered
+    root = tmp_path / "root"
+    (root / "models" / "vlab" / "molecules").mkdir(parents=True)
+    (root / "models" / "vlab" / "molecules" / "water.json").write_text((tmp_path / "water.json").read_text())
+    assert water.installed(root)
+    parts = water.parts(root)
+    assert set(parts) == {"oxygen", "hydrogen", "bonds"} == {s.id for s in water.structures}
+    o, h = parts["oxygen"][0], parts["hydrogen"][0]
+    assert len(o) * 2 == len(h)                                                # one oxygen, two hydrogens
+    still, moved = water.scene(0.0), water.scene(ch.VIBRATE_S / 4)
+    assert set(moved.geometry) == set(parts)
+    gap0 = np.linalg.norm(still.geometry["hydrogen"][0].mean(0) - still.geometry["oxygen"][0].mean(0))
+    gap1 = np.linalg.norm(moved.geometry["hydrogen"][0].mean(0) - moved.geometry["oxygen"][0].mean(0))
+    assert gap1 > gap0 * 1.05                                                  # the bonds stretched
+
+
+def test_a_double_bond_is_two_tubes_and_atoms_are_spheres_where_asked():
+    from invisible_canvas.vlab.subjects import chemistry as ch
+    pos = np.array([[0, 0, 0], [0.2, 0, 0]], float)
+    assert len(ch.bond_segments(pos, [(0, 1, 1)])) == 1 and len(ch.bond_segments(pos, [(0, 1, 2)])) == 2
+    v, n, f = ch.bonds_mesh(ch.bond_segments(pos, [(0, 1, 1)]))
+    assert v[:, 0].min() == pytest.approx(0, abs=1e-6) and v[:, 0].max() == pytest.approx(0.2, abs=1e-6)
+    v, n, f = ch.atoms_mesh([(0.1, 0, 0), (-0.1, 0, 0)], [0.05, 0.02])
+    assert v[:, 0].max() == pytest.approx(0.15, abs=1e-5) and v[:, 0].min() == pytest.approx(-0.12, abs=1e-5)
+
+
+def test_salt_alternates_its_ions_and_dna_pairs_a_with_t_and_g_with_c():
+    from invisible_canvas.vlab.subjects import chemistry as ch
+    na, cl, lines = ch._salt_layout(1.0)
+    assert len(na) == 14 and len(cl) == 13 and len(lines) == 27
+    nearest = min(np.linalg.norm(np.subtract(a, b)) for a in na for b in na if a != b)
+    assert nearest > min(np.linalg.norm(np.subtract(a, b)) for a in na for b in cl)   # neighbours are the other ion
+    assert all(ch.PAIR[ch.PAIR[b]] == b for b in ch.SEQUENCE)
+    at = sum(b in "AT" for b in ch.SEQUENCE)
+    parts = ch._dna_parts()
+    tube = len(ch._UNIT_TUBE[0])
+    assert len(parts["at_pairs"][0]) == 2 * at * tube and len(parts["gc_pairs"][0]) == 2 * (20 - at) * tube
+    pts, pairs = ch._diamond_points()
+    degree = np.bincount(np.array(pairs).ravel(), minlength=len(pts))
+    assert degree.max() == 4                                                    # each carbon: at most four bonds

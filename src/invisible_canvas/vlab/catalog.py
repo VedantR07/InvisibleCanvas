@@ -56,7 +56,17 @@ class LabModel:
         return None if self.file is None else Path(root) / "models" / "vlab" / self.file
 
     def installed(self, root) -> bool:
-        return self.make is not None or (self.file is not None and self.path(root).is_file())
+        """Made in code: always; made from a downloaded file (the heart, a molecule): once the file is there."""
+        if self.file is not None:
+            return self.path(root).is_file()
+        return self.make is not None
+
+    def parts(self, root) -> dict:
+        """Its parts: made in code (from its file when it has one), or the built file itself."""
+        if self.make is not None:
+            return self.make(self.path(root)) if self.file is not None else self.make()
+        from .renderer import load_parts
+        return load_parts(self.path(root))
 
     def structure(self, sid: str | None) -> Structure | None:
         return next((s for s in self.structures if s.id == sid), None)

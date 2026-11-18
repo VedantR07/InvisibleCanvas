@@ -607,11 +607,11 @@ def default_renderer(root):
     shared = {}
 
     def make(model: catalog.LabModel):
-        from .renderer import Renderer, load_parts
+        from .renderer import Renderer
         if "ctx" not in shared:
             import moderngl
             shared["ctx"] = moderngl.create_standalone_context()
-        parts = load_parts(model.path(root)) if model.file is not None else model.make()
+        parts = model.parts(root)
         order = [s.id for s in model.structures if s.id in parts] + [p for p in parts if
                                                                        model.structure(p) is None]
         r = Renderer({pid: parts[pid] for pid in order}, (VIEW.w, VIEW.h), ctx=shared["ctx"])

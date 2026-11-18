@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import io
+import urllib.error
 import urllib.request
 import zipfile
 from collections import defaultdict
@@ -68,6 +69,10 @@ def fetch(name: str, folder: Path, opener=urllib.request.urlopen, chunk: int = 1
                         if not data:
                             break
                         out.write(data)
+        except urllib.error.HTTPError as e:
+            if e.code == 416 and have:                   # asked for bytes past the end: it is all there
+                return path
+            continue
         except OSError:
             continue
         if total is None:

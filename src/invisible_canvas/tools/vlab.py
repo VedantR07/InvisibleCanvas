@@ -36,20 +36,32 @@ def add_parser(subparsers) -> None:
 
 
 def build(config, args) -> int:
+    """--build-heart: the heart (again); --build-models: every downloaded model not made yet (the heart, the
+    molecules)."""
     from ..vlab import build as heart
     from ..vlab.catalog import HEART
+    from ..vlab.subjects import chemistry
     out = HEART.path(config.root)
     source = out.parent / "source"
-    try:
-        archive = args.zip or heart.fetch(heart.ARCHIVE, source)
-        parts = args.parts or heart.fetch(heart.PARTS, source)
-        made = heart.build_heart(Path(archive), Path(parts), out)
-    except (OSError, ValueError) as e:
-        print(f"virtual-lab: the heart could not be made: {e}")
-        return 1
-    print(f"virtual-lab: {out} ({sum(made.values())} triangles in {len(made)} parts); credit in "
-          f"{out.parent / 'CREDITS.txt'}")
-    return 0
+    code = 0
+    if args.build_heart or not out.is_file():
+        try:
+            archive = args.zip or heart.fetch(heart.ARCHIVE, source)
+            parts = args.parts or heart.fetch(heart.PARTS, source)
+            made = heart.build_heart(Path(archive), Path(parts), out)
+            print(f"virtual-lab: {out} ({sum(made.values())} triangles in {len(made)} parts); credit in "
+                  f"{out.parent / 'CREDITS.txt'}")
+        except (OSError, ValueError) as e:
+            print(f"virtual-lab: the heart could not be made: {e}")
+            code = 1
+    if getattr(args, "build_models", False):
+        try:
+            made = chemistry.fetch_molecules(out.parent / "molecules")
+            print(f"virtual-lab: {len(made)} molecules from PubChem (public domain): {', '.join(made)}")
+        except (OSError, ValueError) as e:
+            print(f"virtual-lab: the molecules could not be fetched (internet?): {e}")
+            code = 1
+    return code
 
 
 def run_in_home(s, hand, clicks: list, lab: VirtualLab, seconds: float = 0) -> str:
