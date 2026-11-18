@@ -556,7 +556,7 @@ def test_the_sheet_and_the_selected_mode_are_drawn():
 
 def test_learn_reads_the_topic_and_shows_the_three_modes_keeping_the_topic(tmp_path, monkeypatch):
     lay = LearningLayout(SIZE)
-    core, deep, practice = (b.centre for b in lay.modes)
+    core, deep, practice = (b.centre for b in lay.modes[:3])         # D97: Web Research is the fourth
     fake = FakeAI()
     monkeypatch.setattr(learn_tool, "LearningAI", lambda cfg, **k: fake)
 
@@ -583,7 +583,8 @@ def test_learn_reads_the_topic_and_shows_the_three_modes_keeping_the_topic(tmp_p
                                    ai_enabled=True)
     report = json.loads(sorted(config.reports_dir.glob("learn-*.json"))[-1].read_text())
     ai = report["ai"]
-    assert code == 0 and ai["topic"] == "SQL" and ai["ready"] == {"core": True, "deep": True, "practice": True}
+    assert code == 0 and ai["topic"] == "SQL" and ai["ready"] == {"core": True, "deep": True, "practice": True,
+                                                                  "research": False}           # D97: not asked
     assert ai["mode_at_end"] == "practice" and ai["deep_sections"] == 2 and fake.calls.count("read") == 1
     store = ProjectStore(learn_tool.projects_dir(config))
     lesson = store.load_lesson(store.projects()[0])

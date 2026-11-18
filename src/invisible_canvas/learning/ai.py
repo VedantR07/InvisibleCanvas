@@ -28,6 +28,7 @@ from ..ai.provider import AIProvider
 from ..canvas.model import Stroke
 from ..canvas.selection import png_bytes, strokes_image
 from ..config import AIConfig
+from . import research as web
 
 INK = (30, 30, 30)              # the strokes as the model reads them: dark on white (the board's chalk is white)
 LEVELS = ("easy", "medium", "hard")
@@ -149,7 +150,24 @@ EVAL_SCHEMA = {"type": "object", "properties": {
     "required": ["verdict", "feedback", "correct_answer", "mistakes", "revise"]}
 
 # D92: with the length limits a text can no longer run on, so the caps only stop a model that never closes its JSON
-MAX_TOKENS = {"read": 250, "core": 800, "outline": 900, "section": 1100, "practice": 2000, "evaluate": 500}
+# D97: Web Research: an explanation of the student's query from the numbered web sources (Wikipedia)
+RESEARCH_TASK = ("Explain this to a student using the numbered web sources above. Take the facts from the sources and "
+                 "put the source's number in square brackets right after each fact taken from it, e.g. [1] or [2][3]; "
+                 "use only the numbers 1 to {n}, never any other, and never name a source or a link that is not in "
+                 "the list. You may add a little general knowledge to connect the ideas, without a number (it is the "
+                 "AI's own knowledge, not the sources'). The excerpts are short extracts of articles, not the whole "
+                 "articles: do not claim more than they say. `title`: the topic in a few words. `summary`: 2-4 clear "
+                 "sentences. `points`: 3-6 key points, one sentence each. `disagreement`: one sentence naming the "
+                 "numbers when the sources disagree or contradict each other, else empty.")
+RESEARCH_NONE = ("No web sources could be used. Explain it to a student from your general knowledge, in simple "
+                 "language, with no source numbers. `title`: the topic in a few words. `summary`: 2-4 clear sentences. "
+                 "`points`: 3-6 key points, one sentence each. `disagreement`: empty.")
+RESEARCH_SCHEMA = {"type": "object", "properties": {
+    "title": _s(80), "summary": _s(700), "points": _list(_s(260), 6), "disagreement": _s(300)},
+    "required": ["title", "summary", "points", "disagreement"]}
+
+MAX_TOKENS = {"read": 250, "core": 800, "outline": 900, "section": 1100, "practice": 2000, "evaluate": 500,
+              "research": 900}
 TEMPERATURE = {"practice": 0.5}                 # a new set is a different set; everything else deterministic
 SALVAGE = {"section": "blocks", "practice": "questions", "outline": "sections"}   # what a cut-off answer keeps (`salvage`)
 STOP_WORDS = {"the", "and", "for", "what", "are", "how", "why", "does", "with", "its", "from", "into", "about", "this",
@@ -222,7 +240,8 @@ def board_png(strokes) -> bytes | None:
 OLLAMA_OPTIONS = {"num_ctx": 8192, "repeat_penalty": 1.15}     # a section ran on, repeating itself (D89)
 # D93: how long a cloud AI (Gemini, Groq: D94) may take per request before the next one answers instead (live 2026-11-18: reading 4.5 s,
 # core 2.1 s when it answered; a hanging model ended only at the deadline)
-CLOUD_TIMEOUT_S = {"read": 15.0, "core": 20.0, "outline": 20.0, "section": 25.0, "practice": 30.0, "evaluate": 15.0}
+CLOUD_TIMEOUT_S = {"read": 15.0, "core": 20.0, "outline": 20.0, "section": 25.0, "practice": 30.0, "evaluate": 15.0,
+                   "research": 25.0}
 
 
 # D94: Groq's gpt-oss writes "Light‑Dependent" (a non-breaking hyphen) and narrow no-break spaces, which the board's
@@ -331,8 +350,12 @@ class LearningAI:
     run them in the learning worker's thread (`learning/worker.py`). `provider`: an `ai.provider.AIProvider` (one per
     app); `opener`: a test's stand-in for Ollama, which then is the only AI asked."""
 
-    def __init__(self, cfg: AIConfig, opener=None, provider=None, root=None):
+    def __init__(self, cfg: AIConfig, opener=None, provider=None, root=None, sources=None):
         self.cfg = cfg
+        if sources is None:                              # D97: Wikipedia; a contact for its User-Agent if one is set
+            contact = EnvSettings(root if root is not None else ".").get("RESEARCH_CONTACT", "")
+            sources = (web.WikipediaSource(contact=contact),)
+        self.sources = tuple(sources)
         if provider is None:
             env = EnvSettings(root if root is not None else ".", environ={"AI_PROVIDER": "ollama"}) \
                 if opener is not None else None
@@ -430,6 +453,31 @@ class LearningAI:
             if not r["questions"]:
                 return {"ok": False, "error": "The AI wrote no usable question: try again.",
                         "latency_s": r["latency_s"]}
+        return r
+
+    def research(self, query: str) -> dict:
+        """D97: the web sources for `query` (Wikipedia), then the explanation from them with numbered citations; with
+        none (not found, no internet) an explanation from the AI's general knowledge, said so. `research`: what was
+        searched and found (never fails); `answer`: {title, summary, points, disagreement, cited}."""
+        found = web.research(query, self.sources)
+        sources = found["sources"]
+        if sources:
+            user = (f"The student's question: {found['query']}\nWeb sources (excerpts from {self.sources[0].name}, "
+                    f"numbered):\n{web.sources_text(sources)}\nTask: {RESEARCH_TASK.format(n=len(sources))}")
+        else:
+            user = f"The student's question: {found['query']}\nTask: {RESEARCH_NONE}"
+        r = self._ask("research", BASE, user, RESEARCH_SCHEMA)
+        r["research"] = found
+        if r["ok"]:
+            d, n = r.pop("data"), len(sources)
+            summary = web.clean_citations(plain(d.get("summary", "")), n)
+            points = [web.clean_citations(p, n) for p in _texts(d.get("points"), 6)]
+            disagreement = web.clean_citations(plain(d.get("disagreement", "")), n) if n else ""
+            if not summary and not points:
+                return {"ok": False, "error": "The AI wrote no explanation: try again.", "research": found,
+                        "latency_s": r["latency_s"]}
+            r["answer"] = {"title": plain(d.get("title", "")) or found["query"], "summary": summary, "points": points,
+                           "disagreement": disagreement, "cited": web.cited([summary, disagreement, *points], n)}
         return r
 
     def evaluate(self, topic: str, question: dict, answer: str) -> dict:

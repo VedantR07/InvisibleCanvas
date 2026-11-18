@@ -108,6 +108,19 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
+## Web Research in AI Learning (D97)
+
+The fourth option at the bottom of AI Learning, beside AI Core Concepts, Deep Learning and Practice. Press **Web
+Research** and type what to research on the laptop (it starts with the board's topic: Enter searches it, Esc
+cancels). Wikipedia is searched (its official API: free, no key; only the typed words are sent) and the AI (Gemini,
+then Groq, then the local AI) explains it from up to three articles, with the facts numbered [1], [2], [3] after
+the article they come from; the rest is the AI's general knowledge, and the panel says so. Under the explanation: the
+sources (hold one to open it in the laptop's browser), **Search the web** (the same words in the laptop's browser)
+and **New search**. A number that is not one of the sources found is removed: no reference is ever invented. Without
+internet the panel says "Web Research unavailable – using local AI." and the local AI explains from its own
+knowledge. The research is saved with the board. Optional: `RESEARCH_CONTACT` in `.env` (a web page or an email
+address) is added to the requests' User-Agent, as Wikimedia asks of apps; left empty, nothing personal is sent.
+
 ## Settings (D96)
 
 The third app on the home screen (a gear; key **3** on the laptop). Point at a choice and hold, click it, or use the

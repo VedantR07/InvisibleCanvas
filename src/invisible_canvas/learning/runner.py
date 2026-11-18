@@ -44,6 +44,8 @@ class LessonRunner:
             return "core" in self.pending
         if mode == "deep":
             return any(p == "outline" or p.startswith("section:") for p in self.pending)
+        if mode == "research":
+            return "research" in self.pending
         return "practice" in self.pending or "evaluate" in self.pending
 
     def _submit(self, name: str, fn, *args, priority: int = 0) -> None:
@@ -89,6 +91,17 @@ class LessonRunner:
             lesson.changed()
             self._submit("practice", self.ai.practice, lesson.topic, level,
                          list(lesson.asked) + [q["question"] for q in lesson.questions])
+
+    def research(self, query: str) -> bool:
+        """D97: Web Research on `query` (typed on the laptop), in the worker: the sources, then the explanation."""
+        query = " ".join(str(query).split())[:120]
+        if not query or "research" in self.pending:
+            return False
+        self.lesson.research = {"query": query, "status": "searching", "sources": [], "answer": None, "error": ""}
+        self.lesson.errors.pop("research", None)
+        self.lesson.changed()
+        self._submit("research", self.ai.research, query)
+        return True
 
     def evaluate(self, text: str) -> None:
         q = self.lesson.question
@@ -147,13 +160,21 @@ class LessonRunner:
         event = self._apply_answer(name, kind, r)
         if r.get("ok") and r.get("provider"):           # D93: who wrote it (and why not Gemini)
             mode = {"read": "read", "core": "core", "outline": "deep", "section": "deep", "practice": "practice",
-                    "evaluate": "practice"}[kind]
+                    "evaluate": "practice", "research": "research"}[kind]
             self.lesson.by[mode] = {"provider": r["provider"], "fallback": r.get("fallback", ""),
                                     "skipped": r.get("skipped", [])}
         return event
 
     def _apply_answer(self, name: str, kind: str, r: dict) -> str | None:
         lesson = self.lesson
+        if kind == "research":                       # D97: the sources are kept even when the AI failed
+            found = r.get("research") or {}
+            lesson.research = {"query": found.get("query", ""), "status": found.get("status", "unavailable"),
+                               "sources": list(found.get("sources") or []), "answer": r.get("answer") if r.get("ok")
+                               else None, "error": "" if r.get("ok") else r.get("error", "The AI request failed."),
+                               "search_error": found.get("error", "")}
+            lesson.changed()
+            return None
         if kind == "read":
             if not r.get("ok"):
                 self.notices.append(r.get("error", "The board could not be read."))
