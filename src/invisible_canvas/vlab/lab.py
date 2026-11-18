@@ -235,7 +235,7 @@ class VirtualLab:
                 self.renderer.release()
             self.renderer = renderer
         self.model, self.screen = model, "model"
-        self.selected, self.hovered, self.inside = None, None, False
+        self.selected, self.hovered, self.inside = None, None, bool(model.inside_at_start and model.see_inside)
         self.playing, self.speed, self.anim_t, self._last_t = True, 1.0, 0.0, None
         self.renderer.home = model.view
         self.renderer.reset()

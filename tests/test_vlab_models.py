@@ -314,3 +314,59 @@ def test_salt_alternates_its_ions_and_dna_pairs_a_with_t_and_g_with_c():
     pts, pairs = ch._diamond_points()
     degree = np.bincount(np.array(pairs).ravel(), minlength=len(pts))
     assert degree.max() == 4                                                    # each carbon: at most four bonds
+
+
+# -- maths and engineering ---------------------------------------------------------------------------------------------
+
+def test_the_cube_net_folds_into_a_closed_cube():
+    from invisible_canvas.vlab.subjects import maths as m
+    parts, scene = m._cube_parts(), m.CUBE.scene(m.NET_S / 2)                  # half a cycle: folded
+    s, y = m.CUBE_S, m.CUBE_Y
+    corners = []
+    for pid, (v, n, f) in parts.items():
+        pose = np.asarray(scene.poses.get(pid, np.eye(4)))
+        corners.append(v @ pose[:3, :3].T + pose[:3, 3])
+    allv = np.vstack(corners)
+    assert np.allclose(allv.min(axis=0), (-s / 2, y, -s / 2), atol=1e-5)
+    assert np.allclose(allv.max(axis=0), (s / 2, y + s, s / 2), atol=1e-5)      # a cube of side s, closed
+    flat = m.CUBE.scene(0.0)
+    assert all(np.allclose(np.asarray(p), np.eye(4), atol=1e-6) for p in flat.poses.values())   # t = 0: the net
+
+
+def test_the_cylinder_unrolls_to_a_rectangle_2_pi_r_wide_and_the_cone_to_a_sector_of_radius_l():
+    from invisible_canvas.vlab.subjects import maths as m
+    v, _, _ = m._cylinder_sheet(1.0)
+    assert v[:, 0].max() - v[:, 0].min() == pytest.approx(2 * math.pi * m.CYL_R, rel=1e-3)
+    assert np.allclose(v[:, 2], 0, atol=1e-6)                                    # flat
+    v, _, _ = m._cylinder_sheet(0.0)
+    centre = np.array([0.0, 0.0, -m.CYL_R])
+    assert np.allclose(np.hypot(v[:, 0] - centre[0], v[:, 2] - centre[2]), m.CYL_R, atol=1e-6)   # a circle
+    v, _, _ = m._cone_sheet(1.0)
+    dist = np.linalg.norm(v - np.array(m.CONE_APEX), axis=1)
+    assert dist.max() == pytest.approx(m.CONE_L, rel=1e-4) and np.allclose(v[:, 2], m.CONE_APEX[2], atol=1e-6)
+    R, d = m._cone_frame(0.0)
+    assert (R, d) == (pytest.approx(m.CONE_R), pytest.approx(m.CONE_H))         # closed: the cone itself
+
+
+def test_the_engine_s_piston_valves_and_spark_follow_the_four_strokes():
+    from invisible_canvas.vlab.subjects import maths as m
+    top, bottom = m._piston_pin(0.0)[1], m._piston_pin(math.pi)[1]
+    assert top - bottom == pytest.approx(2 * m.CRANK_R)                          # the stroke: twice the crank
+    turn = m.TURN_S
+    at = lambda t: m.ENGINE.scene(t)                                              # noqa: E731
+    assert at(turn * 0.25).caption.startswith("1 Intake") and at(turn * 0.75).caption.startswith("2 Compression")
+    assert at(turn * 1.25).caption.startswith("3 Power") and at(turn * 1.75).caption.startswith("4 Exhaust")
+    lift = lambda s, valve: np.asarray(s.poses[valve])[1, 3]                     # noqa: E731
+    assert lift(at(turn * 0.25), "intake_valve") < -0.02 and lift(at(turn * 0.25), "exhaust_valve") == 0
+    assert lift(at(turn * 1.75), "exhaust_valve") < -0.02 and lift(at(turn * 0.75), "intake_valve") == 0
+    assert "spark_plug" in at(turn * 1.02).emissive and "spark_plug" not in at(turn * 1.5).emissive
+    assert at(turn * 1.02).colours["gas"][0] > 240                              # burning: orange
+
+
+def test_the_gears_turn_at_their_ratio_and_meshing_gears_turn_opposite_ways():
+    from invisible_canvas.vlab.subjects import maths as m
+    scene = m.GEAR_TRAIN.scene(m.GEAR_TURN_S / 4)                               # the driver: a quarter turn
+    angle = lambda g: math.atan2(np.asarray(scene.poses[g])[1, 0], np.asarray(scene.poses[g])[0, 0])   # noqa: E731
+    assert angle("driver") == pytest.approx(math.pi / 2, abs=1e-6)
+    assert angle("driven") == pytest.approx(-math.pi / 4 + math.pi / 24, abs=1e-6)   # half as far, the other way
+    assert angle("third") == pytest.approx(math.pi / 2, abs=1e-6)                 # as the driver

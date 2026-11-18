@@ -51,6 +51,7 @@ class LabModel:
     see_inside: tuple = ()                             # the parts SEE INSIDE makes see-through
     view: tuple = (0.0, 0.0, 1.0)                      # the first view: yaw, pitch (radians), zoom
     still: Callable | None = None                      # the scene while there is no animation (the Sun glowing)
+    inside_at_start: bool = False                      # SEE INSIDE on when it opens (the engine's cylinder)
 
     def path(self, root) -> Path | None:
         return None if self.file is None else Path(root) / "models" / "vlab" / self.file
