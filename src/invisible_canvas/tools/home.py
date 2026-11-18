@@ -150,6 +150,7 @@ class HandCursor:
         self.seq = 0
         self.frame = None                                # the last camera frame (the laptop's view)
         self.landmarks = None
+        self.shape = None                                # D101: the hand's shape (a V scrolls the browser)
 
     def read(self):
         frame = self.s.camera.wait_frame(self.seq, 0.1)
@@ -158,7 +159,7 @@ class HandCursor:
         self.seq, self.frame = frame.seq, frame
         obs = self.tracker.process(frame.image, frame.timestamp)
         self.landmarks = None if obs is None else obs.landmarks
-        _, hand = self.points(frame.timestamp, obs)
+        self.shape, hand = self.points(frame.timestamp, obs)
         light = None if self.light is None else self.light.update(frame.timestamp,
                                                                   projector_landmarks(self.mapper, obs))
         return (None if hand is None else hand.pointer), light
@@ -278,7 +279,7 @@ def run(config: Config, args) -> int:
             progress = 0.0 if held_since is None else (now - held_since) / toolbar.DWELL_S
             weather = None if feed is None else feed.latest
             if showing:
-                s.projector.show(board.frame(now, cursor, light))
+                s.projector.show(board.frame(now, cursor, light, shape=None if hand is None else hand.shape))
             else:
                 s.projector.show(home.frame(datetime.now(), weather, status.states, cursor, progress, light,
                                             message if now < message_until else "", app=held_app or 0))

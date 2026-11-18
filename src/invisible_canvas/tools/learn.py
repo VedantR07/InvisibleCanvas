@@ -411,7 +411,7 @@ def run(config: Config, args, prepared=None) -> int:
             if warning is not None:
                 img = with_message(img, warning)
             if showing:                                 # D99, D100: the browser's live picture instead
-                img = s.browser.frame(time.perf_counter(), pointer, lit)
+                img = s.browser.frame(time.perf_counter(), pointer, lit, shape=shape)   # D101: by hand
             s.projector.show(img)
             key = cv2.pollKey()
             typed_key = 0 < key < 256 and controller.type_key(key)     # D89: an answer being typed takes the keys

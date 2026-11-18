@@ -192,10 +192,11 @@ def open_session(config: Config, args, *, allow_mode_mismatch: bool = False):
         print(f"projector window: {'OK' if projector.geometry_ok else 'NOT VERIFIED'}: {projector.geometry_report}")
         operator = OperatorWindow(info.size, primary_display())
         operator.open()
-        browser = BrowserBoard(canvas_size)
+        inbox = link.Mailbox(link.Listener(link.ic_port()))       # D100, D101: what the browser says
+        browser = BrowserBoard(canvas_size, inbox=inbox)
         operator.board_source = projector                # D100: the split screen's mirror of the wall
         split = SplitScreen(operator, None if windowed else display, lambda: list_displays(with_modes=False),
-                            listener=link.Listener(link.ic_port()))
+                            inbox=inbox)
         try:
             yield Session(config, display, canvas_size, projector, camera, info, operator, browser, split)
         finally:

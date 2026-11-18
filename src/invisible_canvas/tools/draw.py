@@ -529,7 +529,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
             if warning is not None:                        # D58: the setup moved and is not recalibrated (yet)
                 img = with_message(img, warning)
             if showing:                                    # D99, D100: the browser's live picture instead
-                img = s.browser.frame(time.perf_counter(), pointer, lit)
+                img = s.browser.frame(time.perf_counter(), pointer, lit, shape=shape)   # D101: by hand
             tr = time.perf_counter()
             s.projector.show(img)
             keys = [cv2.pollKey()]                         # D61: kept (a question is typed key by key)

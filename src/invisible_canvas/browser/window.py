@@ -19,12 +19,15 @@ Invisible Canvas's look (D95 white and ink blue; D96 dark when Settings says so)
 
 from __future__ import annotations
 
+import json
+import time
 from pathlib import Path
 
 from PySide6 import QtCore, QtGui, QtWidgets
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtWebEngineCore import (QWebEngineDownloadRequest, QWebEnginePage, QWebEnginePermission,
-                                     QWebEngineProfile, QWebEngineProfileBuilder, QWebEngineSettings)
+                                     QWebEngineProfile, QWebEngineProfileBuilder, QWebEngineScript,
+                                     QWebEngineSettings)
 from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from .. import style
@@ -53,6 +56,45 @@ PERMISSION_NAMES = {
 }
 COMPACT_BELOW = 1100              # logical px: narrower (the split's half: 853), the bar folds BOOKMARKS, HISTORY,
                                   # SETTINGS and HOME into MORE, so the address bar keeps its room (live 2026-11-18)
+WALL_POLL_MS = 250                 # D101: on the wall, how often the page is asked whether a text box is typed in
+STATE_EVERY_S = 2.0                # ... and the state sent again even when nothing changed
+TEXT_MAX = 500                     # characters typed in one message
+KEYS = {                           # D101: the wall keyboard's keys that are not text
+    "enter": (Qt.Key.Key_Return, "\r"), "backspace": (Qt.Key.Key_Backspace, ""), "tab": (Qt.Key.Key_Tab, "\t"),
+    "escape": (Qt.Key.Key_Escape, ""), "left": (Qt.Key.Key_Left, ""), "right": (Qt.Key.Key_Right, ""),
+    "up": (Qt.Key.Key_Up, ""), "down": (Qt.Key.Key_Down, ""), "delete": (Qt.Key.Key_Delete, ""),
+    "home": (Qt.Key.Key_Home, ""), "end": (Qt.Key.Key_End, ""),
+}
+# D101: what is typed in now (the page's own focus, through open shadow roots): '' | 'text' | 'password'
+EDITING_JS = """(function () {
+  var e = document.activeElement;
+  while (e && e.shadowRoot && e.shadowRoot.activeElement) { e = e.shadowRoot.activeElement; }
+  if (!e) { return ''; }
+  var t = (e.tagName || '').toLowerCase();
+  if (e.isContentEditable || t === 'textarea') { return 'text'; }
+  if (t === 'input') {
+    var ty = (e.type || 'text').toLowerCase();
+    if (ty === 'password') { return 'password'; }
+    return ['text', 'search', 'email', 'url', 'tel', 'number', ''].indexOf(ty) >= 0 ? 'text' : '';
+  }
+  return '';
+})()"""
+# D101: the content under the hand moved by dy CSS px (the nearest scrollable box, else the page), at once
+SCROLL_JS = """(function (x, y, dy) {
+  var el = document.elementFromPoint(x, y);
+  while (el && el !== document.body && el !== document.documentElement) {
+    var s = getComputedStyle(el);
+    if (/(auto|scroll|overlay)/.test(s.overflowY) && el.scrollHeight > el.clientHeight + 1) {
+      var b = el.scrollTop;
+      el.scrollBy({top: dy, behavior: 'instant'});
+      if (el.scrollTop !== b) { return 'box'; }
+    }
+    el = el.parentElement;
+  }
+  var before = window.scrollY;
+  window.scrollBy({top: dy, behavior: 'instant'});
+  return window.scrollY !== before ? 'page' : 'none';
+})(%f, %f, %f)"""
 SESSION_SAVE_MS = 1200             # the open tabs saved this long after a change (Personal)
 LINK_POLL_MS = 150
 TOAST_MS = 4500
@@ -271,6 +313,10 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self._start = starter
         self._page_full = False
         self._closing = False
+        self.wall: tuple[int, int] | None = None        # D101: on the wall: the page alone, this size
+        self._before_wall = "full"
+        self._editing = ""
+        self._state_sent, self._state_at = "", 0.0
         self._switching = False                          # closing for the other profile: the split stays
         self.setWindowTitle(launcher.APP_TITLE)
         self.setStyleSheet(stylesheet(theme))
@@ -279,7 +325,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self._build()
         self.profile.downloadRequested.connect(self._download)
         self._save_timer = QTimer(self, singleShot=True, interval=SESSION_SAVE_MS, timeout=self.save_session)
-        self.listener = link.Listener(link.browser_port()) if listen else None
+        self.listener = link.Listener(link.browser_port(), token=link.new_token()) if listen else None
+        self._wall_timer = QTimer(self, interval=WALL_POLL_MS, timeout=self._wall_tick)
         if self.listener is not None:
             self._link_timer = QTimer(self, interval=LINK_POLL_MS, timeout=self._poll_link)
             self._link_timer.start()
@@ -844,8 +891,15 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.set_layout("window" if self.layout_name == "full" else "full")
 
     def _poll_link(self) -> None:
-        for word in self.listener.poll():
-            if word == "split" and self.layout_name != "split":
+        for message in self.listener.poll():
+            word = message.word
+            if word in link.STEER:
+                if message.authed:                      # D101: only with this program's token
+                    try:
+                        self.steer(word, message.arg)
+                    except (ValueError, IndexError, KeyError):
+                        pass
+            elif word == "split" and self.layout_name != "split" and self.wall is None:
                 self.set_layout("split", tell=False)
             elif word == "full" and self.layout_name == "split":
                 self.set_layout("full", tell=False)
@@ -859,9 +913,12 @@ class BrowserWindow(QtWidgets.QMainWindow):
                 self.activateWindow()
 
     def _page_full_screen(self, request) -> None:
-        """A page's own full screen (a video): the page alone on the laptop's screen until it is left."""
+        """A page's own full screen (a video): the page alone on the laptop's screen until it is left. D101: on the
+        wall the page is alone already: the video fills it, the window stays."""
         request.accept()
         self._page_full = request.toggleOn()
+        if self.wall is not None:
+            return
         self.bar.setVisible(not self._page_full)
         self.tabs.tabBar().setVisible(not self._page_full)
         self.tabs.cornerWidget(Qt.Corner.TopRightCorner).setVisible(not self._page_full)
@@ -871,6 +928,160 @@ class BrowserWindow(QtWidgets.QMainWindow):
             self.showFullScreen()
         else:
             self.set_layout(getattr(self, "_before_page_full", "full"), tell=False)
+
+    # -- the wall (D101): the page alone, steered by the hand on the wall ----------------------------------------
+
+    def _chrome_shown(self, on: bool) -> None:
+        self.bar.setVisible(on)
+        self.tabs.tabBar().setVisible(on)
+        self.tabs.cornerWidget(Qt.Corner.TopRightCorner).setVisible(on)
+        if not on:
+            self.loading.hide()
+            self.hide_panel()
+            self.toast_label.hide()
+
+    def set_wall(self, w: int, h: int) -> None:
+        """The page alone, `w` x `h` px (the wall's page area: one page px to one projector px), at the laptop's top
+        left; the bar and the tabs are on the wall instead (Invisible Canvas draws them). A split screen ends."""
+        w, h = max(320, min(int(w), 2560)), max(200, min(int(h), 1600))
+        if self.wall is None:
+            self._before_wall = "full" if self.layout_name == "split" else self.layout_name
+            if self.layout_name == "split":
+                link.send(link.ic_port(), "unsplit")
+                self.layout_name = "full"
+                self._sync_layout()
+        self.wall = (w, h)
+        self._chrome_shown(False)
+        if self.isFullScreen() or self.isMaximized():
+            self.showNormal()
+        if not self.isVisible():
+            self._onto_laptop()
+            self.show()
+        geo = self.placement.screen().availableGeometry()
+        self.resize(w, h)
+        self.move(geo.topLeft())
+        self._wall_timer.start()
+        self._send_state(force=True)
+
+    def unwall(self) -> None:
+        if self.wall is None:
+            return
+        self.wall = None
+        self._wall_timer.stop()
+        self._editing = ""
+        self._chrome_shown(True)
+        self.set_layout(self._before_wall or "full", tell=False)
+        self._send_state(force=True)
+
+    def _page_widget(self) -> QtWidgets.QWidget:
+        view = self.current()
+        return view.focusProxy() or view
+
+    def _point(self, fx: float, fy: float) -> QPointF:
+        w = self._page_widget()
+        return QPointF(max(0.0, min(1.0, fx)) * w.width(), max(0.0, min(1.0, fy)) * w.height())
+
+    def _mouse(self, kind, point: QPointF, button=Qt.MouseButton.NoButton, buttons=Qt.MouseButton.NoButton) -> None:
+        target = self._page_widget()
+        where = QPointF(target.mapToGlobal(QPoint(int(point.x()), int(point.y()))))
+        QtCore.QCoreApplication.sendEvent(target, QtGui.QMouseEvent(kind, point, where, button, buttons,
+                                                                   Qt.KeyboardModifier.NoModifier))
+
+    def _key(self, key, text: str = "") -> None:
+        target = self._page_widget()
+        for kind in (QtCore.QEvent.Type.KeyPress, QtCore.QEvent.Type.KeyRelease):
+            QtCore.QCoreApplication.sendEvent(target, QtGui.QKeyEvent(kind, key, Qt.KeyboardModifier.NoModifier,
+                                                                      text))
+
+    def steer(self, word: str, arg: str) -> None:
+        """A word from Invisible Canvas (with this program's token): the hand on the wall, as mouse, wheel and keys
+        on the page (Qt events into the page itself: the laptop's own mouse pointer is never moved)."""
+        parts = arg.split()
+        T, B = QtCore.QEvent.Type, Qt.MouseButton
+        if word == "wall":
+            self.set_wall(int(parts[0]), int(parts[1]))
+        elif word == "unwall":
+            self.unwall()
+        elif word in ("hover", "click"):
+            point = self._point(float(parts[0]), float(parts[1]))
+            self._mouse(T.MouseMove, point)
+            if word == "click":
+                self.current().setFocus()
+                self._mouse(T.MouseButtonPress, point, B.LeftButton, B.LeftButton)
+                self._mouse(T.MouseButtonRelease, point, B.LeftButton, B.NoButton)
+        elif word == "scroll":
+            self._scroll(float(parts[0]), float(parts[1]), float(parts[2]))
+        elif word == "text":
+            for ch in link.unquoted(arg)[:TEXT_MAX]:
+                if ch.isprintable():
+                    self._key(0, ch)
+        elif word == "key":
+            self._key(*KEYS[arg])
+        elif word == "nav":
+            {"back": lambda: self.go(-1), "forward": lambda: self.go(1), "reload": self.current().reload,
+             "stop": self.current().stop, "home": self.go_home}[arg]()
+        elif word == "go":
+            self.navigate(link.unquoted(arg)[:2000])
+        elif word == "tab":
+            if parts[0] == "new":
+                self.new_tab(self.settings.home_page)
+            elif parts[0] == "next":
+                self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % self.tabs.count())
+            elif parts[0] == "select":
+                self.tabs.setCurrentIndex(max(0, min(int(parts[1]), self.tabs.count() - 1)))
+            elif parts[0] == "close":
+                self.close_tab(int(parts[1]))
+        elif word == "zoom":
+            if arg == "reset":
+                self.current().page().setZoomFactor(self.settings.zoom / 100)
+            else:
+                self._zoom_by(0.1 if arg == "in" else -0.1)
+        self._send_state()
+
+    def _scroll(self, fx: float, fy: float, dy: float) -> None:
+        page = self.current().page()
+        point, zoom = self._point(fx, fy), page.zoomFactor() or 1.0
+        code = SCROLL_JS % (point.x() / zoom, point.y() / zoom, dy / zoom)
+        page.runJavaScript(code, QWebEngineScript.ScriptWorldId.ApplicationWorld,
+                           lambda how: self._scrolled(how, point, dy))
+
+    def _scrolled(self, how, point: QPointF, dy: float) -> None:
+        """Nothing scrolled by the page itself (a frame of another site under the hand): a wheel turn there."""
+        if how != "none":
+            return
+        target = self._page_widget()
+        step = QPoint(0, int(round(-dy)))
+        QtCore.QCoreApplication.sendEvent(target, QtGui.QWheelEvent(
+            point, QPointF(target.mapToGlobal(point.toPoint())), step, step, Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False))
+
+    def _wall_tick(self) -> None:
+        self.current().page().runJavaScript(EDITING_JS, QWebEngineScript.ScriptWorldId.ApplicationWorld,
+                                            self._edited)
+
+    def _edited(self, kind) -> None:
+        self._editing = kind if kind in ("text", "password") else ""
+        self._send_state()
+
+    def wall_state(self) -> dict:
+        tab = self.current()
+        history = tab.page().history()
+        url = tab.url().toString()
+        return {"wall": self.wall is not None, "url": url, "title": (tab.title() or urls.host_of(url))[:120],
+                "back": history.canGoBack(), "forward": history.canGoForward(),
+                "loading": bool(tab.property("loading")), "editing": self._editing,
+                "tabs": [(v.title() or urls.host_of(v.url().toString()) or "New tab")[:40] for v in self.views()][:20],
+                "active": self.tabs.currentIndex(), "zoom": int(round(tab.page().zoomFactor() * 100)),
+                "profile": self.profile_name}
+
+    def _send_state(self, force: bool = False) -> None:
+        if self.listener is None:
+            return
+        data = json.dumps(self.wall_state(), separators=(",", ":"), ensure_ascii=False)
+        now = time.monotonic()
+        if force or data != self._state_sent or now - self._state_at >= STATE_EVERY_S:
+            self._state_sent, self._state_at = data, now
+            link.send(link.ic_port(), "state", data)
 
     # -- downloads -----------------------------------------------------------------------------------------------
 
@@ -948,6 +1159,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.save_session()
         if self.layout_name == "split" and not self._switching:
             link.send(link.ic_port(), "unsplit")
+        self._wall_timer.stop()
         if self.listener is not None:
             self._link_timer.stop()
             self.listener.close()

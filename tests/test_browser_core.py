@@ -150,12 +150,69 @@ def test_words_go_between_the_programs_on_this_laptop_only():
             got += listener.poll()
             if len(got) >= 2:
                 break
-        assert got == ["split", "full"]
+        assert [m.word for m in got] == ["split", "full"] and not any(m.authed for m in got)
         assert listener.poll() == []
     finally:
         listener.close()
     with pytest.raises(ValueError):
         link.send(port, "run")
+
+
+def test_only_the_browser_s_own_token_steers_the_page():
+    token = link.new_token()
+    assert link.read_token() == token and len(token) == 32
+    port = _free_port()
+    listener = link.Listener(port, token=token)
+    try:
+        link.send(port, "click", "0.5 0.25", token=token)               # Invisible Canvas, with the token
+        link.send(port, "click", "0.1 0.1")                             # no token: still a message, not authed
+        link.send(port, "click", "0.2 0.2", token="0" * 32)             # a wrong token: dropped
+        got = []
+        for _ in range(50):
+            got += listener.poll()
+            if len(got) >= 2:
+                break
+        assert [(m.word, m.arg, m.authed) for m in got] == [("click", "0.5 0.25", True), ("click", "0.1 0.1", False)]
+    finally:
+        listener.close()
+    assert link.decode(b"state {\"url\": \"a b\"}") == link.Message("state", '{"url": "a b"}', False)
+    assert link.decode(b"format c:") is None
+    with pytest.raises(ValueError):
+        link.encode("text", "x" * (link.MAX_BYTES + 1))
+    assert link.unquoted(link.quoted("photo synthesis & co/é")) == "photo synthesis & co/é"
+
+
+def test_invisible_canvas_sends_steering_with_the_token_it_reads_again_when_it_changes():
+    sent = []
+    remote = link.Remote(port=lambda: 1, sender=lambda port, word, arg="", token=None: sent.append((word, arg, token))
+                         or True)
+    assert remote.send("click", "0.5 0.5") is False and sent == []           # no browser yet: no token, nothing sent
+    first = link.new_token()
+    assert remote.send("click", "0.5 0.5") and sent[-1] == ("click", "0.5 0.5", first)
+    assert remote.send("split") and sent[-1] == ("split", "", None)          # layout words need none
+    import os
+    import time as _t
+    second = link.new_token()                                                # a new browser program
+    os.utime(link.token_path(), ns=(_t.time_ns() + 10**9, _t.time_ns() + 10**9))
+    remote.send("nav", "back")
+    assert sent[-1] == ("nav", "back", second) and second != first
+
+
+def test_the_mailbox_gives_each_part_its_own_words():
+    class Fake:
+        def __init__(self):
+            self.batches = [[link.Message("state", "{}"), link.Message("split")], [link.Message("unsplit")]]
+
+        def poll(self):
+            return self.batches.pop(0) if self.batches else []
+
+        def close(self):
+            pass
+
+    box = link.Mailbox(Fake())
+    assert [m.word for m in box.take({"split", "unsplit"})] == ["split"]
+    assert [m.word for m in box.take({"state"})] == ["state"]                 # kept for the board meanwhile
+    assert [m.word for m in box.take({"split", "unsplit"})] == ["unsplit"]
 
 
 def test_a_taken_port_is_tried_again_later_and_never_raises():

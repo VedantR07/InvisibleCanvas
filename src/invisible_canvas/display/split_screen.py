@@ -18,10 +18,10 @@ from . import windows
 
 
 class SplitScreen:
-    def __init__(self, operator, projector, displays, *, listener=None, send=link.send,
+    def __init__(self, operator, projector, displays, *, inbox=None, send=link.send,
                  starter=launcher.start, lister=launcher.browser_windows, area_of=windows.work_area):
         self.operator, self.projector, self._displays = operator, projector, displays
-        self._listener, self._send, self._start, self._windows, self._area = listener, send, starter, lister, area_of
+        self._inbox, self._send, self._start, self._windows, self._area = inbox, send, starter, lister, area_of
         self.on = False
         self.log: list[str] = []
 
@@ -65,16 +65,16 @@ class SplitScreen:
     def poll(self) -> str | None:
         """What the browser said since the last call (its SPLIT, its FULL SCREEN, its closing): done here; the text
         to show, or None."""
-        if self._listener is None:
+        if self._inbox is None:
             return None
         text = None
-        for word in self._listener.poll():
-            if word == "split":
+        for message in self._inbox.take({"split", "unsplit"}):     # D101: the inbox is shared with the board
+            if message.word == "split":
                 text = self.open(from_browser=True) if not self.on else text
-            elif word == "unsplit":
+            elif message.word == "unsplit":
                 text = self.close(from_browser=True) if self.on else text
         return text
 
     def shutdown(self) -> None:
-        if self._listener is not None:
-            self._listener.close()
+        if self._inbox is not None:
+            self._inbox.close()

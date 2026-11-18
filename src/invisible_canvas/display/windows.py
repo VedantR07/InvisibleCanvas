@@ -232,7 +232,7 @@ def halves(area: tuple) -> tuple[tuple[int, int, int, int], tuple[int, int, int,
 
 # -- a live picture of a window ------------------------------------------------------------------------------------------
 
-PW_RENDERFULLCONTENT = 2
+PW_CLIENTONLY, PW_RENDERFULLCONTENT = 1, 2
 
 if WINDOWS:
     _gdi32 = ctypes.WinDLL("gdi32")
@@ -254,8 +254,9 @@ if WINDOWS:
                     ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
 
 
-def capture(hwnd):
-    """The window as it is drawn now (BGR, its visible bounds only), or None (gone, minimised, refused)."""
+def capture(hwnd, client: bool = False):
+    """The window as it is drawn now (BGR, its visible bounds only), or None (gone, minimised, refused). D101:
+    `client`: its drawing area only (no title bar, no frame: the browser's page on the wall)."""
     import numpy as np
     if not WINDOWS or not hwnd or _user32.IsIconic(wintypes.HWND(hwnd)):
         return None
@@ -263,6 +264,12 @@ def capture(hwnd):
     if outer is None or outer[2] <= 0 or outer[3] <= 0:
         return None
     w, h = outer[2], outer[3]
+    flags = PW_RENDERFULLCONTENT
+    if client:
+        size = client_size(hwnd)
+        if size is None:
+            return None
+        (w, h), flags, visible = size, PW_RENDERFULLCONTENT | PW_CLIENTONLY, None
     wdc = _user32.GetWindowDC(wintypes.HWND(hwnd))
     if not wdc:
         return None
@@ -270,7 +277,7 @@ def capture(hwnd):
     bmp = _gdi32.CreateCompatibleBitmap(wdc, w, h)
     old = _gdi32.SelectObject(mdc, bmp)
     try:
-        if not _user32.PrintWindow(wintypes.HWND(hwnd), mdc, PW_RENDERFULLCONTENT):
+        if not _user32.PrintWindow(wintypes.HWND(hwnd), mdc, flags):
             return None
         info = _BITMAPINFOHEADER()
         info.biSize, info.biWidth, info.biHeight, info.biPlanes, info.biBitCount = ctypes.sizeof(info), w, -h, 1, 32

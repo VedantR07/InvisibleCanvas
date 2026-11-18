@@ -1,4 +1,5 @@
-"""D99, D100: the built-in browser on the whole board (the user's choice: switch board / browser, the browser used from
+"""D99, D100, D101: the built-in browser on the whole board, used by hand (hold to click, a V to scroll, the dock,
+the wall keyboard, the tab list) (the user's choice: switch board / browser, the browser used from
 the laptop), and the laptop's split screen (the browser left, Invisible Canvas right). The browser found among this
 laptop's Python windows (never Chrome), started when it is not running, its live picture fitted on the board, BACK
 TO BOARD held, a minimised or closed browser said, the home screen's tile and keys, W and B in the apps, the board
@@ -46,46 +47,83 @@ def test_a_picture_is_fitted_on_the_board_on_white():
 
 # -- the browser on the board -----------------------------------------------------------------------------------------
 
+PAGE = np.full((948, 1920, 3), (40, 120, 200), np.uint8)       # the browser's page (1280 x 632 at 150 %)
+V = SimpleNamespace(fold_deg={"index": 10.0, "middle": 12.0, "ring": 95.0}, tip_gap=0.6, phantom_middle=False)
+
+
+class Remote:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, word, arg=""):
+        self.sent.append((word, arg))
+
+
+class Inbox:
+    def __init__(self):
+        self.states = []
+
+    def take(self, words):
+        out = [link.Message("state", json.dumps(s)) for s in self.states] if "state" in words else []
+        self.states = []
+        return out
+
+
 class Fakes:
     def __init__(self, found=(), picture=None):
         self.windows = list(found)
-        self.picture = picture if picture is not None else np.full((1600, 2560, 3), (40, 120, 200), np.uint8)
+        self.picture = picture if picture is not None else PAGE
         self.started, self.forward = [], []
+        self.remote, self.inbox = Remote(), Inbox()
         self.t = 0.0
 
     def board(self):
-        return BrowserBoard(SIZE, lister=lambda: list(self.windows), starter=self.started.append,
-                            grabber=lambda h: None if self.picture is False else self.picture,
+        return BrowserBoard(SIZE, inbox=self.inbox, remote=self.remote, lister=lambda: list(self.windows),
+                            starter=self.started.append, grabber=lambda h: None if self.picture is False else self.picture,
                             forward=self.forward.append, clock=lambda: self.t, threaded=False)
 
 
-def test_an_open_browser_is_brought_forward_and_shown_live_on_the_whole_board_not_moved():
+def test_an_open_browser_is_brought_forward_told_the_wall_and_its_page_shown_above_the_dock():
     f = Fakes(found=[42])
     c = f.board()
     assert "on the board" in c.show() and c.on and f.started == []                # no second browser
-    assert f.forward == [42]
+    assert f.forward == [42] and f.remote.sent == [("wall", "1280 632")]          # the page 1:1 on the wall
     img = c.frame(0.0, None)
-    assert img.shape == (720, 1280, 3) and tuple(img[400, 640]) == (40, 120, 200) and c.state == "live"
+    assert img.shape == (720, 1280, 3) and tuple(img[300, 640]) == (40, 120, 200) and c.state == "live"
+    assert tuple(img[700, 640]) != (40, 120, 200)                                  # the dock below the page
     assert c.captures == 1
 
 
-def test_a_browser_started_now_is_invisible_canvas_own_full_screen_then_its_picture():
+def test_a_browser_started_now_is_invisible_canvas_own_then_told_the_wall_and_pictured():
     f = Fakes()
     c = f.board()
     c.show()
-    assert f.started == ["full"] and c.state == "waiting"                          # launcher.start("full")
+    assert f.started == ["full"] and c.state == "waiting" and f.remote.sent == []   # launcher.start("full")
     card = c.frame(0.0, None)
-    assert (card[300:420, 300:980] < 100).any() and tuple(card[600, 100]) == (255, 255, 255)   # "Opening..."
+    assert (card[250:380, 300:980] < 100).any()                                    # "Opening the browser..."
     f.windows = [7]
     img = c.frame(0.5, None)
-    assert c.state == "live" and f.forward == [7] and tuple(img[400, 640]) == (40, 120, 200)
+    assert c.state == "live" and f.forward == [7] and ("wall", "1280 632") in f.remote.sent
+    assert tuple(img[300, 640]) == (40, 120, 200)
+
+
+def test_the_wall_is_told_again_until_the_browser_says_it_is_on_the_wall():
+    f = Fakes(found=[42])
+    c = f.board()
+    c.show()
+    f.t = 2.0
+    c.frame(2.0, None)
+    assert f.remote.sent.count(("wall", "1280 632")) == 2                          # no state yet: told again
+    f.inbox.states = [{"wall": True, "url": "https://a.org", "title": "A", "tabs": ["A"], "active": 0}]
+    f.t = 5.0
+    c.frame(5.0, None)
+    assert f.remote.sent.count(("wall", "1280 632")) == 2                          # now it is: not again
 
 
 def test_the_board_starts_the_built_in_browser_never_chrome(monkeypatch):
     from invisible_canvas.browser import launcher
     popened = []
-    monkeypatch.setattr(launcher, "browser_windows", lambda lister=None: [])
-    c = BrowserBoard(SIZE, lister=lambda: [], starter=lambda layout: launcher.start(
+    c = BrowserBoard(SIZE, remote=Remote(), lister=lambda: [], starter=lambda layout: launcher.start(
         layout, popen=lambda cmd, **kw: popened.append(cmd)), threaded=False)
     c.show()
     cmd = popened[0]
@@ -93,18 +131,25 @@ def test_the_board_starts_the_built_in_browser_never_chrome(monkeypatch):
     assert not any(part.lower().endswith(("chrome.exe", "msedge.exe")) for part in cmd)
 
 
-def test_holding_back_to_board_returns_and_w_toggles():
+def _hold(c, point, start, seconds, step=0.05, shape=None):
+    t = start
+    while t <= start + seconds + 1e-9 and c.on:                                    # as the apps: only while shown
+        c.frame(t, point, None, shape=shape)
+        t += step
+    return t
+
+
+def test_holding_board_returns_to_the_board_and_w_toggles():
     from invisible_canvas.canvas import toolbar
     f = Fakes(found=[42])
     c = f.board()
     c.show()
-    bx, by, bw, bh = c.back_rect
-    back = (bx + bw / 2, by + bh / 2)
-    c.frame(0.0, back)
-    c.frame(toolbar.DWELL_S / 2, back)
+    board = next(b for b in c.wall.dock if b.name == "board")
+    point = ((board.rect[0] + board.rect[2]) / 2, (board.rect[1] + board.rect[3]) / 2)
+    _hold(c, point, 0.0, toolbar.DWELL_S / 2)
     assert c.on                                                                    # not yet
-    c.frame(toolbar.DWELL_S + 0.05, back)
-    assert not c.on and c.state == "off"
+    _hold(c, point, toolbar.DWELL_S / 2 + 0.05, toolbar.DWELL_S)
+    assert not c.on and c.state == "off" and f.remote.sent[-1] == ("unwall", "")  # the browser leaves the wall
     assert "on the board" in c.toggle() and c.on and c.toggle() == "Back to the board." and not c.on
 
 
@@ -119,10 +164,213 @@ def test_a_minimised_or_closed_browser_is_said_and_a_new_window_followed():
     f.windows = []
     c.frame(0.2, None)
     assert c.state == "closed" and c.on                                            # W still returns
-    f.windows, f.picture = [43], None                                              # its profile switched: a new one
-    f.picture = np.full((1600, 2560, 3), (40, 120, 200), np.uint8)
+    f.windows, f.picture = [43], PAGE                                              # its profile switched: a new one
     c.frame(0.3, None)
-    assert c.state == "live" and c.hwnd == 43
+    assert c.state == "live" and c.hwnd == 43 and f.remote.sent[-1] == ("wall", "1280 632")
+
+
+# -- the hand on the page --------------------------------------------------------------------------------------------
+
+def wall_with(state=None):
+    from invisible_canvas.display.browser_wall import Wall
+    sent = []
+    w = Wall(SIZE, lambda word, arg="": sent.append((word, arg)))
+    w.set_state(state or {"wall": True, "url": "https://a.org", "title": "A", "back": True, "forward": False,
+                          "loading": False, "editing": "", "tabs": ["A", "B"], "active": 0, "zoom": 100})
+    return w, sent
+
+
+def test_holding_still_on_the_page_clicks_there_once():
+    from invisible_canvas.display import browser_wall as bw
+    w, sent = wall_with()
+    t = 0.0
+    while t < bw.CLICK_HOLD_S - 0.1:
+        w.update(t, (640 + (t * 20) % 6, 316), False)                              # a little wander: still held
+        t += 0.05
+    assert not [s for s in sent if s[0] == "click"]
+    while t < bw.CLICK_HOLD_S + 0.3:
+        w.update(t, (640, 316), False)
+        t += 0.05
+    clicks = [s for s in sent if s[0] == "click"]
+    assert len(clicks) == 1
+    fx, fy = (float(v) for v in clicks[0][1].split())
+    assert abs(fx - 0.5) < 0.01 and abs(fy - 0.5) < 0.01                           # the page's middle
+    while t < 3.0:                                                                  # still held: no second click
+        w.update(t, (642, 318), False)
+        t += 0.05
+    assert len([s for s in sent if s[0] == "click"]) == 1
+    w.update(t, (800, 316), False)                                                 # moved away: armed again
+    t += 0.05
+    while t < 3.0 + bw.CLICK_HOLD_S + 0.3:
+        w.update(t, (800, 316), False)
+        t += 0.05
+    assert len([s for s in sent if s[0] == "click"]) == 2
+
+
+def test_a_moving_hand_never_clicks_and_hovers_at_most_ten_times_a_second():
+    w, sent = wall_with()
+    for i in range(60):                                                            # 3 s moving across the page
+        w.update(i * 0.05, (100 + i * 18, 300), False)
+    assert not [s for s in sent if s[0] == "click"]
+    assert 10 <= len([s for s in sent if s[0] == "hover"]) <= 31
+
+
+def test_two_fingers_drag_the_content_as_on_a_touch_screen():
+    from invisible_canvas.display import browser_wall as bw
+    w, sent = wall_with()
+    w.update(0.0, (640, 400), True)
+    w.update(0.05, (640, 395), True)                                               # under the dead zone: nothing
+    assert not [s for s in sent if s[0] == "scroll"]
+    w.update(0.10, (640, 380), True)                                               # the hand up 20 px
+    w.update(0.15, (640, 340), True)                                               # and 40 more
+    scrolls = [float(s[1].split()[2]) for s in sent if s[0] == "scroll"]
+    assert scrolls == [20 * bw.SCROLL_GAIN, 40 * bw.SCROLL_GAIN]                   # the content up: further down
+    assert not [s for s in sent if s[0] == "click"]
+
+
+def test_the_dock_goes_back_reloads_zooms_and_a_disabled_button_does_nothing():
+    from invisible_canvas.canvas import toolbar
+    w, sent = wall_with()
+
+    def press(name, t0):
+        b = next(b for b in w.dock if b.name == name)
+        p = ((b.rect[0] + b.rect[2]) / 2, (b.rect[1] + b.rect[3]) / 2)
+        t = t0
+        while t <= t0 + toolbar.DWELL_S + 0.1:
+            w.update(t, p, False)
+            t += 0.05
+        w.update(t, None, False)
+        return t + 0.05
+
+    t = press("back", 0.0)
+    t = press("forward", t)                                                        # forward: nothing to go to
+    t = press("reload", t)
+    t = press("zoom_in", t)
+    assert sent == [("nav", "back"), ("nav", "reload"), ("zoom", "in")]
+    w.set_state(dict(w.state, loading=True))
+    press("reload", t)
+    assert sent[-1] == ("nav", "stop")                                             # while loading: STOP
+
+
+def _press_key(w, value, t0):
+    from invisible_canvas.display import browser_wall as bw
+    k = next(k for k in w.keys if k.value == value)
+    p = ((k.rect[0] + k.rect[2]) / 2, (k.rect[1] + k.rect[3]) / 2)
+    t = t0
+    while t <= t0 + bw.KEY_DWELL_S + 0.05:
+        w.update(t, p, False)
+        t += 0.05
+    w.update(t, None, False)
+    return t + 0.05
+
+
+def test_the_wall_keyboard_opens_for_a_text_box_and_types_into_the_page():
+    w, sent = wall_with()
+    assert w.keyboard is None
+    w.set_state(dict(w.state, editing="text"))                                     # a search box tapped
+    assert w.keyboard == "page"
+    t = _press_key(w, "h", 0.0)
+    t = _press_key(w, "shift", t)
+    t = _press_key(w, "i", t)
+    t = _press_key(w, " ", t)
+    t = _press_key(w, "backspace", t)
+    _press_key(w, "enter", t)
+    assert sent == [("text", "h"), ("text", "I"), ("text", "%20"), ("key", "backspace"), ("key", "enter")]
+    w.set_state(dict(w.state, editing=""))                                         # the box left: closed
+    assert w.keyboard is None
+
+
+def test_backspace_repeats_while_held_and_hide_keeps_it_closed_until_the_box_is_left():
+    from invisible_canvas.display import browser_wall as bw
+    w, sent = wall_with(None)
+    w.set_state(dict(w.state, editing="text"))
+    k = next(k for k in w.keys if k.value == "backspace")
+    p = ((k.rect[0] + k.rect[2]) / 2, (k.rect[1] + k.rect[3]) / 2)
+    t = 0.0
+    while t < bw.KEY_DWELL_S + 3 * bw.REPEAT_S + 0.05:
+        w.update(t, p, False)
+        t += 0.05
+    assert sent.count(("key", "backspace")) >= 3
+    _press_key(w, "hide", t + 0.1)
+    assert w.keyboard is None and w.dismissed
+    w.set_state(dict(w.state, editing="text"))                                     # still the same box: closed
+    assert w.keyboard is None
+    w.set_state(dict(w.state, editing=""))
+    w.set_state(dict(w.state, editing="text"))                                     # another box: opens again
+    assert w.keyboard == "page"
+
+
+def test_the_address_is_typed_on_the_wall_and_opened_with_enter():
+    from invisible_canvas.canvas import toolbar
+    w, sent = wall_with()
+    field = next(b for b in w.dock if b.name == "address")
+    p = ((field.rect[0] + field.rect[2]) / 2, (field.rect[1] + field.rect[3]) / 2)
+    t = 0.0
+    while t <= toolbar.DWELL_S + 0.1:
+        w.update(t, p, False)
+        t += 0.05
+    w.update(t, None, False)
+    assert w.keyboard == "address"
+    for ch in "cells":
+        t = _press_key(w, ch, t + 0.05)
+    assert sent == []                                                              # nothing sent while typing
+    _press_key(w, "enter", t)
+    assert sent == [("go", "cells")] and w.keyboard is None
+
+
+def test_the_tab_list_switches_closes_and_opens_tabs():
+    from invisible_canvas.canvas import toolbar
+    from invisible_canvas.display.browser_wall import tab_rows
+    w, sent = wall_with()
+    w.press("tabs")
+    assert w.tabs_open
+
+    def hold(name, t0):
+        b = next(b for b in tab_rows(SIZE, w.state["tabs"]) if b.name == name)
+        p = ((b.rect[0] + b.rect[2]) / 2, (b.rect[1] + b.rect[3]) / 2)
+        t = t0
+        while t <= t0 + toolbar.DWELL_S + 0.1:
+            w.update(t, p, False)
+            t += 0.05
+        w.update(t, None, False)
+        return t + 0.05
+
+    t = hold("tabclose:0", 0.0)
+    assert sent[-1] == ("tab", "close 0") and w.tabs_open
+    row = next(b for b in tab_rows(SIZE, w.state["tabs"]) if b.name == "tab:1")
+    p = ((row.rect[0] + row.rect[2]) / 2, (row.rect[1] + row.rect[3]) / 2)
+    for i in range(int((toolbar.DWELL_S + 2.0) / 0.05)):                           # held, then still held where the
+        w.update(t + i * 0.05, p, False)                                           # row was (the list is gone)
+    assert ("tab", "select 1") in sent and not w.tabs_open
+    assert not [s for s in sent if s[0] == "click"]                                # the page under it is not clicked
+    t += toolbar.DWELL_S + 2.1
+    w.update(t, None, False)
+    w.press("tabs")
+    hold("tabnew", t)
+    assert ("tab", "new") in sent and not [s for s in sent if s[0] == "click"]
+
+
+def test_a_v_on_the_board_frame_scrolls_the_page():
+    f = Fakes(found=[42])
+    c = f.board()
+    c.show()
+    for i, y in enumerate((400, 400, 380, 350)):
+        c.frame(i * 0.05, (640, y), None, shape=V)
+    assert [s for s in f.remote.sent if s[0] == "scroll"]
+    assert not [s for s in f.remote.sent if s[0] == "click"]
+
+
+def test_the_wall_layer_is_drawn_once_and_the_page_shows_around_the_panels():
+    w, _ = wall_with()
+    w.set_state(dict(w.state, editing="text"))
+    img = np.full((720, 1280, 3), (40, 120, 200), np.uint8)
+    w.draw(img, 0.0, None)
+    layer = w._layer
+    w.draw(img.copy(), 0.1, None)
+    assert w._layer is layer                                                       # nothing changed: not redrawn
+    x0, y0, x1, y1 = __import__("invisible_canvas.display.browser_wall", fromlist=["keyboard_rect"]).keyboard_rect(SIZE)
+    assert tuple(img[y0 + 1, x0 + 1]) == (40, 120, 200)                            # a rounded corner: the page
+    assert tuple(img[y0 - 10, 640]) == (40, 120, 200)                              # above the keyboard: the page
 
 
 # -- the laptop's split screen -------------------------------------------------------------------------------------
@@ -137,11 +385,13 @@ class Operator:
 
 
 class Listener:
+    """A stand-in for the link's listener: `words` are what the browser said."""
+
     def __init__(self):
         self.words = []
 
     def poll(self):
-        out, self.words = self.words, []
+        out, self.words = [link.Message(w) for w in self.words], []
         return out
 
     def close(self):
@@ -151,7 +401,7 @@ class Listener:
 def split_screen(running=True, displays=(LAPTOP, PROJECTOR)):
     sent, started, listener = [], [], Listener()
     op = Operator()
-    sp = SplitScreen(op, PROJECTOR, lambda: list(displays), listener=listener,
+    sp = SplitScreen(op, PROJECTOR, lambda: list(displays), inbox=link.Mailbox(listener),
                      send=lambda port, word: sent.append((port, word)) or True, starter=started.append,
                      lister=lambda: [5] if running else [], area_of=lambda d: WORK)
     return sp, op, sent, started, listener
@@ -239,7 +489,7 @@ class BoardStub:
     def toggle(self):
         return self.hide() if self.on else self.show()
 
-    def frame(self, t, pointer=None, light=None):
+    def frame(self, t, pointer=None, light=None, shape=None):
         self.calls.append("frame")
         return np.full((720, 1280, 3), 77, np.uint8)
 

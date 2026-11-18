@@ -39,6 +39,14 @@ PAGES = {
     "/a": "<title>A</title><p id=p>Photosynthesis is how green plants make food from light.</p>"
           "<a id=b href=/b>to B</a> <a id=c href=/c target=_blank style='font-size:40px'>C in a new tab</a>",
     "/b": "<title>B</title><p>page B</p>",
+    "/form": "<title>F</title><body style='margin:0'>"
+             "<input id=q style='position:absolute;left:100px;top:100px;width:300px;height:40px'>"
+             "<input id=pw type=password style='position:absolute;left:100px;top:200px;width:300px;height:40px'>"
+             "<a id=l href=/b style='position:absolute;left:600px;top:100px;font-size:30px'>LINK</a>"
+             "<div id=box style='position:absolute;left:600px;top:300px;width:300px;height:200px;overflow:auto'>"
+             "<div style='height:2000px'>box</div></div><div style='height:6000px'></div>"
+             "<script>document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') "
+             "document.title = 'enter:' + e.target.value })</script></body>",
     "/c": "<title>C</title><p>page C</p>",
     "/geo": "<title>geo</title><script>navigator.geolocation.getCurrentPosition("
             "() => document.title = 'geo:ok', e => document.title = 'geo:' + e.code)</script>",
@@ -199,6 +207,20 @@ def test_the_watchdog_ends_a_program_whose_shutdown_never_ends():
     assert r.returncode == 1 and "still running" not in r.stdout and time.monotonic() - t0 < 15
 
 
+def test_the_hand_on_the_wall_clicks_types_scrolls_and_navigates_with_the_token_only(server, tmp_path):
+    """D101: what Invisible Canvas sends while the browser is on the wall, as the browser acts on it."""
+    r = drive("steer", server.server_address[1], tmp_path)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    assert r["wall"] == {"size": [1280, 632], "bar": False, "tabs": False, "state": True}   # the page alone, 1:1
+    assert r["editing_text"] == "text" and r["editing_password"] == "password"          # the keyboard is told
+    assert r["typed"] == "Hi \u00e9" and r["entered"] == "enter:Hi"
+    assert r["box"] == [150, 0] and r["page_scrolled"] == 300                         # what is under the hand
+    assert r["unauthed_url"] == f"{base}/form"                                        # no token: no click
+    assert r["clicked"] == f"{base}/b" and r["back"] == f"{base}/form" and r["go"] == f"{base}/c"
+    assert r["tabs_state"] == [2, 0] and r["tabs_after_close"] == 1 and r["zoom"] == 110
+    assert r["unwall"] == {"bar": True, "state": False}
+
+
 def test_tabs_back_forward_reload_new_tab_links_and_the_address_bar(server, tmp_path):
     r = drive("nav", server.server_address[1], tmp_path)
     base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -338,7 +360,8 @@ def main(scenario: str, port: int, out: str) -> int:
 
     bw.BrowserWindow.new_tab = new_tab
     win = bw.BrowserWindow(profile_name, profile, store.BrowserSettings(home_page=f"{base}/a"), placement=placement,
-                           listen=live, ask=lambda title, text: asked.append(text) or True,
+                           listen=live or scenario == "steer",
+                           ask=lambda title, text: asked.append(text) or True,
                            starter=lambda *a: result.setdefault("started", []).append(list(a)))
     if not live:
         win.resize(1280, 800)
@@ -481,13 +504,82 @@ def main(scenario: str, port: int, out: str) -> int:
         snap = call(win.page_snapshot)
         result["snapshot"] = {"selected": snap.selected, "text": snap.text, "title": snap.title, "url": snap.url}
         result["blocked"] = [list(b) for b in win.blocked]
+    elif scenario == "steer":                                                   # D101: the hand on the wall
+        ic = link.Listener(link.ic_port())
+        token = link.read_token()
+        states: list = []
+
+        def heard():
+            states.extend(json.loads(m.arg) for m in ic.poll() if m.word == "state")
+            return states[-1] if states else {}
+
+        def say(word, arg=""):
+            link.send(link.browser_port(), word, arg, token)
+
+        def at(x, y):                                                           # a page px -> 0..1
+            return f"{x / 1280:.5f} {y / 632:.5f}"
+
+        load(f"{base}/form")
+        say("wall", "1280 632")
+        wait(lambda: win.wall == (1280, 632) and heard().get("wall") is True, 5)
+        page = win.current().focusProxy()
+        wait(lambda: (page.width(), page.height()) == (1280, 632), 3)
+        result["wall"] = {"size": [page.width(), page.height()], "bar": win.bar.isVisible(),
+                          "tabs": win.tabs.tabBar().isVisible(), "state": heard().get("wall")}
+        say("click", at(250, 120))
+        wait(lambda: heard().get("editing") == "text", 5)
+        result["editing_text"] = heard().get("editing")
+        say("text", link.quoted("Hi é"))
+        wait(lambda: js("document.getElementById('q').value") == "Hi é", 5)
+        result["typed"] = js("document.getElementById('q').value")
+        say("key", "backspace")
+        wait(lambda: js("document.getElementById('q').value") == "Hi ", 5)
+        say("key", "enter")
+        wait(lambda: win.current().title() == "enter:Hi", 5)          # a title drops its last space
+        result["entered"] = win.current().title()
+        say("click", at(250, 220))
+        wait(lambda: heard().get("editing") == "password", 5)
+        result["editing_password"] = heard().get("editing")
+        say("scroll", at(750, 400) + " 150")                                   # over the box: the box scrolls
+        wait(lambda: js("document.getElementById('box').scrollTop") == 150, 5)
+        result["box"] = [js("document.getElementById('box').scrollTop"), js("window.scrollY")]
+        say("scroll", at(300, 500) + " 300")                                   # elsewhere: the page
+        wait(lambda: js("window.scrollY") == 300, 5)
+        result["page_scrolled"] = js("window.scrollY")
+        say("scroll", at(300, 500) + " -300")
+        wait(lambda: js("window.scrollY") == 0, 5)
+        link.send(link.browser_port(), "click", at(640, 115))                  # no token: nothing
+        wait(lambda: False, 0.8)
+        result["unauthed_url"] = win.current().url().toString()
+        load(action=lambda: say("click", at(640, 115)))                        # the link, with the token
+        result["clicked"] = win.current().url().toString()
+        load(action=lambda: say("nav", "back"))
+        result["back"] = win.current().url().toString()
+        load(action=lambda: say("go", link.quoted(f"127.0.0.1:{port}/c")))
+        result["go"] = win.current().url().toString()
+        say("tab", "new")
+        wait(lambda: win.tabs.count() == 2, 5)
+        say("tab", "select 0")
+        wait(lambda: win.tabs.currentIndex() == 0, 5)
+        wait(lambda: len(heard().get("tabs", [])) == 2 and heard().get("active") == 0, 5)
+        result["tabs_state"] = [len(heard().get("tabs", [])), heard().get("active")]
+        say("tab", "close 1")
+        wait(lambda: win.tabs.count() == 1, 5)
+        result["tabs_after_close"] = win.tabs.count()
+        say("zoom", "in")
+        wait(lambda: heard().get("zoom") == 110, 5)
+        result["zoom"] = heard().get("zoom")
+        say("unwall")
+        wait(lambda: win.wall is None and heard().get("wall") is False, 5)
+        result["unwall"] = {"bar": win.bar.isVisible(), "state": heard().get("wall")}
+        ic.close()
     elif scenario == "switch":
         ic = link.Listener(link.ic_port())
         win.layout_name = "split"                                               # as if on the left half
         win.switch_profile(paths.GUEST)
         wait(lambda: not win.isVisible(), 5)
         heard = []
-        wait(lambda: bool(heard.extend(ic.poll()) or heard), 1.0)
+        wait(lambda: bool(heard.extend(m.word for m in ic.poll() if m.word != "state") or heard), 1.0)
         result["started"] = result.get("started", [])
         result["closed"] = not win.isVisible()
         result["heard"] = heard
@@ -505,7 +597,7 @@ def main(scenario: str, port: int, out: str) -> int:
 
         def heard():
             words = []
-            wait(lambda: bool(words.extend(ic.poll()) or words), 2.0)
+            wait(lambda: bool(words.extend(m.word for m in ic.poll() if m.word != "state") or words), 2.0)
             return words
 
         win.set_layout("full")
