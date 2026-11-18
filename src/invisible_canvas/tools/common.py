@@ -19,7 +19,9 @@ from ..display import patterns
 from ..display.monitors import Display, list_displays, select_projector
 from ..display.operator import OperatorWindow
 from ..display.projector import ProjectorWindow
-from ..display.chrome_board import ChromeBoard
+from ..browser import link
+from ..display.browser_board import BrowserBoard
+from ..display.split_screen import SplitScreen
 
 
 def now_iso() -> str:
@@ -165,7 +167,8 @@ class Session:
     camera: CameraManager
     camera_info: CameraInfo
     operator: OperatorWindow
-    chrome: ChromeBoard | None = None   # D99: Chrome on the whole board, used from the laptop
+    browser: BrowserBoard | None = None  # D99, D100: the built-in browser on the whole board, used from the laptop
+    split: SplitScreen | None = None     # D100: the laptop's split screen (the browser left, this app right)
 
 
 @contextlib.contextmanager
@@ -189,11 +192,15 @@ def open_session(config: Config, args, *, allow_mode_mismatch: bool = False):
         print(f"projector window: {'OK' if projector.geometry_ok else 'NOT VERIFIED'}: {projector.geometry_report}")
         operator = OperatorWindow(info.size, primary_display())
         operator.open()
-        chrome = ChromeBoard(canvas_size, None if windowed else display, lambda: list_displays(with_modes=False))
+        browser = BrowserBoard(canvas_size)
+        operator.board_source = projector                # D100: the split screen's mirror of the wall
+        split = SplitScreen(operator, None if windowed else display, lambda: list_displays(with_modes=False),
+                            listener=link.Listener(link.ic_port()))
         try:
-            yield Session(config, display, canvas_size, projector, camera, info, operator, chrome)
+            yield Session(config, display, canvas_size, projector, camera, info, operator, browser, split)
         finally:
-            chrome.hide()                                # D99: the picture thread stops; Chrome stays open
+            browser.hide()                               # D99: the picture thread stops; the browser stays open
+            split.shutdown()                             # D100: the browser keeps its place; this app closes
     finally:
         camera.close()
         for window in (operator, projector):

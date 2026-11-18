@@ -1,0 +1,549 @@
+"""D100: the built-in browser itself (Chromium through Qt WebEngine). Every run is a program of its own, as the real
+browser is (a restart is a new program), offscreen (no window on the laptop) unless it tests where the window goes,
+against a small web server on this laptop (127.0.0.1: nothing on the internet is opened).
+
+- Personal keeps its cookies (session cookies too), bookmarks, history and open tabs across a restart.
+- Guest starts clean, never sees Personal's cookies, keeps nothing after it closes, writes nothing; Personal never
+  sees Guest's.
+- Tabs, back, forward, reload, a link to a new tab, the address bar; a popup without a click is refused.
+- Safety: a download asked for and saved in Downloads, a program refused; the camera and the location refused; an
+  invalid certificate never accepted; the page's text for later AI features.
+- The program: `python -m invisible_canvas browser` starts no Chrome or Edge (its processes are listed).
+- Where the window goes (full screen, a window, the left half, the words to and from Invisible Canvas): live on the
+  laptop's real screen only with IC_LIVE_WINDOWS=1 (a window appears for a few seconds).
+
+Run by hand: `python tests/test_browser_qt.py <scenario> <port> <out.json>` (as the tests do)."""
+
+from __future__ import annotations
+
+import datetime
+import http.server
+import ipaddress
+import json
+import os
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+from pathlib import Path
+
+import pytest
+
+if __name__ != "__main__":
+    pytest.importorskip("PySide6.QtWebEngineWidgets")
+
+HERE = Path(__file__).resolve()
+PAGES = {
+    "/a": "<title>A</title><p id=p>Photosynthesis is how green plants make food from light.</p>"
+          "<a id=b href=/b>to B</a> <a id=c href=/c target=_blank style='font-size:40px'>C in a new tab</a>",
+    "/b": "<title>B</title><p>page B</p>",
+    "/c": "<title>C</title><p>page C</p>",
+    "/geo": "<title>geo</title><script>navigator.geolocation.getCurrentPosition("
+            "() => document.title = 'geo:ok', e => document.title = 'geo:' + e.code)</script>",
+    "/cam": "<title>cam</title><script>navigator.mediaDevices.getUserMedia({video: true}).then(s => {"
+            "document.title = 'cam:ok'; s.getTracks().forEach(t => t.stop())}).catch(e => "
+            "document.title = 'cam:' + e.name)</script>",
+}
+
+
+# -- the web server on this laptop -------------------------------------------------------------------------------------
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    hits: dict = {}
+
+    def do_GET(self):
+        url = urllib.parse.urlsplit(self.path)
+        Handler.hits[url.path] = Handler.hits.get(url.path, 0) + 1
+        headers, body = {"Content-Type": "text/html; charset=utf-8"}, b""
+        if url.path in PAGES:
+            body = PAGES[url.path].encode()
+        elif url.path == "/set":
+            cookies = []
+            for name, value in urllib.parse.parse_qsl(url.query):
+                cookies += [f"{name}={value}; Max-Age=86400; Path=/", f"s{name}={value}; Path=/"]   # + a session one
+            body = b"<title>set</title>set"
+            self.send_response(200)
+            for c in cookies:
+                self.send_header("Set-Cookie", c)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        elif url.path == "/echo":
+            got = sorted(c.strip() for c in (self.headers.get("Cookie") or "").split(";") if c.strip())
+            body = f"<title>echo</title>cookies: {' '.join(got) or '-'}".encode()
+        elif url.path == "/notes.txt":
+            headers = {"Content-Type": "text/plain", "Content-Disposition": 'attachment; filename="notes.txt"'}
+            body = b"photosynthesis notes"
+        elif url.path == "/tool.exe":
+            headers = {"Content-Type": "application/octet-stream",
+                       "Content-Disposition": 'attachment; filename="tool.exe"'}
+            body = b"MZ" + b"\0" * 64
+        elif url.path == "/hits":
+            headers, body = {"Content-Type": "application/json"}, json.dumps(Handler.hits).encode()
+        else:
+            self.send_error(404)
+            return
+        self.send_response(200)
+        for k, v in headers.items():
+            self.send_header(k, v)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def _serve(server):
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def _tls_server(tmp_path):
+    """HTTPS with a self-signed certificate (no authority vouches for it): the browser must refuse it."""
+    crypto = pytest.importorskip("cryptography")  # noqa: F841
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import NameOID
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=30))
+            .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), False)
+            .sign(key, hashes.SHA256()))
+    (tmp_path / "cert.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (tmp_path / "key.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM,
+                                                         serialization.PrivateFormat.PKCS8,
+                                                         serialization.NoEncryption()))
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(tmp_path / "cert.pem", tmp_path / "key.pem")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    return _serve(server)
+
+
+# -- the tests (pytest) ------------------------------------------------------------------------------------------------
+
+@pytest.fixture
+def server():
+    Handler.hits = {}
+    s = _serve(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler))
+    yield s
+    s.shutdown()
+
+
+def drive(scenario: str, port: int, tmp_path: Path, *, live=False, env=None, timeout=90, code=0) -> dict:
+    run_env = dict(os.environ, **(env or {}))
+    if not live:
+        run_env["QT_QPA_PLATFORM"] = "offscreen"
+    out = tmp_path / f"{scenario}.json"
+    r = subprocess.run([sys.executable, str(HERE), scenario, str(port), str(out)], env=run_env, capture_output=True,
+                       text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    assert r.returncode == code and out.is_file(), f"{scenario}: exit {r.returncode}\n{r.stdout[-3000:]}\n{r.stderr[-3000:]}"
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_personal_persists_across_restarts_and_guest_is_clean_isolated_and_erased(server, tmp_path):
+    port = server.server_address[1]
+    home = Path(os.environ["IC_BROWSER_HOME"])
+    first = drive("personal1", port, tmp_path)
+    assert first["echo"] == "cookies: n=abc sn=abc"
+    assert first["tabs"] == [f"http://127.0.0.1:{port}/echo", f"http://127.0.0.1:{port}/b"]
+    assert (home / "Personal" / "Storage").is_dir()                                # its own folder, never Chrome's
+    again = drive("personal2", port, tmp_path)                                     # a restart
+    assert again["restored"] == first["tabs"] and again["active"] == 1             # the open tabs back
+    assert again["bookmarks"] == [f"http://127.0.0.1:{port}/echo"]
+    assert f"http://127.0.0.1:{port}/set?n=abc" in again["history"]
+    assert again["echo"] == "cookies: n=abc sn=abc"                                # still signed in (cookies kept)
+
+    files_before = sorted(str(p) for p in home.rglob("*"))
+    guest = drive("guest1", port, tmp_path)
+    assert guest["start_tabs"] == [f"http://127.0.0.1:{port}/a"]                   # no Personal tabs
+    assert guest["echo_start"] == "cookies: -"                                     # clean: no Personal cookie
+    assert guest["echo_after"] == "cookies: g=1 sg=1"                              # it works while open
+    assert guest["off_the_record"] is True and guest["history_count"] >= 3
+    for folder in (guest["storage"], guest["cache"]):                            # nothing written for it
+        assert not folder or not Path(folder).exists()
+    assert not (home / "Guest").exists()
+    assert guest["personal_files_touched"] == []
+    after = drive("guest2", port, tmp_path)                                         # Guest again: nothing kept
+    assert after["echo"] == "cookies: -" and after["bookmarks"] == []
+    assert not any("/set" in u for u in after["history"])                         # guest1's visits gone
+    files_after = sorted(str(p) for p in home.rglob("*"))
+    assert [f for f in files_after if f not in files_before and "Guest" in f] == []
+    third = drive("personal3", port, tmp_path)                                     # Personal never sees Guest's
+    assert third["echo"] == "cookies: n=abc sn=abc"
+
+
+def test_personal_is_saved_even_when_the_program_is_ended_at_once_after_closing(server, tmp_path):
+    """D100: Qt's own shutdown sometimes never ends (after Google's sign-in page); `app.end_watch` then ends the
+    program. Worst case here: ended at once, right after `close_down` (the pages and the profile deleted, then its
+    settle time: without it the cookies set just before were lost, live 2026-11-18)."""
+    first = drive("hardexit", server.server_address[1], tmp_path, code=3)
+    assert first["echo"] == "cookies: h=1 sh=1"
+    again = drive("personal3", server.server_address[1], tmp_path)
+    assert again["echo"] == "cookies: h=1 sh=1"                                    # kept, session cookie too
+
+
+def test_the_watchdog_ends_a_program_whose_shutdown_never_ends():
+    code = ("import time; from invisible_canvas.browser import app; app.end_watch(0.5); "
+            "time.sleep(30); print('still running')")
+    t0 = time.monotonic()
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 1 and "still running" not in r.stdout and time.monotonic() - t0 < 15
+
+
+def test_tabs_back_forward_reload_new_tab_links_and_the_address_bar(server, tmp_path):
+    r = drive("nav", server.server_address[1], tmp_path)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    assert r["clicked"] == f"{base}/b" and r["back"] == f"{base}/a" and r["forward"] == f"{base}/b"
+    assert r["back_enabled_at_start"] is False and r["back_enabled_after"] is True
+    assert r["reload_hits"] == [1, 2]                                              # reloaded from the server
+    assert r["new_tab"] == [2, f"{base}/c"]                                        # a target=_blank link: a tab
+    assert r["popup_without_click"] == 2                                           # window.open without a click
+    assert r["switched_address"] == f"{base}/c"
+    assert r["after_close"] == 1 and r["last_closed"] == [1, f"{base}/a"]          # never an empty window
+    assert r["typed"] == f"{base}/b"                                               # 127.0.0.1:port/b -> http (local)
+    assert r["title"].startswith("B - Invisible Canvas Browser (Personal)")
+
+
+def test_downloads_are_asked_for_programs_refused_and_the_camera_and_location_refused(server, tmp_path):
+    tls = _tls_server(tmp_path)
+    try:
+        r = drive("safety", server.server_address[1], tmp_path,
+                  env={"IC_TEST_TLS_PORT": str(tls.server_address[1])})
+    finally:
+        tls.shutdown()
+    downloads = Path(os.environ["IC_BROWSER_DOWNLOADS"])
+    assert ["notes.txt", "saved"] in r["downloads"] and (downloads / "notes.txt").read_bytes() == b"photosynthesis notes"
+    assert ["tool.exe", "refused"] in r["downloads"] and not (downloads / "tool.exe").exists()
+    assert len(r["asked"]) == 1 and "notes.txt" in r["asked"][0]                   # asked once; the program never
+    assert r["geo"] == "geo:1"                                                     # PERMISSION_DENIED
+    assert ["127.0.0.1", "Geolocation"] in r["blocked"]
+    assert ["127.0.0.1", "MediaVideoCapture"] in r["blocked"]                     # the camera refused here
+    assert r["cam"] != "cam:ok" and r["cam"].endswith("Error")                    # (Qt WebEngine says AbortError)
+    assert r["tls_loaded"] is False and ["127.0.0.1", "certificate"] in r["blocked"]
+    assert r["snapshot"]["selected"].startswith("Photosynthesis is how")
+    assert "Photosynthesis" in r["snapshot"]["text"] and r["snapshot"]["title"] == "A"
+
+
+def test_switching_profile_opens_the_other_one_where_this_one_was_and_keeps_the_split(server, tmp_path):
+    r = drive("switch", server.server_address[1], tmp_path)
+    assert r["started"] == [["split", "guest"]]                                    # launcher.start(layout, profile)
+    assert r["closed"] is True                                                     # this one closed
+    assert r["heard"] == []                                                        # no "unsplit": the split stays
+
+
+def _descendants(pid: int) -> list[str]:
+    ps = ("$all = Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name; "
+          f"$q = @({pid}); $out = @(); while ($q.Count) {{ $p = $q[0]; $q = @($q | Select-Object -Skip 1); "
+          "foreach ($c in $all | Where-Object { $_.ParentProcessId -eq $p }) { $out += $c.Name; $q += $c.ProcessId } }; "
+          "$out -join ','")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=60)
+    return [n for n in r.stdout.strip().split(",") if n]
+
+
+def test_the_browser_program_starts_no_chrome_or_edge(server, tmp_path):
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    url = f"http://127.0.0.1:{server.server_address[1]}/a"
+    home = Path(os.environ["IC_BROWSER_HOME"])
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "browser.json").write_text(json.dumps({"home_page": url.replace("/a", "/b")}), encoding="utf-8")
+    p = subprocess.Popen([sys.executable, "-m", "invisible_canvas", "browser", "--seconds", "8", "--url", url],
+                         env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    names: set = set()
+    t0 = time.monotonic()
+    while p.poll() is None and time.monotonic() - t0 < 7:
+        names.update(n.lower() for n in _descendants(p.pid))
+        if "qtwebengineprocess.exe" in names and Handler.hits.get("/a"):
+            break
+        time.sleep(0.5)
+    out = p.communicate(timeout=60)[0].decode("utf-8", "replace")
+    assert p.returncode == 0, out
+    assert "qtwebengineprocess.exe" in names                                       # Chromium: Qt WebEngine's own
+    assert not {"chrome.exe", "msedge.exe"} & names
+    assert Handler.hits.get("/a") == 1                                             # it browsed
+    assert "browser: Personal profile" in out
+
+
+@pytest.mark.skipif(os.environ.get("IC_LIVE_WINDOWS") != "1",
+                    reason="shows a window on the laptop for a few seconds: IC_LIVE_WINDOWS=1")
+def test_full_screen_window_and_the_left_half_on_the_laptop_never_the_projector(server, tmp_path):
+    r = drive("layout", server.server_address[1], tmp_path, live=True)
+    laptop, work, projector = r["laptop"], r["work"], r["projector"]
+    assert r["full"]["full_screen"] and r["full"]["rect"] == laptop               # the laptop's whole screen
+    assert r["window"]["maximized"] and r["window"]["rect"] == work               # its work area
+    left = [work[0], work[1], work[2] // 2, work[3]]
+    assert all(abs(a - b) <= 12 for a, b in zip(r["split"]["rect"], left))      # the left half
+    assert r["split"]["told_ic"] == ["split"] and r["unsplit"]["told_ic"] == ["unsplit"]
+    assert r["from_ic"]["layout"] == "split" and r["from_ic_full"]["layout"] == "full"
+    if projector:
+        px, py, pw, ph = projector
+        for step in ("full", "window", "split", "from_ic"):
+            x, y, w, h = r[step]["rect"]
+            assert not (x < px + pw and px < x + w and y < py + ph and py < y + h)   # never on the projector
+
+
+# -- the driver: one program, one scenario -------------------------------------------------------------------------
+
+def main(scenario: str, port: int, out: str) -> int:
+    from PySide6 import QtCore, QtTest, QtWidgets
+    from PySide6.QtCore import QPoint, Qt, QUrl
+
+    from invisible_canvas.browser import app as browser_app
+    from invisible_canvas.browser import link, paths, store
+    from invisible_canvas.browser import window as bw
+    from invisible_canvas.display import windows
+
+    QtCore.QCoreApplication.setOrganizationName("InvisibleCanvas")
+    QtCore.QCoreApplication.setApplicationName("Browser")
+    qapp = QtWidgets.QApplication([sys.argv[0]])
+    base = f"http://127.0.0.1:{port}"
+    result: dict = {}
+    profile_name = paths.GUEST if scenario.startswith("guest") else paths.PERSONAL
+    live = scenario == "layout"
+    placement = bw.Placement()
+    if live:
+        from invisible_canvas.config import load_config
+        placement = browser_app.placement_for(load_config())
+    asked: list = []
+    profile = bw.make_profile(profile_name, qapp)
+    finished: dict = {}
+
+    def wait(cond, timeout=20.0) -> bool:
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < timeout:
+            qapp.processEvents()
+            if cond():
+                return True
+            time.sleep(0.01)
+        return False
+
+    def track(tab):
+        if id(tab) not in finished:
+            finished[id(tab)] = []
+            tab.loadFinished.connect(lambda ok, k=id(tab): finished[k].append(ok))
+        return tab
+
+    original_new_tab = bw.BrowserWindow.new_tab
+
+    def new_tab(self, url=None, *, background=False):
+        return track(original_new_tab(self, url, background=background))
+
+    bw.BrowserWindow.new_tab = new_tab
+    win = bw.BrowserWindow(profile_name, profile, store.BrowserSettings(home_page=f"{base}/a"), placement=placement,
+                           listen=live, ask=lambda title, text: asked.append(text) or True,
+                           starter=lambda *a: result.setdefault("started", []).append(list(a)))
+    if not live:
+        win.resize(1280, 800)
+        win.show()
+
+    def load(url=None, tab=None, *, action=None) -> bool:
+        tab = tab or win.current()
+        done = finished[id(tab)]
+        n = len(done)
+        if action is not None:
+            action()
+        else:
+            tab.setUrl(QUrl(url))
+        wait(lambda: len(done) > n)
+        wait(lambda: not tab.property("loading"), 3)
+        return bool(done[-1]) if len(done) > n else False
+
+    def call(fn) -> object:
+        box = []
+        fn(lambda v: box.append(v))
+        wait(lambda: box)
+        return box[0] if box else None
+
+    def text(tab=None) -> str:
+        return (call((tab or win.current()).page().toPlainText) or "").strip()
+
+    def js(code, tab=None):
+        return call(lambda cb: (tab or win.current()).page().runJavaScript(code, 0, cb))
+
+    def hits() -> dict:
+        import urllib.request
+        with urllib.request.urlopen(f"{base}/hits") as r:
+            return json.loads(r.read())
+
+    first = win.current()
+    wait(lambda: finished[id(first)] or (scenario == "personal2"), 20)
+
+    if scenario == "personal1":
+        load(f"{base}/set?n=abc")
+        load(f"{base}/echo")
+        result["echo"] = text()
+        win.toggle_bookmark()
+        b = win.new_tab(f"{base}/b")
+        wait(lambda: finished[id(b)])
+        result["tabs"] = [t.url().toString() for t in win.views()]
+    elif scenario == "personal2":
+        wait(lambda: all(finished[id(t)] for t in win.views()))
+        result["restored"] = [t.url().toString() for t in win.views()]
+        result["active"] = win.tabs.currentIndex()
+        result["bookmarks"] = [b["url"] for b in win.bookmarks.items()]
+        result["history"] = [h["url"] for h in win.history.items()]
+        load(f"{base}/echo")
+        result["echo"] = text()
+    elif scenario == "guest1":
+        personal = paths.home() / "Personal"
+        stamps = {str(p): p.stat().st_mtime for p in personal.rglob("*") if p.is_file()} if personal.exists() else {}
+        result["start_tabs"] = [t.url().toString() for t in win.views()]
+        load(f"{base}/echo")
+        result["echo_start"] = text()
+        load(f"{base}/set?g=1")
+        load(f"{base}/echo")
+        result["echo_after"] = text()
+        result["off_the_record"] = profile.isOffTheRecord()
+        result["storage"], result["cache"] = profile.persistentStoragePath(), profile.cachePath()
+        result["history_count"] = len(win.history.items())
+        win.toggle_bookmark()
+        now = {str(p): p.stat().st_mtime for p in personal.rglob("*") if p.is_file()} if personal.exists() else {}
+        result["personal_files_touched"] = sorted(k for k in now if stamps.get(k) != now[k])
+    elif scenario == "guest2":
+        load(f"{base}/echo")
+        result["echo"] = text()
+        result["history"] = [h["url"] for h in win.history.items()]
+        result["bookmarks"] = win.bookmarks.items()
+    elif scenario == "hardexit":
+        load(f"{base}/set?h=1")
+        load(f"{base}/echo")
+        result["echo"] = text()
+    elif scenario == "personal3":
+        load(f"{base}/echo")
+        result["echo"] = text()
+    elif scenario == "nav":
+        result["back_enabled_at_start"] = win.back_btn.isEnabled()
+        load(action=lambda: js("document.getElementById('b').click()"))
+        result["clicked"] = win.current().url().toString()
+        result["back_enabled_after"] = win.back_btn.isEnabled()
+        load(action=win.back_btn.click)
+        result["back"] = win.current().url().toString()
+        load(action=win.forward_btn.click)
+        result["forward"] = win.current().url().toString()
+        before = hits().get("/b", 0)
+        load(action=win.reload_btn.click)
+        result["reload_hits"] = [before, hits().get("/b", 0)]
+        load(action=win.back_btn.click)                                         # /a again: its new-tab link
+        wait(lambda: js("document.readyState === 'complete' && !!document.getElementById('c')") is True, 10)
+        rect = json.loads(js("JSON.stringify(document.getElementById('c').getBoundingClientRect())"))
+        view = win.current()
+        target = view.focusProxy() or view
+        zoom = view.page().zoomFactor()
+        point = QPoint(int((rect["x"] + rect["width"] / 2) * zoom), int((rect["y"] + rect["height"] / 2) * zoom))
+        QtTest.QTest.mouseMove(target, point)
+        QtTest.QTest.mouseClick(target, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+        wait(lambda: win.tabs.count() == 2 and win.views()[-1].url().toString().endswith("/c"))
+        result["new_tab"] = [win.tabs.count(), win.views()[-1].url().toString()]
+        win.tabs.setCurrentIndex(0)
+        js("window.open('/c'); 1")                                              # no click: refused
+        wait(lambda: False, 1.0)
+        result["popup_without_click"] = win.tabs.count()
+        win.tabs.setCurrentIndex(1)
+        wait(lambda: False, 0.3)
+        result["switched_address"] = win.address.text()
+        win.close_tab(1)
+        result["after_close"] = win.tabs.count()
+        win.close_tab(0)
+        nt = win.current()
+        wait(lambda: finished[id(nt)])
+        result["last_closed"] = [win.tabs.count(), nt.url().toString()]
+        win.address.setFocus()
+        win.address.setText(f"127.0.0.1:{port}/b")
+        load(action=win.address.returnPressed.emit)
+        result["typed"] = win.current().url().toString()
+        wait(lambda: False, 0.3)
+        result["title"] = win.windowTitle()
+    elif scenario == "safety":
+        win.current().setUrl(QUrl(f"{base}/notes.txt"))
+        wait(lambda: any(d == ("notes.txt", "saved") for d in win.downloads), 15)
+        win.current().setUrl(QUrl(f"{base}/tool.exe"))
+        wait(lambda: any(d[0] == "tool.exe" for d in win.downloads), 15)
+        result["downloads"] = [list(d) for d in win.downloads]
+        result["asked"] = list(asked)
+        load(f"{base}/geo")
+        wait(lambda: win.current().title().startswith("geo:"), 10)
+        result["geo"] = win.current().title()
+        load(f"{base}/cam")
+        wait(lambda: win.current().title().startswith("cam:"), 10)
+        result["cam"] = win.current().title()
+        result["tls_loaded"] = load(f"https://127.0.0.1:{os.environ['IC_TEST_TLS_PORT']}/a")
+        load(f"{base}/a")
+        js("window.getSelection().selectAllChildren(document.getElementById('p')); 1")
+        wait(lambda: win.current().page().selectedText() != "", 5)
+        snap = call(win.page_snapshot)
+        result["snapshot"] = {"selected": snap.selected, "text": snap.text, "title": snap.title, "url": snap.url}
+        result["blocked"] = [list(b) for b in win.blocked]
+    elif scenario == "switch":
+        ic = link.Listener(link.ic_port())
+        win.layout_name = "split"                                               # as if on the left half
+        win.switch_profile(paths.GUEST)
+        wait(lambda: not win.isVisible(), 5)
+        heard = []
+        wait(lambda: bool(heard.extend(ic.poll()) or heard), 1.0)
+        result["started"] = result.get("started", [])
+        result["closed"] = not win.isVisible()
+        result["heard"] = heard
+        ic.close()
+    elif scenario == "layout":
+        ic = link.Listener(link.ic_port())
+        hwnd = int(win.winId())
+        laptop, proj = placement.laptop, placement.projector
+        result["laptop"] = [laptop.x, laptop.y, laptop.width, laptop.height]
+        result["work"] = list(placement.area())
+        result["projector"] = None if proj is None else [proj.x, proj.y, proj.width, proj.height]
+
+        def settle():
+            wait(lambda: False, 0.8)
+
+        def heard():
+            words = []
+            wait(lambda: bool(words.extend(ic.poll()) or words), 2.0)
+            return words
+
+        win.set_layout("full")
+        settle()
+        result["full"] = {"full_screen": win.isFullScreen(), "rect": list(windows.window_rect(hwnd))}
+        win.set_layout("window")
+        settle()
+        result["window"] = {"maximized": win.isMaximized(), "rect": list(windows.window_rect(hwnd))}
+        win.set_layout("split")
+        settle()
+        result["split"] = {"rect": list(windows.window_rect(hwnd)), "told_ic": heard()}
+        win.set_layout("full")
+        settle()
+        result["unsplit"] = {"told_ic": heard()}
+        link.send(link.browser_port(), "split")
+        wait(lambda: win.layout_name == "split", 3)
+        settle()
+        result["from_ic"] = {"layout": win.layout_name, "rect": list(windows.window_rect(hwnd))}
+        link.send(link.browser_port(), "full")
+        wait(lambda: win.layout_name == "full", 3)
+        result["from_ic_full"] = {"layout": win.layout_name}
+        ic.close()
+    else:
+        raise SystemExit(f"unknown scenario {scenario}")
+
+    win.close()
+    if scenario == "hardexit":                                                  # as the watchdog would, at once
+        Path(out).write_text(json.dumps(result, indent=1), encoding="utf-8")
+        browser_app.close_down(win, profile)
+        t_end = time.monotonic() + float(os.environ.get("IC_TEST_GRACE_S", "0"))
+        while time.monotonic() < t_end:
+            qapp.processEvents()
+            time.sleep(0.01)
+        os._exit(3)
+    browser_app.close_down(win, profile)
+    Path(out).write_text(json.dumps(result, indent=1), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1], int(sys.argv[2]), sys.argv[3]))

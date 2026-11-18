@@ -43,6 +43,12 @@ gemini = [
 groq = [
     "groq>=1.7,<2",
 ]
+# D100 (user, 2026-11-18): Invisible Canvas's own browser (Chromium through Qt WebEngine), its own profiles and data,
+# never the laptop's Chrome. Free (LGPLv3, Qt for Python). Tested with 6.12.0 (Chromium 140); without it the home
+# screen's BROWSER tile says the browser needs it.
+browser = [
+    "PySide6>=6.12,<7",
+]
 # D75 voice writing (brain.md section 9.19): speech to text on this laptop, free and offline (MIT). The model folder
 # (models/whisper/base.en) is downloaded separately. sounddevice (the microphone) already comes with MediaPipe.
 voice = [

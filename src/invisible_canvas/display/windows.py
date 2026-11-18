@@ -1,12 +1,14 @@
-"""The browser on Windows (brain.md D98, D99): finding it, its windows, placing a window, and a live picture of a
-window (`capture`). Windows only (ctypes, winreg: nothing installed); elsewhere every call is a no-op.
+"""Windows' windows (brain.md D98-D100): finding a program's windows, placing a window, the laptop's work area and
+its halves, and a live picture of a window (`capture`). Windows only (ctypes: nothing installed); elsewhere every
+call is a no-op.
 
-- `find_browser()`: Chrome from Windows' App Paths (the current user's, then the machine's), then its usual folders
-  (Program Files, Program Files (x86), the user's AppData); else Microsoft Edge the same way; else None.
-- `launch()`: the browser started on its own (detached: closing Invisible Canvas never closes it).
-- `windows_of(exe)`: its visible top-level windows; `place(hwnd, rect, forbidden)`: a window's visible bounds put at
-  `rect`, Windows' invisible resize borders allowed for; never onto `forbidden` (the projector's display), never
-  topmost; a window that will not go left of the screen is narrowed to end where asked (`shrink_to`).
+- D100 (the user: "I do NOT want to launch or control the Chrome browser installed on the laptop"): nothing here
+  finds or starts Chrome or Edge any more (D98-D99's `find_browser`, `launch`, `open_default_browser` removed); the
+  browser is Invisible Canvas's own (`invisible_canvas.browser`).
+- `windows_of(exe, title_has)`: a program's visible top-level windows; `place(hwnd, rect, forbidden)`: a window's
+  visible bounds put at `rect`, Windows' invisible resize borders allowed for; never onto `forbidden` (the
+  projector's display), never topmost; a window that will not go left of the screen is narrowed to end where asked
+  (`shrink_to`). `halves(area)`: the laptop's left and right halves (D100's split screen).
 - `capture(hwnd)`: the window as it is drawn now (PrintWindow with PW_RENDERFULLCONTENT: live 2026-11-18 the plain
   call gave Chrome all black; this one the whole window in 16-18 ms), without its invisible borders.
 """
@@ -14,70 +16,11 @@ window (`capture`). Windows only (ctypes, winreg: nothing installed); elsewhere 
 from __future__ import annotations
 
 import ctypes
-import os
-import subprocess
 import sys
-import time
-from dataclasses import dataclass
 from pathlib import Path
 
-LAUNCH_WAIT_S = 15.0               # how long a started browser's window is waited for (placed when it appears)
 TOLERANCE_PX = 12                  # a window placed within this of its target counts as placed
-BROWSERS = (("chrome.exe", "Chrome", (r"Google\Chrome\Application\chrome.exe",)),
-            ("msedge.exe", "Edge", (r"Microsoft\Edge\Application\msedge.exe",)))
 WINDOWS = sys.platform == "win32"
-
-
-@dataclass(frozen=True)
-class Browser:
-    name: str                      # "Chrome" | "Edge"
-    exe: str                       # its file name, to find its windows
-    path: str
-
-
-# -- finding the browser -----------------------------------------------------------------------------------------------
-
-def _app_path(exe: str) -> str | None:
-    """Windows' App Paths entry for `exe` (the current user's, then the machine's), if its file exists."""
-    if not WINDOWS:
-        return None
-    import winreg
-    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
-        try:
-            with winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}") as key:
-                value = str(winreg.QueryValue(key, None)).strip().strip('"')
-        except OSError:
-            continue
-        if value and Path(value).is_file():
-            return value
-    return None
-
-
-def _folders() -> list[str]:
-    return [v for v in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"),
-                        os.environ.get("LOCALAPPDATA")) if v]
-
-
-def find_browser(app_path=_app_path, folders=_folders, exists=os.path.isfile) -> Browser | None:
-    for exe, name, relatives in BROWSERS:
-        path = app_path(exe)
-        if path is None:
-            path = next((str(Path(f) / r) for f in folders() for r in relatives if exists(str(Path(f) / r))), None)
-        if path is not None:
-            return Browser(name, exe, path)
-    return None
-
-
-def launch(browser: Browser) -> None:
-    """Started on its own (detached): it lives on after Invisible Canvas closes."""
-    flags = (getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
-    subprocess.Popen([browser.path], creationflags=flags, close_fds=True, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def open_default_browser(url: str = "https://www.google.com") -> None:
-    if WINDOWS:
-        os.startfile(url)                                # noqa: S606  (the user's own default browser)
 
 
 # -- windows -----------------------------------------------------------------------------------------------------------
@@ -128,15 +71,27 @@ def _process_name(hwnd) -> str:
         _kernel32.CloseHandle(handle)
 
 
-def windows_of(exe: str) -> list[int]:
-    """The visible top-level windows (with a title, not owned by another) of the program `exe`, front first."""
+def window_title(hwnd) -> str:
+    if not WINDOWS or not hwnd:
+        return ""
+    n = _user32.GetWindowTextLengthW(wintypes.HWND(hwnd))
+    buf = ctypes.create_unicode_buffer(n + 1)
+    _user32.GetWindowTextW(wintypes.HWND(hwnd), buf, n + 1)
+    return buf.value
+
+
+def windows_of(exe: str | tuple, title_has: str | None = None) -> list[int]:
+    """The visible top-level windows (with a title, not owned by another) of the program `exe` (a file name, or a
+    tuple of them), front first; with `title_has`: only those whose title contains it."""
     if not WINDOWS:
         return []
+    names = {exe.lower()} if isinstance(exe, str) else {e.lower() for e in exe}
     found = []
 
     def each(hwnd, _):
         if (_user32.IsWindowVisible(hwnd) and not _user32.GetWindow(hwnd, GW_OWNER)
-                and _user32.GetWindowTextLengthW(hwnd) > 0 and _process_name(hwnd) == exe.lower()):
+                and _user32.GetWindowTextLengthW(hwnd) > 0 and _process_name(hwnd) in names
+                and (title_has is None or title_has in window_title(hwnd))):
             found.append(int(hwnd))
         return True
 
@@ -203,9 +158,11 @@ def place(hwnd, target: tuple, forbidden: tuple | None = None) -> bool:
     if not _user32.SetWindowPos(h, None, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW):
         return False
     now = window_rect(hwnd)
-    if now is not None and (now[0] > target[0] or now[1] > target[1]):
-        # live 2026-11-18: OpenCV's window will not go left of x = 0, so its 9-px invisible border keeps its visible
-        # edge at x = 9: narrowed instead, so that its right edge still stops at the middle (no overlap)
+    if now is not None and (abs(now[0] - target[0]) > 1 or abs(now[1] - target[1]) > 1):
+        # live 2026-11-18: OpenCV's windows snap to a screen's edge when within 15 px of it (its WM_WINDOWPOSCHANGING),
+        # and their 9-px invisible border puts the outer edge just past the screen's: the visible edge stopped at
+        # x = 9 on the left half (D98) and 9 px left of the middle on the right half (D100, over the browser).
+        # Narrowed instead to what it can cover inside the target: no overlap with the window beside it
         target = shrink_to(now, target)
         x, y, w, hh = outer_for(now, target, _outer_rect(hwnd))
         _user32.SetWindowPos(h, None, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW)
@@ -214,9 +171,12 @@ def place(hwnd, target: tuple, forbidden: tuple | None = None) -> bool:
 
 
 def shrink_to(now: tuple, target: tuple) -> tuple[int, int, int, int]:
-    """`target` (x, y, w, h) starting where the window could go (`now`'s x, y) and ending where `target` ends."""
+    """The part of `target` (x, y, w, h) that the window, where it went (`now`), also covers: it starts no earlier
+    and ends no later than either (x = 9 when it could not reach x = 0; the screen's edge less 9 px on the right)."""
     x, y = max(now[0], target[0]), max(now[1], target[1])
-    return x, y, target[0] + target[2] - x, target[1] + target[3] - y
+    right = min(now[0] + now[2], target[0] + target[2])
+    bottom = min(now[1] + now[3], target[1] + target[3])
+    return x, y, right - x, bottom - y
 
 
 def bring_forward(hwnd) -> None:
@@ -261,6 +221,13 @@ def laptop_display(displays, projector):
     if not others:
         return None
     return next((d for d in others if getattr(d, "primary", False)), others[0])
+
+
+def halves(area: tuple) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    """D100's split screen: the work area's (x, y, w, h) left and right halves, side by side, no gap, no overlap."""
+    x, y, w, h = area
+    left = w // 2
+    return (x, y, left, h), (x + left, y, w - left, h)
 
 
 # -- a live picture of a window ------------------------------------------------------------------------------------------
@@ -334,16 +301,3 @@ def fit(image, size: tuple[int, int], fill=(255, 255, 255)):
     out[y0:y0 + nh, x0:x0 + nw] = cv2.resize(image, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1 else
                                              cv2.INTER_LINEAR)
     return out
-
-
-def board_shaped(area: tuple, board: tuple[int, int], widest: int = 1920) -> tuple[int, int, int, int]:
-    """A place on the laptop for the browser in the board's shape (16:9 for 1280 x 720), at most `widest` px wide
-    (1920 x 1080 at 150 % scaling is a 1280 x 720 page: it fills the board 1:1 in size), at the top left."""
-    x, y, w, h = area
-    bw, bh = board
-    width = min(w, widest)
-    height = int(round(width * bh / bw))
-    if height > h:
-        height = h
-        width = int(round(height * bw / bh))
-    return x, y, width, height

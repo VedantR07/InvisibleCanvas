@@ -103,7 +103,7 @@ def test_the_apps_choices_are_passed_on():
 
 # -- the loop, with a stand-in session, hand and app ---------------------------------------------------------------
 
-def run_home(monkeypatch, cursors, keys, check=True, chrome=None):
+def run_home(monkeypatch, cursors, keys, check=True, browser=None, split=None):
     """`home` with every frame's cursor from `cursors`, every frame's key from `keys` (then Esc). `check`: whether
     the setup check before the home screen succeeds (a list: one result per check)."""
     import contextlib
@@ -125,7 +125,7 @@ def run_home(monkeypatch, cursors, keys, check=True, chrome=None):
         live = SimpleNamespace(image=np.full((8, 8, 3), 90, np.uint8))
         yield SimpleNamespace(canvas_size=SIZE, projector=window, camera=SimpleNamespace(latest=lambda: live),
                               operator=SimpleNamespace(show=lambda view, lines: log["laptop"].append(lines)),
-                              chrome=chrome)   # D99
+                              browser=browser, split=split)   # D99, D100
         log["events"].append("session closed")
 
     def prepare(config, s, tracker, previous=None):

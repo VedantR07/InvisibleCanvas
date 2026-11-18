@@ -60,7 +60,7 @@ class OfflineRecognizer:
 
 
 def run_tool(tool, tmp_path, monkeypatch, argv, schedule, ai_enabled=False, keys=None, voice_enabled=False,
-             chrome=None):
+             browser=None, split=None):
     """schedule(seconds since the first tracked frame, mapper) -> (shape, tip in projector px) or None.
     ai_enabled: `[ai] enabled` for the run (default False: no test reaches a real Ollama unless it asks with
     `--ai` and a fake assistant); None keeps the shipped config's value (D57: on).
@@ -124,7 +124,8 @@ def run_tool(tool, tmp_path, monkeypatch, argv, schedule, ai_enabled=False, keys
         s = FakeSession()
         s.camera = Camera()
         s.projector = SimpleNamespace(show=lambda image: shown.append(image))
-        s.chrome = chrome                                  # D99: Chrome on the board (a stand-in), or none
+        s.browser = browser                                # D99, D100: the browser on the board (a stand-in), or none
+        s.split = split                                    # D100: the laptop's split screen (a stand-in), or none
         yield s
 
     monkeypatch.setattr(tool, "open_session", fake_session)

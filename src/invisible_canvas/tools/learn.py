@@ -313,7 +313,7 @@ def run(config: Config, args, prepared=None) -> int:
             obs = tracker.process(frame.image, frame.timestamp)
             t1 = time.perf_counter()
             shape, hand = points(frame.timestamp, obs)
-            showing = getattr(s, "chrome", None) is not None and s.chrome.on    # D99: Chrome on the board
+            showing = getattr(s, "browser", None) is not None and s.browser.on    # D99, D100: the browser on the board
             pointer = None if hand is None else hand.pointer
             if showing:                                 # the board gets no hand: nothing drawn or pressed
                 hand = None
@@ -410,16 +410,21 @@ def run(config: Config, args, prepared=None) -> int:
             img = renderer.render(controller, step.cursor, lit)
             if warning is not None:
                 img = with_message(img, warning)
-            if showing:                                 # D99: Chrome's live picture instead (the lesson kept)
-                img = s.chrome.frame(time.perf_counter(), pointer, lit)
+            if showing:                                 # D99, D100: the browser's live picture instead
+                img = s.browser.frame(time.perf_counter(), pointer, lit)
             s.projector.show(img)
             key = cv2.pollKey()
             typed_key = 0 < key < 256 and controller.type_key(key)     # D89: an answer being typed takes the keys
-            if getattr(s, "chrome", None) is not None and not typed_key and key in (ord("w"), ord("W")):
-                text = s.chrome.toggle()                # D99: Chrome on the whole board / back; the lesson kept
-                if not s.chrome.on:
+            if getattr(s, "browser", None) is not None and not typed_key and key in (ord("w"), ord("W")):
+                text = s.browser.toggle()               # D99, D100: the browser on the whole board / back
+                if not s.browser.on:
                     controller.show_notice(text)
                 print(text)
+            if getattr(s, "split", None) is not None:  # D100: the laptop's split screen: B, or the browser's SPLIT
+                said = s.split.toggle() if not typed_key and key in (ord("b"), ord("B")) else s.split.poll()
+                if said:
+                    controller.show_notice(said)
+                    print(said)
             if typed_key:
                 key = -1
             t2 = time.perf_counter()
@@ -440,7 +445,7 @@ def run(config: Config, args, prepared=None) -> int:
                     + (f" | topic: {runner.lesson.topic}" if runner is not None and runner.lesson.topic else ""),
                     f"TYPE THE ANSWER (Enter sends, Esc cancels): {controller.typed}_" if controller.typing else
                     ("TWO FINGERS: scrolling the sheet" if scrolling else HELP),
-                    "keys: c check the setup  w Chrome on the board  z undo  y redo  s save  ESC back home"])
+                    "keys: c check the setup  w browser on the board  b split screen  z undo  y redo  s save  ESC back home"])
             if check or key in (ord("c"), ord("C")):
                 check_setup(frame.timestamp, "button" if check else "key")
                 watch.reset(board_corners(mapper, watched(controller)))

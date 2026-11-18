@@ -1,0 +1,962 @@
+"""The built-in browser's window (brain.md D100): Chromium (Qt WebEngine) with large, touch-sized controls in
+Invisible Canvas's look (D95 white and ink blue; D96 dark when Settings says so).
+
+- The bar: BACK, FORWARD, RELOAD (STOP while loading), HOME, the address bar (a lock for HTTPS, "Not secure" for
+  http), the star (bookmark this page), BOOKMARKS, HISTORY, the profile (PERSONAL / GUEST, switched there), SPLIT
+  (the laptop's left half, Invisible Canvas on the right), FULL SCREEN, SETTINGS, CLOSE. Tabs below it: large, each
+  with its own close button; + opens one. The usual keys work too (Ctrl+T, Ctrl+W, Ctrl+L, Alt+Left, F5, F11...).
+- One profile per window and per program (`app`): Personal keeps its sign-ins, cookies, bookmarks, history and the
+  open tabs on this laptop; Guest keeps nothing (an off-the-record profile; its lists in memory). Switching starts
+  the other profile's window and closes this one: the two never share a program, a page or a list.
+- Safety: a site's camera, microphone, screen, location, notifications, clipboard and fonts are refused (the camera
+  is Invisible Canvas's own); an invalid certificate is never accepted; popups only from a click; downloads asked
+  for one by one, programs and scripts refused (`BLOCKED_DOWNLOADS`); no password is ever saved (Qt WebEngine has no
+  password store; nothing here keeps what is typed in a page).
+- Placement: on the laptop's display only (`Placement`), never the projector's: full screen, a window, or the left
+  half (`windows.place`, the same as D98's measured split). The words to and from Invisible Canvas: `link`.
+- Later AI features start from `page_snapshot` (`actions`); none exists yet.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6 import QtCore, QtGui, QtWidgets
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtWebEngineCore import (QWebEngineDownloadRequest, QWebEnginePage, QWebEnginePermission,
+                                     QWebEngineProfile, QWebEngineProfileBuilder, QWebEngineSettings)
+from PySide6.QtWebEngineWidgets import QWebEngineView
+
+from .. import style
+from ..display import windows
+from . import actions, launcher, link, paths, store, urls
+
+ICON_FONT = "Segoe Fluent Icons"
+ICONS = {
+    "back": "", "forward": "", "reload": "", "stop": "", "home": "", "add": "",
+    "star": "", "starred": "", "bookmarks": "", "history": "", "settings": "",
+    "full": "", "unfull": "", "personal": "", "guest": "", "lock": "",
+    "warning": "", "globe": "", "split": "", "close": "", "x": "",
+    "delete": "", "search": "", "more": "",
+}
+BLOCKED_DOWNLOADS = {
+    ".exe", ".msi", ".msix", ".msixbundle", ".appx", ".appxbundle", ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl",
+    ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".url", ".reg",
+    ".jar", ".dll", ".sys", ".inf", ".msc", ".application", ".gadget", ".iso", ".img", ".vhd", ".vhdx",
+}
+PERMISSION_NAMES = {
+    "MediaAudioCapture": "the microphone", "MediaVideoCapture": "the camera",
+    "MediaAudioVideoCapture": "the camera and microphone", "DesktopVideoCapture": "the screen",
+    "DesktopAudioVideoCapture": "the screen and sound", "Geolocation": "the location",
+    "Notifications": "notifications", "ClipboardReadWrite": "the clipboard", "LocalFontsAccess": "the fonts",
+    "MouseLock": "the mouse pointer",
+}
+COMPACT_BELOW = 1100              # logical px: narrower (the split's half: 853), the bar folds BOOKMARKS, HISTORY,
+                                  # SETTINGS and HOME into MORE, so the address bar keeps its room (live 2026-11-18)
+SESSION_SAVE_MS = 1200             # the open tabs saved this long after a change (Personal)
+LINK_POLL_MS = 150
+TOAST_MS = 4500
+
+
+def hex_of(bgr) -> str:
+    b, g, r = bgr
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def stylesheet(theme: str) -> str:
+    p = style.palette(theme)
+    c = {k: hex_of(getattr(p, k)) for k in ("bg", "surface", "surface_2", "edge", "text", "muted", "off", "accent",
+                                            "accent_tint", "on_accent", "toast")}
+    return """
+QMainWindow, QWidget#central {{ background: {bg}; }}
+QWidget {{ font-family: "Segoe UI"; font-size: 15px; color: {text}; }}
+QFrame#bar {{ background: {surface}; border-bottom: 1px solid {edge}; }}
+QToolButton {{ font-family: "{icon}"; font-size: 21px; color: {text}; background: transparent; border: none;
+              border-radius: 14px; min-width: 54px; min-height: 54px; max-height: 54px; }}
+QToolButton:hover {{ background: {surface_2}; }}
+QToolButton:pressed, QToolButton:checked {{ background: {accent_tint}; color: {accent}; }}
+QToolButton:disabled {{ color: {off}; }}
+QToolButton#tabclose {{ font-size: 13px; min-width: 34px; min-height: 34px; max-height: 34px; border-radius: 10px; }}
+QToolButton#profile {{ font-family: "Segoe UI Semibold"; font-size: 15px; padding: 0 16px; border: 1px solid {edge};
+                      border-radius: 27px; }}
+QToolButton#profile[guest="true"] {{ background: {text}; color: {surface}; border-color: {text}; }}
+QToolButton::menu-indicator {{ image: none; width: 0; }}
+QLineEdit#address {{ font-size: 18px; background: {surface_2}; border: 2px solid transparent; border-radius: 27px;
+                    padding: 0 18px 0 50px; min-height: 50px; selection-background-color: {accent_tint};
+                    selection-color: {text}; }}
+QLineEdit#address:focus {{ border-color: {accent}; background: {surface}; }}
+QLabel#secure {{ font-family: "{icon}"; font-size: 17px; color: {muted}; background: transparent; }}
+QLabel#secure[state="insecure"] {{ color: #b3261e; }}
+QTabWidget::pane {{ border: none; background: {surface}; }}
+QTabBar {{ background: {bg}; }}
+QTabBar::tab {{ font-size: 15px; color: {muted}; background: {bg}; min-width: 170px; max-width: 280px;
+               min-height: 48px; padding: 0 6px 0 16px; margin: 6px 2px 0 2px; border-top-left-radius: 12px;
+               border-top-right-radius: 12px; }}
+QTabBar::tab:selected {{ background: {surface}; color: {text}; }}
+QTabBar::tab:hover:!selected {{ background: {surface_2}; }}
+QTabBar QToolButton {{ background: {bg}; }}
+QProgressBar#loading {{ background: transparent; border: none; max-height: 3px; }}
+QProgressBar#loading::chunk {{ background: {accent}; }}
+QFrame#panel {{ background: {surface}; border-left: 1px solid {edge}; }}
+QLabel#panelTitle {{ font-family: "Segoe UI Semibold"; font-size: 20px; }}
+QLabel#hint {{ color: {muted}; font-size: 14px; }}
+QListWidget {{ background: {surface}; border: none; font-size: 16px; outline: none; }}
+QListWidget::item {{ min-height: 58px; padding: 4px 12px; border-radius: 12px; }}
+QListWidget::item:hover {{ background: {surface_2}; }}
+QListWidget::item:selected {{ background: {accent_tint}; color: {text}; }}
+QPushButton {{ font-family: "Segoe UI Semibold"; font-size: 15px; color: {text}; background: {surface_2};
+              border: 1px solid {edge}; border-radius: 12px; min-height: 48px; padding: 0 18px; }}
+QPushButton:hover {{ border-color: {accent}; }}
+QPushButton#primary {{ background: {accent}; color: {on_accent}; border-color: {accent}; }}
+QComboBox, QLineEdit {{ font-size: 16px; background: {surface_2}; border: 1px solid {edge}; border-radius: 12px;
+                       min-height: 46px; padding: 0 12px; }}
+QComboBox QAbstractItemView {{ font-size: 16px; background: {surface}; selection-background-color: {accent_tint};
+                              selection-color: {text}; }}
+QLabel#toast {{ background: {toast}; color: {toast_text}; border-radius: 14px; padding: 12px 22px;
+               font-family: "Segoe UI Semibold"; font-size: 16px; }}
+QMenu {{ background: {surface}; border: 1px solid {edge}; padding: 6px; font-size: 16px; }}
+QMenu::item {{ padding: 12px 28px; border-radius: 10px; }}
+QMenu::item:selected {{ background: {accent_tint}; }}
+QMessageBox QLabel {{ font-size: 16px; }}
+""".format(icon=ICON_FONT, toast_text=c["surface"] if theme == "dark" else "#ffffff", **c)
+
+
+def wrappable(path) -> str:
+    """A folder's path that a label can wrap (a zero-width space after each backslash)."""
+    return str(path).replace(chr(92), chr(92) + chr(0x200B))
+
+
+def list_widget() -> QtWidgets.QListWidget:
+    w = QtWidgets.QListWidget()
+    w.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    w.setTextElideMode(Qt.TextElideMode.ElideRight)
+    w.setWordWrap(False)
+    return w
+
+
+def make_profile(profile_name: str, parent) -> QWebEngineProfile:
+    """Personal: Chromium's storage in its own folder (cookies kept, session cookies too: sign-ins survive a
+    restart); Guest: off the record (nothing written)."""
+    folder = paths.profile_dir(profile_name)
+    if folder is None:
+        profile = QWebEngineProfileBuilder.createOffTheRecordProfile(parent)
+    else:
+        builder = QWebEngineProfileBuilder()
+        builder.setPersistentStoragePath(str(folder / "Storage"))
+        builder.setCachePath(str(folder / "Cache"))
+        builder.setPersistentCookiesPolicy(QWebEngineProfile.PersistentCookiesPolicy.ForcePersistentCookies)
+        builder.setPersistentPermissionsPolicy(QWebEngineProfile.PersistentPermissionsPolicy.AskEveryTime)
+        profile = builder.createProfile("Personal", parent)
+    profile.setPersistentPermissionsPolicy(QWebEngineProfile.PersistentPermissionsPolicy.AskEveryTime)
+    profile.setDownloadPath(str(paths.downloads_dir()))
+    profile.setSpellCheckEnabled(False)
+    profile.setPushServiceEnabled(False)
+    a, s = QWebEngineSettings.WebAttribute, profile.settings()
+    for attribute, on in ((a.FullScreenSupportEnabled, True), (a.PdfViewerEnabled, True),
+                          (a.ScrollAnimatorEnabled, True), (a.JavascriptCanOpenWindows, False),
+                          (a.LocalContentCanAccessRemoteUrls, False), (a.LocalContentCanAccessFileUrls, False),
+                          (a.AllowRunningInsecureContent, False), (a.AllowGeolocationOnInsecureOrigins, False),
+                          (a.DnsPrefetchEnabled, False)):
+        s.setAttribute(attribute, on)
+    return profile
+
+
+class Placement:
+    """The laptop's display (never the projector's): its Qt screen, its work area (physical px) and the projector's
+    rectangle, which no browser window may cover."""
+
+    def __init__(self, laptop=None, projector=None):
+        self.laptop, self.projector = laptop, projector
+
+    def screen(self) -> QtGui.QScreen:
+        app = QtWidgets.QApplication.instance()
+        screens = app.screens()
+        if self.laptop is not None:
+            for s in screens:
+                if (s.geometry().x(), s.geometry().y()) == (self.laptop.x, self.laptop.y):
+                    return s
+        not_projector = [s for s in screens if self.projector is None
+                         or (s.geometry().x(), s.geometry().y()) != (self.projector.x, self.projector.y)]
+        primary = app.primaryScreen()
+        return primary if primary in not_projector or not not_projector else not_projector[0]
+
+    def area(self):
+        return windows.work_area(self.laptop) if self.laptop is not None else None
+
+    def forbidden(self):
+        p = self.projector
+        return None if p is None else (p.x, p.y, p.width, p.height)
+
+
+class Page(QWebEnginePage):
+    def __init__(self, profile: QWebEngineProfile, browser: BrowserWindow, parent):
+        super().__init__(profile, parent)
+        self._browser = browser
+        self.permissionRequested.connect(self._permission)
+        self.certificateError.connect(self._certificate)
+        self.fullScreenRequested.connect(browser._page_full_screen)
+
+    def createWindow(self, kind):                        # a link to a new tab (target=_blank, Ctrl / middle click)
+        background = kind == QWebEnginePage.WebWindowType.WebBrowserBackgroundTab
+        return self._browser.new_tab(None, background=background).page()
+
+    def _permission(self, permission: QWebEnginePermission) -> None:
+        name = getattr(permission.permissionType(), "name", str(permission.permissionType()))
+        permission.deny()
+        what = PERMISSION_NAMES.get(name, "a permission")
+        host = permission.origin().host() or "A page"
+        self._browser.blocked.append((host, name))
+        self._browser.toast(f"{host} asked for {what}: refused" + (" (Invisible Canvas uses the camera)"
+                                                                   if "Video" in name else ""))
+
+    def _certificate(self, error) -> None:
+        error.rejectCertificate()                         # never accepted (D100: SSL never turned off)
+        host = error.url().host()
+        self._browser.blocked.append((host, "certificate"))
+        self._browser.toast(f"{host}: its security certificate is not valid, so it was not opened")
+
+
+class Tab(QWebEngineView):
+    def __init__(self, browser: BrowserWindow, profile: QWebEngineProfile):
+        super().__init__()
+        self.setPage(Page(profile, browser, self))
+        self.page().setZoomFactor(browser.settings.zoom / 100)
+
+
+class AddressBar(QtWidgets.QLineEdit):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("address")
+        self.setPlaceholderText("Search or type an address")
+        self.secure = QtWidgets.QLabel(self)
+        self.secure.setObjectName("secure")
+        self.secure.setGeometry(18, 0, 26, 50)
+        self.secure.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.secure.setGeometry(18, 0, 26, self.height())
+
+    def mousePressEvent(self, e):
+        first = not self.hasFocus()
+        super().mousePressEvent(e)
+        if first:
+            self.selectAll()
+
+    def show_url(self, url: str) -> None:
+        if not (self.hasFocus() and self.isModified()):
+            self.setText("" if url in ("about:blank", "") else url)
+            self.setCursorPosition(0)
+        state = urls.security(url)
+        self.secure.setText(ICONS["lock"] if state == "secure" else ICONS["warning"] if state == "insecure" else
+                            ICONS["search"])
+        self.secure.setToolTip({"secure": "Secure (HTTPS)", "insecure": "Not secure (http)"}.get(state, ""))
+        self.secure.setProperty("state", state)
+        self.secure.style().unpolish(self.secure)
+        self.secure.style().polish(self.secure)
+
+
+class BrowserWindow(QtWidgets.QMainWindow):
+    def __init__(self, profile_name: str, profile: QWebEngineProfile, settings: store.BrowserSettings, *,
+                 theme: str = "light", placement: Placement | None = None, listen: bool = True,
+                 restore: bool = True, ask=None, starter=launcher.start):
+        super().__init__()
+        self.profile_name, self.profile, self.settings, self.theme = profile_name, profile, settings, theme
+        self.placement = placement or Placement()
+        self.bookmarks, self.history, self.session = store.for_profile(profile_name)
+        self.layout_name = "window"
+        self.blocked: list[tuple[str, str]] = []         # what pages asked for and did not get (shown, and tested)
+        self.downloads: list[tuple[str, str]] = []       # (file name, what happened)
+        self._ask = ask or self._ask_dialog              # a question to the user (the tests answer it)
+        self._start = starter
+        self._page_full = False
+        self._closing = False
+        self._switching = False                          # closing for the other profile: the split stays
+        self.setWindowTitle(launcher.APP_TITLE)
+        self.setStyleSheet(stylesheet(theme))
+        self.setWindowIcon(self._glyph_icon(ICONS["globe"]))
+        self.setMinimumSize(560, 420)
+        self._build()
+        self.profile.downloadRequested.connect(self._download)
+        self._save_timer = QTimer(self, singleShot=True, interval=SESSION_SAVE_MS, timeout=self.save_session)
+        self.listener = link.Listener(link.browser_port()) if listen else None
+        if self.listener is not None:
+            self._link_timer = QTimer(self, interval=LINK_POLL_MS, timeout=self._poll_link)
+            self._link_timer.start()
+        tabs, active = self.session.load() if restore else ([], 0)
+        for url in tabs:
+            self.new_tab(url, background=True)
+        if not tabs:
+            self.new_tab(self.settings.home_page)
+        self.tabs.setCurrentIndex(active)
+        self._sync()
+
+    # -- building ------------------------------------------------------------------------------------------------
+
+    def _glyph_icon(self, glyph: str) -> QtGui.QIcon:
+        pix = QtGui.QPixmap(64, 64)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QtGui.QPainter(pix)
+        p.setFont(QtGui.QFont(ICON_FONT, 34))
+        p.setPen(QtGui.QColor(hex_of(style.palette(self.theme).accent)))
+        p.drawText(pix.rect(), Qt.AlignmentFlag.AlignCenter, glyph)
+        p.end()
+        return QtGui.QIcon(pix)
+
+    def _button(self, icon: str, tip: str, slot, *, checkable=False, name=None) -> QtWidgets.QToolButton:
+        b = QtWidgets.QToolButton()
+        b.setText(ICONS[icon])
+        b.setToolTip(tip)
+        b.setAccessibleName(tip)
+        b.setCheckable(checkable)
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        if name:
+            b.setObjectName(name)
+        b.clicked.connect(slot)
+        return b
+
+    def _build(self) -> None:
+        central = QtWidgets.QWidget(objectName="central")
+        outer = QtWidgets.QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        bar = QtWidgets.QFrame(objectName="bar")
+        row = QtWidgets.QHBoxLayout(bar)
+        row.setContentsMargins(10, 8, 10, 8)
+        row.setSpacing(4)
+        self.back_btn = self._button("back", "Back (Alt+Left)", lambda: self.go(-1))
+        self.forward_btn = self._button("forward", "Forward (Alt+Right)", lambda: self.go(1))
+        self.reload_btn = self._button("reload", "Reload (F5)", self._reload_or_stop)
+        self.home_btn = self._button("home", "Home page", self.go_home)
+        self.address = AddressBar()
+        self.address.setMinimumWidth(220)
+        self.address.returnPressed.connect(lambda: self.navigate(self.address.text()))
+        self.star_btn = self._button("star", "Bookmark this page (Ctrl+D)", self.toggle_bookmark)
+        self.bookmarks_btn = self._button("bookmarks", "Bookmarks", lambda: self.show_panel("bookmarks"),
+                                          checkable=True)
+        self.history_btn = self._button("history", "History (Ctrl+H)", lambda: self.show_panel("history"),
+                                        checkable=True)
+        self.profile_btn = QtWidgets.QToolButton(objectName="profile")
+        self.profile_btn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.profile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.profile_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        menu = QtWidgets.QMenu(self.profile_btn)
+        for name, text in ((paths.PERSONAL, "Personal: kept on this laptop"),
+                           (paths.GUEST, "Guest: erased when it closes")):
+            act = menu.addAction(text)
+            act.setCheckable(True)
+            act.setChecked(name == self.profile_name)
+            act.triggered.connect(lambda _=False, n=name: self.switch_profile(n))
+        self.profile_btn.setMenu(menu)
+        label = paths.LABELS[self.profile_name]
+        self.profile_btn.setText(label)
+        self.profile_btn.setToolTip(f"Profile: {label}. Choose Personal or Guest")
+        self.profile_btn.setProperty("guest", self.profile_name == paths.GUEST)
+        self.split_btn = self._button("split", "Split screen: the browser on the left, Invisible Canvas on the right",
+                                      self.toggle_split, checkable=True)
+        self.full_btn = self._button("full", "Full screen (F11)", self.toggle_full_screen)
+        self.settings_btn = self._button("settings", "Settings", lambda: self.show_panel("settings"), checkable=True)
+        self.close_btn = self._button("close", "Close the browser", self.close)
+        self.more_btn = self._button("more", "More: bookmarks, history, settings, home page", lambda: None)
+        self.more_btn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
+        more = QtWidgets.QMenu(self.more_btn)
+        more.addAction("Home page", self.go_home)
+        more.addAction("Bookmarks", lambda: self.show_panel("bookmarks"))
+        more.addAction("History", lambda: self.show_panel("history"))
+        more.addAction("Settings", lambda: self.show_panel("settings"))
+        self.more_btn.setMenu(more)
+        self.more_btn.hide()
+        for w in (self.back_btn, self.forward_btn, self.reload_btn, self.home_btn):
+            row.addWidget(w)
+        row.addSpacing(6)
+        row.addWidget(self.address, 1)
+        row.addSpacing(6)
+        for w in (self.star_btn, self.bookmarks_btn, self.history_btn, self.more_btn):
+            row.addWidget(w)
+        row.addSpacing(6)
+        row.addWidget(self.profile_btn)
+        row.addSpacing(6)
+        for w in (self.split_btn, self.full_btn, self.settings_btn, self.close_btn):
+            row.addWidget(w)
+        self.bar = bar
+        outer.addWidget(bar)
+        self.loading = QtWidgets.QProgressBar(objectName="loading", textVisible=False)
+        self.loading.setRange(0, 100)
+        self.loading.setFixedHeight(3)
+        self.loading.hide()
+        outer.addWidget(self.loading)
+
+        body = QtWidgets.QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setMovable(True)
+        self.tabs.setElideMode(Qt.TextElideMode.ElideRight)
+        self.tabs.setUsesScrollButtons(True)
+        self.tabs.tabBar().setExpanding(False)
+        self.tabs.currentChanged.connect(lambda _i: (self._sync(), self._save_soon()))
+        self.tabs.tabBar().tabMoved.connect(lambda *_: self._save_soon())
+        self.new_tab_btn = self._button("add", "New tab (Ctrl+T)", lambda: self.new_tab(self.settings.home_page))
+        self.tabs.setCornerWidget(self.new_tab_btn, Qt.Corner.TopRightCorner)
+        body.addWidget(self.tabs, 1)
+        self.panel = self._build_panel()
+        self.panel.hide()
+        body.addWidget(self.panel)
+        outer.addLayout(body, 1)
+        self.setCentralWidget(central)
+
+        self.toast_label = QtWidgets.QLabel(central, objectName="toast")
+        self.toast_label.setWordWrap(False)
+        self.toast_label.hide()
+        self._toast_timer = QTimer(self, singleShot=True, interval=TOAST_MS, timeout=self.toast_label.hide)
+        self._shortcuts()
+
+    def _build_panel(self) -> QtWidgets.QFrame:
+        panel = QtWidgets.QFrame(objectName="panel")
+        panel.setFixedWidth(440)
+        v = QtWidgets.QVBoxLayout(panel)
+        v.setContentsMargins(18, 14, 14, 18)
+        v.setSpacing(10)
+        head = QtWidgets.QHBoxLayout()
+        self.panel_title = QtWidgets.QLabel(objectName="panelTitle")
+        head.addWidget(self.panel_title, 1)
+        head.addWidget(self._button("x", "Close", self.hide_panel))
+        v.addLayout(head)
+        self.panel_pages = QtWidgets.QStackedWidget()
+        v.addWidget(self.panel_pages, 1)
+
+        # bookmarks
+        page = QtWidgets.QWidget()
+        pv = QtWidgets.QVBoxLayout(page)
+        pv.setContentsMargins(0, 0, 0, 0)
+        self.bookmark_list = list_widget()
+        self.bookmark_list.itemClicked.connect(self._open_item)
+        pv.addWidget(self.bookmark_list, 1)
+        remove = QtWidgets.QPushButton("Remove the selected bookmark")
+        remove.clicked.connect(self._remove_bookmark)
+        pv.addWidget(remove)
+        self.bookmarks_hint = QtWidgets.QLabel(objectName="hint", wordWrap=True)
+        pv.addWidget(self.bookmarks_hint)
+        self.panel_pages.addWidget(page)
+
+        # history
+        page = QtWidgets.QWidget()
+        pv = QtWidgets.QVBoxLayout(page)
+        pv.setContentsMargins(0, 0, 0, 0)
+        self.history_list = list_widget()
+        self.history_list.itemClicked.connect(self._open_item)
+        pv.addWidget(self.history_list, 1)
+        clear = QtWidgets.QPushButton("Clear the history")
+        clear.clicked.connect(self._clear_history)
+        pv.addWidget(clear)
+        self.history_hint = QtWidgets.QLabel(objectName="hint", wordWrap=True)
+        pv.addWidget(self.history_hint)
+        self.panel_pages.addWidget(page)
+
+        # settings
+        page = QtWidgets.QWidget()
+        form = QtWidgets.QVBoxLayout(page)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setSpacing(8)
+        form.addWidget(QtWidgets.QLabel("Home page"))
+        self.home_edit = QtWidgets.QLineEdit(self.settings.home_page)
+        self.home_edit.editingFinished.connect(self._home_changed)
+        form.addWidget(self.home_edit)
+        use_this = QtWidgets.QPushButton("Use the page open now")
+        use_this.clicked.connect(lambda: (self.home_edit.setText(self.current().url().toString()),
+                                          self._home_changed()))
+        form.addWidget(use_this)
+        form.addWidget(QtWidgets.QLabel("Search with"))
+        self.engine_box = QtWidgets.QComboBox()
+        self.engine_box.addItems(list(urls.SEARCH_ENGINES))
+        self.engine_box.setCurrentText(self.settings.search_engine)
+        self.engine_box.currentTextChanged.connect(self._engine_changed)
+        form.addWidget(self.engine_box)
+        form.addWidget(QtWidgets.QLabel("Page size (larger reads better on the wall)"))
+        self.zoom_box = QtWidgets.QComboBox()
+        self.zoom_box.addItems([f"{z} %" for z in store.ZOOMS])
+        self.zoom_box.setCurrentText(f"{self.settings.zoom} %")
+        self.zoom_box.currentTextChanged.connect(self._zoom_changed)
+        form.addWidget(self.zoom_box)
+        form.addWidget(QtWidgets.QLabel("The browser starts in"))
+        self.start_box = QtWidgets.QComboBox()
+        self.start_box.addItems([paths.LABELS[p] for p in paths.PROFILES])
+        self.start_box.setCurrentText(paths.LABELS[self.settings.start_profile])
+        self.start_box.currentTextChanged.connect(self._start_changed)
+        form.addWidget(self.start_box)
+        if self.profile_name == paths.PERSONAL:
+            clear_data = QtWidgets.QPushButton("Sign out of every site (clear cookies)")
+            clear_data.clicked.connect(self._clear_cookies)
+            form.addSpacing(6)
+            form.addWidget(clear_data)
+        about = QtWidgets.QLabel(objectName="hint", wordWrap=True)
+        folder = paths.profile_dir(paths.PERSONAL) if self.profile_name == paths.PERSONAL else None
+        about.setText(
+            (f"Personal keeps its sign-ins, bookmarks, history and tabs in {wrappable(folder)}. " if folder else
+             "Guest keeps nothing: its pages, cookies and history are erased when it closes. ")
+            + f"Downloads are asked for and saved in {wrappable(paths.downloads_dir())}; programs and scripts are "
+            "refused. "
+            "Passwords are never saved by this browser. A site's camera, microphone and location are refused.")
+        form.addSpacing(6)
+        form.addWidget(about)
+        form.addStretch(1)
+        self.panel_pages.addWidget(page)
+        return panel
+
+    def _shortcuts(self) -> None:
+        def key(seq, slot):
+            QtGui.QShortcut(QtGui.QKeySequence(seq), self, activated=slot)
+
+        key("Ctrl+T", lambda: self.new_tab(self.settings.home_page))
+        key("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex()))
+        key("Ctrl+Tab", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() + 1) % self.tabs.count()))
+        key("Ctrl+Shift+Tab", lambda: self.tabs.setCurrentIndex((self.tabs.currentIndex() - 1) % self.tabs.count()))
+        key("Ctrl+L", self._focus_address)
+        key("F6", self._focus_address)
+        key("Alt+Left", lambda: self.go(-1))
+        key("Alt+Right", lambda: self.go(1))
+        key("F5", lambda: self.current().reload())
+        key("Ctrl+R", lambda: self.current().reload())
+        key("Alt+Home", self.go_home)
+        key("Ctrl+D", self.toggle_bookmark)
+        key("Ctrl+H", lambda: self.show_panel("history"))
+        key("Ctrl+Shift+O", lambda: self.show_panel("bookmarks"))
+        key("F11", self.toggle_full_screen)
+        key("Ctrl+=", lambda: self._zoom_by(0.1))
+        key("Ctrl++", lambda: self._zoom_by(0.1))
+        key("Ctrl+-", lambda: self._zoom_by(-0.1))
+        key("Ctrl+0", lambda: self.current().page().setZoomFactor(self.settings.zoom / 100))
+        key("Escape", self._escape)
+
+    # -- tabs ----------------------------------------------------------------------------------------------------
+
+    def current(self) -> Tab:
+        return self.tabs.currentWidget()
+
+    def views(self) -> list[Tab]:
+        return [self.tabs.widget(i) for i in range(self.tabs.count())]
+
+    def new_tab(self, url: str | None = None, *, background: bool = False) -> Tab:
+        tab = Tab(self, self.profile)
+        tab.titleChanged.connect(lambda title, t=tab: self._titled(t, title))
+        tab.urlChanged.connect(lambda _u, t=tab: (self._sync() if t is self.current() else None, self._save_soon()))
+        tab.iconChanged.connect(lambda icon, t=tab: self._set_tab_icon(t, icon))
+        tab.loadStarted.connect(lambda t=tab: self._loading(t, 0))
+        tab.loadProgress.connect(lambda n, t=tab: self._loading(t, n))
+        tab.loadFinished.connect(lambda ok, t=tab: self._loaded(t, ok))
+        tab.page().renderProcessTerminated.connect(
+            lambda *_: self.toast("This page stopped working: press Reload"))
+        index = self.tabs.addTab(tab, "New tab")
+        close = self._button("x", "Close this tab (Ctrl+W)", lambda _=False, t=tab: self.close_tab(self.tabs.indexOf(t)),
+                             name="tabclose")
+        self.tabs.tabBar().setTabButton(index, QtWidgets.QTabBar.ButtonPosition.RightSide, close)
+        if url:
+            tab.setUrl(QUrl(url))
+        if not background:
+            self.tabs.setCurrentIndex(index)
+        self._save_soon()
+        return tab
+
+    def close_tab(self, index: int) -> None:
+        if index < 0 or index >= self.tabs.count():
+            return
+        tab = self.tabs.widget(index)
+        self.tabs.removeTab(index)
+        tab.setParent(None)
+        tab.deleteLater()
+        if self.tabs.count() == 0:                        # never an empty window: the home page again
+            self.new_tab(self.settings.home_page)
+        self._sync()
+        self._save_soon()
+
+    def _titled(self, tab: Tab, title: str) -> None:
+        i = self.tabs.indexOf(tab)
+        if i >= 0:
+            self.tabs.setTabText(i, title or "New tab")
+            self.tabs.setTabToolTip(i, title)
+        self.history.retitle(tab.url().toString(), title)
+        if tab is self.current():
+            self._sync()
+
+    def _set_tab_icon(self, tab: Tab, icon) -> None:
+        i = self.tabs.indexOf(tab)
+        if i >= 0:
+            self.tabs.setTabIcon(i, icon)
+
+    def _loading(self, tab: Tab, percent: int) -> None:
+        tab.setProperty("loading", percent < 100)
+        if tab is self.current():
+            self.loading.setValue(percent)
+            self.loading.setVisible(percent < 100)
+            self._sync_reload(True)
+
+    def _loaded(self, tab: Tab, ok: bool) -> None:
+        tab.setProperty("loading", False)
+        if ok:
+            self.history.add(tab.url().toString(), tab.title())
+        if tab is self.current():
+            self.loading.hide()
+            self._sync()
+
+    # -- navigation ----------------------------------------------------------------------------------------------
+
+    def navigate(self, text: str) -> None:
+        url = urls.to_url(text, self.settings.search_engine)
+        if not url:
+            return
+        self.current().setUrl(QUrl(url))
+        self.current().setFocus()
+
+    def go(self, step: int) -> None:
+        """Back (-1) or forward (+1) in the tab's history. Through the history itself: live 2026-11-18, Qt's
+        view.back() did nothing after a reload (the history's back() went at once)."""
+        history = self.current().page().history()
+        if step < 0 and history.canGoBack():
+            history.back()
+        elif step > 0 and history.canGoForward():
+            history.forward()
+
+    def go_home(self) -> None:
+        self.current().setUrl(QUrl(self.settings.home_page))
+
+    def _reload_or_stop(self) -> None:
+        tab = self.current()
+        if tab.property("loading"):
+            tab.stop()
+        else:
+            tab.reload()
+
+    def _focus_address(self) -> None:
+        self.address.setFocus()
+        self.address.selectAll()
+
+    def _zoom_by(self, step: float) -> None:
+        page = self.current().page()
+        page.setZoomFactor(max(0.5, min(3.0, page.zoomFactor() + step)))
+
+    def _escape(self) -> None:
+        if self._page_full:
+            self.current().page().triggerAction(QWebEnginePage.WebAction.ExitFullScreen)
+        elif self.panel.isVisible():
+            self.hide_panel()
+        elif self.current().property("loading"):
+            self.current().stop()
+
+    def _sync_reload(self, loading: bool) -> None:
+        self.reload_btn.setText(ICONS["stop"] if loading else ICONS["reload"])
+        self.reload_btn.setToolTip("Stop" if loading else "Reload (F5)")
+
+    def _sync(self) -> None:
+        tab = self.current()
+        if tab is None:
+            return
+        url = tab.url().toString()
+        self.address.show_url(url)
+        history = tab.page().history()
+        self.back_btn.setEnabled(history.canGoBack())
+        self.forward_btn.setEnabled(history.canGoForward())
+        self._sync_reload(bool(tab.property("loading")))
+        starred = self.bookmarks.has(url)
+        self.star_btn.setText(ICONS["starred"] if starred else ICONS["star"])
+        self.star_btn.setToolTip("Remove this bookmark" if starred else "Bookmark this page (Ctrl+D)")
+        self.star_btn.setEnabled(urls.security(url) in ("secure", "insecure"))
+        title = tab.title() if tab.title() and tab.title() != url else urls.host_of(url)
+        who = paths.LABELS[self.profile_name]
+        self.setWindowTitle(f"{title} - {launcher.APP_TITLE} ({who})" if title else
+                            f"{launcher.APP_TITLE} ({who})")
+
+    # -- bookmarks, history, settings ----------------------------------------------------------------------------
+
+    def toggle_bookmark(self) -> None:
+        tab = self.current()
+        url = tab.url().toString()
+        if urls.security(url) not in ("secure", "insecure"):
+            return
+        added = self.bookmarks.toggle(url, tab.title())
+        self.toast("Bookmarked" if added else "Bookmark removed")
+        self._sync()
+        if self.panel.isVisible():
+            self._fill_lists()
+
+    def show_panel(self, which: str) -> None:
+        index = {"bookmarks": 0, "history": 1, "settings": 2}[which]
+        if self.panel.isVisible() and self.panel_pages.currentIndex() == index:
+            self.hide_panel()
+            return
+        self.panel_title.setText({"bookmarks": "Bookmarks", "history": "History", "settings": "Browser settings"}
+                                 [which])
+        self.panel_pages.setCurrentIndex(index)
+        self._fill_lists()
+        self.panel.show()
+        for name, btn in (("bookmarks", self.bookmarks_btn), ("history", self.history_btn),
+                          ("settings", self.settings_btn)):
+            btn.setChecked(name == which)
+
+    def hide_panel(self) -> None:
+        self.panel.hide()
+        for btn in (self.bookmarks_btn, self.history_btn, self.settings_btn):
+            btn.setChecked(False)
+
+    def _fill_lists(self) -> None:
+        def fill(widget, items):
+            widget.clear()
+            for it in items:
+                row = QtWidgets.QListWidgetItem(f"{it['title']}\n{urls.host_of(it['url'])}")
+                row.setData(Qt.ItemDataRole.UserRole, it["url"])
+                row.setToolTip(it["url"])
+                widget.addItem(row)
+
+        fill(self.bookmark_list, self.bookmarks.items())
+        fill(self.history_list, self.history.items()[:500])
+        guest = self.profile_name == paths.GUEST
+        self.bookmarks_hint.setText(("Guest's bookmarks are erased when Guest closes. " if guest else "")
+                                    + ("No bookmarks yet: the star in the bar adds this page."
+                                       if not self.bookmarks.items() else ""))
+        self.history_hint.setText("Guest's history is erased when Guest closes." if guest else
+                                  "Kept on this laptop, in the Personal profile only.")
+
+    def _open_item(self, item: QtWidgets.QListWidgetItem) -> None:
+        self.current().setUrl(QUrl(item.data(Qt.ItemDataRole.UserRole)))
+
+    def _remove_bookmark(self) -> None:
+        item = self.bookmark_list.currentItem()
+        if item is not None:
+            self.bookmarks.remove(item.data(Qt.ItemDataRole.UserRole))
+            self._fill_lists()
+            self._sync()
+
+    def _clear_history(self) -> None:
+        if self._ask("Clear the history", "Clear the whole history of this profile?"):
+            self.history.clear()
+            self.profile.clearAllVisitedLinks()
+            self._fill_lists()
+            self.toast("History cleared")
+
+    def _clear_cookies(self) -> None:
+        if self._ask("Sign out of every site", "Delete every cookie of the Personal profile? Every site signs out."):
+            self.profile.cookieStore().deleteAllCookies()
+            self.profile.clearHttpCache()
+            self.toast("Cookies deleted: signed out of every site")
+
+    def _save_settings(self) -> None:
+        self.settings.save(paths.settings_file())
+
+    def _home_changed(self) -> None:
+        url = urls.to_url(self.home_edit.text())
+        if urls.security(url) in ("secure", "insecure"):
+            self.settings.home_page = url
+            self._save_settings()
+        self.home_edit.setText(self.settings.home_page)
+
+    def _engine_changed(self, name: str) -> None:
+        if name in urls.SEARCH_ENGINES:
+            self.settings.search_engine = name
+            self._save_settings()
+
+    def _zoom_changed(self, text: str) -> None:
+        zoom = int(text.split()[0])
+        if zoom in store.ZOOMS:
+            self.settings.zoom = zoom
+            self._save_settings()
+            for tab in self.views():
+                tab.page().setZoomFactor(zoom / 100)
+
+    def _start_changed(self, label: str) -> None:
+        for name, text in paths.LABELS.items():
+            if text == label:
+                self.settings.start_profile = name
+                self._save_settings()
+
+    # -- profiles ------------------------------------------------------------------------------------------------
+
+    def switch_profile(self, name: str) -> None:
+        if name == self.profile_name:
+            self.profile_btn.menu().actions()[paths.PROFILES.index(name)].setChecked(True)
+            return
+        if self.profile_name == paths.GUEST and not self._ask(
+                "Leave Guest", "Guest's pages, cookies and history are erased now. Go on?"):
+            self.profile_btn.menu().actions()[paths.PROFILES.index(self.profile_name)].setChecked(True)
+            self.profile_btn.menu().actions()[paths.PROFILES.index(name)].setChecked(False)
+            return
+        self.save_session()
+        self._switching = True
+        self._start(self.layout_name, name)
+        self.toast(f"Opening {paths.LABELS[name]}...")
+        QTimer.singleShot(300, self.close)
+
+    # -- the layout ----------------------------------------------------------------------------------------------
+
+    def _onto_laptop(self) -> None:
+        screen = self.placement.screen()
+        if self.screen() is not screen or not self.isVisible():
+            if self.isFullScreen() or self.isMaximized():
+                self.showNormal()
+            geo = screen.availableGeometry()
+            self.setGeometry(geo.adjusted(geo.width() // 10, geo.height() // 10, -geo.width() // 10,
+                                          -geo.height() // 10))
+
+    def set_layout(self, name: str, *, tell: bool = True) -> bool:
+        """'full' (the laptop's whole screen), 'window' (a window filling its work area) or 'split' (its left half;
+        Invisible Canvas is told to take the right half). True when the window is where it was asked."""
+        was_split = self.layout_name == "split"
+        if name == "split":
+            area = self.placement.area()
+            if area is None:
+                self.toast("The split screen needs the laptop's own screen")
+                self.split_btn.setChecked(False)
+                return False
+            if self.isFullScreen() or self.isMaximized():
+                self.showNormal()
+            if not self.isVisible():
+                self._onto_laptop()
+                self.show()
+            QtWidgets.QApplication.processEvents()
+            left, _right = windows.halves(area)
+            placed = windows.place(int(self.winId()), left, self.placement.forbidden())
+            self.layout_name = "split"
+            if tell:
+                link.send(link.ic_port(), "split")
+            self._sync_layout()
+            return placed
+        self._onto_laptop()
+        if name == "full":
+            self.showFullScreen()
+        else:
+            self.showMaximized()
+        self.layout_name = "full" if name == "full" else "window"
+        if tell and was_split:
+            link.send(link.ic_port(), "unsplit")
+        self._sync_layout()
+        return True
+
+    def _sync_layout(self) -> None:
+        self.split_btn.setChecked(self.layout_name == "split")
+        full = self.layout_name == "full"
+        self.full_btn.setText(ICONS["unfull"] if full else ICONS["full"])
+        self.full_btn.setToolTip("Leave full screen (F11)" if full else "Full screen (F11)")
+
+    def toggle_split(self) -> None:
+        self.set_layout("full" if self.layout_name == "split" else "split")
+
+    def toggle_full_screen(self) -> None:
+        self.set_layout("window" if self.layout_name == "full" else "full")
+
+    def _poll_link(self) -> None:
+        for word in self.listener.poll():
+            if word == "split" and self.layout_name != "split":
+                self.set_layout("split", tell=False)
+            elif word == "full" and self.layout_name == "split":
+                self.set_layout("full", tell=False)
+            elif word == "front":
+                if self.isMinimized():
+                    if self.layout_name == "split":
+                        self.showNormal()
+                    else:
+                        self.set_layout(self.layout_name, tell=False)
+                self.raise_()
+                self.activateWindow()
+
+    def _page_full_screen(self, request) -> None:
+        """A page's own full screen (a video): the page alone on the laptop's screen until it is left."""
+        request.accept()
+        self._page_full = request.toggleOn()
+        self.bar.setVisible(not self._page_full)
+        self.tabs.tabBar().setVisible(not self._page_full)
+        self.tabs.cornerWidget(Qt.Corner.TopRightCorner).setVisible(not self._page_full)
+        if self._page_full:
+            self.hide_panel()
+            self._before_page_full = self.layout_name
+            self.showFullScreen()
+        else:
+            self.set_layout(getattr(self, "_before_page_full", "full"), tell=False)
+
+    # -- downloads -----------------------------------------------------------------------------------------------
+
+    def _download(self, request: QWebEngineDownloadRequest) -> None:
+        name = request.downloadFileName()
+        host = request.url().host() or "this page"
+        if Path(name).suffix.lower() in BLOCKED_DOWNLOADS:
+            request.cancel()
+            self.downloads.append((name, "refused"))
+            self.toast(f"{name}: programs and scripts are not downloaded by this browser")
+            return
+        if not self._ask("Download", f"Save “{name}” from {host} in your Downloads folder?"):
+            request.cancel()
+            self.downloads.append((name, "cancelled"))
+            return
+        request.setDownloadDirectory(str(paths.downloads_dir()))
+        request.isFinishedChanged.connect(lambda r=request: self._downloaded(r))
+        request.accept()
+        self.downloads.append((name, "started"))
+        self.toast(f"Downloading {name}...")
+
+    def _downloaded(self, request: QWebEngineDownloadRequest) -> None:
+        name = request.downloadFileName()
+        done = request.state() == QWebEngineDownloadRequest.DownloadState.DownloadCompleted
+        self.downloads.append((name, "saved" if done else "failed"))
+        self.toast(f"Saved in Downloads: {name}" if done else f"{name} was not downloaded")
+
+    # -- notices, questions, closing -----------------------------------------------------------------------------
+
+    def toast(self, text: str) -> None:
+        self.toast_label.setText(text)
+        self.toast_label.adjustSize()
+        parent = self.toast_label.parentWidget()
+        x = max((parent.width() - self.toast_label.width()) // 2, 8)
+        self.toast_label.move(x, max(parent.height() - self.toast_label.height() - 28, 8))
+        self.toast_label.show()
+        self.toast_label.raise_()
+        self._toast_timer.start()
+
+    def _ask_dialog(self, title: str, text: str) -> bool:
+        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Icon.Question, title, text,
+                                    QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No,
+                                    self)
+        box.setDefaultButton(QtWidgets.QMessageBox.StandardButton.No)
+        return box.exec() == QtWidgets.QMessageBox.StandardButton.Yes
+
+    def _save_soon(self) -> None:
+        if self.session.path is not None and not self._closing:
+            self._save_timer.start()
+
+    def save_session(self) -> None:
+        if self.session.path is not None:
+            self.session.save([t.url().toString() for t in self.views()], self.tabs.currentIndex())
+
+    def page_snapshot(self, done) -> None:
+        """The page open now (address, title, selection, text): for later AI features (`actions`)."""
+        actions.snapshot(self.current().page(), done)
+
+    def _fit_bar(self) -> None:
+        compact = self.width() < COMPACT_BELOW
+        for b in (self.home_btn, self.bookmarks_btn, self.history_btn, self.settings_btn):
+            b.setVisible(not compact)
+        self.more_btn.setVisible(compact)
+        self.panel.setFixedWidth(360 if compact else 440)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_bar()
+        if self.toast_label.isVisible():
+            self.toast(self.toast_label.text())
+
+    def closeEvent(self, e):
+        self._closing = True
+        self._save_timer.stop()
+        self.save_session()
+        if self.layout_name == "split" and not self._switching:
+            link.send(link.ic_port(), "unsplit")
+        if self.listener is not None:
+            self._link_timer.stop()
+            self.listener.close()
+        super().closeEvent(e)
+
+    def release_pages(self) -> None:
+        """Every page deleted before the profile is (Qt WebEngine's order: pages first)."""
+        while self.tabs.count():
+            tab = self.tabs.widget(0)
+            self.tabs.removeTab(0)
+            tab.setParent(None)
+            tab.deleteLater()                            # its page with it (the page's parent)

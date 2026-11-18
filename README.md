@@ -45,6 +45,9 @@ python -m invisible_canvas home           # the home screen (D82): clock, date, 
                                           #          at an app and hold (or Enter / 1: Invisible Canvas, 2: AI
                                           #          Learning) to open it; Esc in the app comes back; also
                                           #          "Invisible Canvas.bat"
+python -m invisible_canvas browser        # D100: Invisible Canvas's own browser on the laptop (--profile
+                                          #          personal|guest, --layout full|window|split, --url); the
+                                          #          home screen's Browser tile (3) opens it too
 python -m invisible_canvas learn          # AI Learning (brain.md §9.20), phase 1: the learning blackboard;
                                           #          --new: a new board, --project ID: a given one; c or
                                           #          CHECK SETUP (held 2 s) checks the setup (D87)
@@ -108,23 +111,44 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
-## Chrome on the board (D99)
+## The built-in browser (D100)
 
-The **Chrome** tile on the home screen (key **3** on the laptop; **W** from any screen) shows Chrome on the whole
-board, live, about ten pictures a second: use it with the laptop's mouse and keyboard (search, scroll, type). **W**
-again, or holding **Back to board** at the top right of the wall, brings the board back exactly as it was (the app
-keeps running underneath; nothing is drawn or pressed while Chrome is shown). Keys in the tiles' order: 1 Invisible
-Canvas, 2 AI Learning, 3 Chrome, 4 Settings.
+Invisible Canvas has its own browser: Chromium through Qt WebEngine (PySide6), with its own profiles and data. The
+laptop's Chrome is never started, controlled or read.
 
-- An open Chrome window is used (it is started only when none is open; no Chrome: Microsoft Edge), moved on the
-  laptop to the board's shape (1920 x 1080: at 150 % scaling a 1280 x 720 page) and never closed.
-- Everything in that Chrome window shows on the wall, the bookmarks bar too (Ctrl+Shift+B hides it).
-- The projector's window, its calibration and the camera are untouched; the check that the projector moved pauses
-  while Chrome is shown (C on the laptop still checks).
+- **From the home screen**: the **Browser** tile (key **3** on the laptop) opens it full screen on the laptop and
+  shows it live on the whole board; use it with the laptop's mouse and keyboard. **W** (from any screen) or holding
+  **Back to board** on the wall brings the board back; the app underneath keeps running, nothing drawn meanwhile.
+- **On its own**: `python -m invisible_canvas browser` (`--profile personal|guest`, `--layout full|window|split`,
+  `--url ADDRESS`). Install: `pip install -e .[browser]` (PySide6 6.12, tested).
+- **The bar** (large, touch-sized): Back, Forward, Reload, Home, the address bar (an address opens with https://,
+  words are searched), the star (bookmark), Bookmarks, History, the profile (Personal / Guest), Split screen, Full
+  screen, Settings, Close. Large tabs, **+** for a new one; a `target=_blank` link, Ctrl+click or "Open link in new
+  tab" opens a tab. Ctrl+T, Ctrl+W, Ctrl+L, Alt+Left / Right, F5, F11, Ctrl+D, Ctrl+H work too. Narrower than 1100
+  px (the split's half) Home, Bookmarks, History and Settings fold into **...**.
+- **Personal** keeps its sign-ins (cookies, session cookies too), site data, bookmarks, history and open tabs in
+  `%LOCALAPPDATA%\InvisibleCanvas\Browser\Personal`. **Guest** is off the record: nothing is written, everything
+  is gone when it closes; it never sees Personal's cookies, and Personal never sees Guest's. Switching profile
+  opens the other profile's window and closes this one (leaving Guest asks first); Settings chooses which one starts.
+- **Safety**: https by default (http only when typed in full, or for this laptop and the local network, then marked
+  "Not secure"); an invalid certificate is refused; a site's camera, microphone, screen, location, notifications,
+  clipboard and fonts are refused (the camera is Invisible Canvas's); popups only from a click; each download is
+  asked for and saved in Downloads; programs and scripts (.exe, .msi, .bat, .ps1, .js, ...) are refused; no password
+  is ever saved.
+- **Split screen** (**B** on the laptop from any screen, or the browser's Split button): the laptop's screen in two
+  halves, the browser on the left, Invisible Canvas's laptop window on the right showing the wall as it is, the
+  camera and the status. **B** again, the browser's Split / Full screen, or closing the browser ends it. The
+  projector keeps the board full screen: its window, the calibration and the camera are never touched.
+- **Limits**: Google's sign-in page opens, but Google may refuse to sign in inside an embedded browser ("This
+  browser or app may not be secure"); nothing hides the browser from Google, so use the laptop's own Chrome for that
+  if it happens. Videos in H.264 / AAC (some MP4 files and sites) do not play (Qt's free build); YouTube's usual VP9
+  / AV1 does. Sites that need DRM (Netflix and similar) do not play. Closing it takes a few seconds in the background
+  (its data is written first; if Qt's own shutdown hangs, as it sometimes does after Google's pages, the program is
+  ended after 6 s).
 
 ## Settings (D96)
 
-The third app on the home screen (a gear; key **3** on the laptop). Point at a choice and hold, click it, or use the
+The fourth app on the home screen (a gear; key **4** on the laptop). Point at a choice and hold, click it, or use the
 keys (Tab: the next section; the arrows: the wallpaper pages; Esc: back to the home screen). Every choice is saved at
 once in `data/settings.json` and used when the home screen and the apps open; a choice not made means what `.env` and
 `config/default.toml` say.

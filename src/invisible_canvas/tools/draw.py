@@ -267,7 +267,7 @@ def open_document(controller: DrawingController, engine: InteractionEngine, t: f
 
 
 def handle_keys(keys, controller: DrawingController, now: float, clear_armed: dict, saved_paths: list, save,
-                toggle_light=None, size_light=None, toggle_chrome=None) -> bool:
+                toggle_light=None, size_light=None, toggle_browser=None, toggle_split=None) -> bool:
     """The laptop keys of one frame (pollKey and waitKey: -1 when none); True means quit (ESC). While an ASK
     question is typed (D61) every key is text for it, Esc included (it cancels the question, not the session).
     D68: `l` switches the light on the hand on or off (`toggle_light`); D70: `[` makes it tighter, `]` looser
@@ -281,8 +281,10 @@ def handle_keys(keys, controller: DrawingController, now: float, clear_armed: di
             return True
         elif key in (ord("l"), ord("L")) and toggle_light is not None:
             toggle_light()
-        elif key in (ord("w"), ord("W")) and toggle_chrome is not None:     # D99: Chrome on the board / back
-            toggle_chrome()
+        elif key in (ord("w"), ord("W")) and toggle_browser is not None:    # D99, D100: the browser on the board
+            toggle_browser()
+        elif key in (ord("b"), ord("B")) and toggle_split is not None:      # D100: the laptop's split screen
+            toggle_split()
         elif key in (ord("["), ord("]")) and size_light is not None:
             size_light(-1 if key == ord("[") else 1)
         elif key in (ord("o"), ord("O")):              # D60: open a document, as the OPEN FILE button
@@ -441,11 +443,17 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
         last_t0 = None
         light_toggles, light_sizes = [], []
 
-        def toggle_chrome() -> None:                    # D99: W: Chrome on the whole board / back; the board is kept
-            if getattr(s, "chrome", None) is not None:
-                text = s.chrome.toggle()
-                if not s.chrome.on:
+        def toggle_browser() -> None:                   # D99, D100: W: the browser on the whole board / back
+            if getattr(s, "browser", None) is not None:
+                text = s.browser.toggle()
+                if not s.browser.on:
                     controller.show_notice(text)
+                print(text)
+
+        def toggle_split() -> None:                     # D100: B: the browser left, this board right (the laptop)
+            if getattr(s, "split", None) is not None:
+                text = s.split.toggle()
+                controller.show_notice(text)
                 print(text)
 
         def toggle_light() -> None:                    # D68: the `l` key; a fresh light holds nothing from before
@@ -479,7 +487,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
             t1 = time.perf_counter()
             prev_candidate = engine._candidate              # diagnostics: the engine's own state, read only
             shape, hand = points(frame.timestamp, obs)
-            showing = getattr(s, "chrome", None) is not None and s.chrome.on    # D99: Chrome on the board
+            showing = getattr(s, "browser", None) is not None and s.browser.on    # D99, D100: the browser on the board
             pointer = None if hand is None else hand.pointer
             if showing:                                    # the board gets no hand: nothing drawn or pressed
                 hand = None
@@ -520,8 +528,8 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
             img = renderer.render(controller.canvas, controller, toolbar, mode=step.mode, cursor=step.cursor, light=lit)
             if warning is not None:                        # D58: the setup moved and is not recalibrated (yet)
                 img = with_message(img, warning)
-            if showing:                                    # D99: Chrome's live picture instead (the board kept)
-                img = s.chrome.frame(time.perf_counter(), pointer, lit)
+            if showing:                                    # D99, D100: the browser's live picture instead
+                img = s.browser.frame(time.perf_counter(), pointer, lit)
             tr = time.perf_counter()
             s.projector.show(img)
             keys = [cv2.pollKey()]                         # D61: kept (a question is typed key by key)
@@ -600,10 +608,10 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
                     if controller.asking else
                     f"EDIT the line - type it, Enter saves, Esc cancels: {controller.line_edit['text']}_"
                     if controller.line_edit is not None else "",
-                    HELP, "keys: o open a file  w Chrome on the board  z undo  y redo  s save  c c clear  "
+                    HELP, "keys: o open a file  w browser on the board  b split screen  z undo  y redo  s save  c c clear  "
                     f"l light {'on' if light is not None else 'off'} ([ ] margin {light_params.margin_px:g} px)  ESC quit"])
             moved = (watch.update(frame.timestamp, frame.image) if time.perf_counter() >= watch_from
-                     and not showing else None)        # D99: paused while Chrome is on the board
+                     and not showing else None)        # D99: paused while the browser is on the board
             if moved is not None:                          # D58: the projector or the camera moved
                 controller.handle(engine.release(frame.timestamp))     # a pen lift: nothing bridged across the pause
                 event = {"t": round(frame.timestamp - start, 2), "displacement_px": [round(float(v), 1) for v in moved]}
@@ -635,12 +643,16 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
                     seq, last_t0 = current_seq(s), None
                 setup_events.append(event)
             keys.append(cv2.pollKey())                     # D73: without waiting (waitKey(1) blocked a timer tick)
+            said = s.split.poll() if getattr(s, "split", None) is not None else None    # D100: the browser's SPLIT
+            if said:
+                controller.show_notice(said)
+                print(said)
             now = time.perf_counter()
             diag.stages["post"].add((now - t2) * 1000)
             if args.seconds and now - start >= args.seconds:
                 break
             if handle_keys(keys, controller, now, clear_armed, saved_paths, save_all, toggle_light, size_light,
-                           toggle_chrome):
+                           toggle_browser, toggle_split):
                 break
             if controller.home_requested:                  # D88: HOME, held 1 s: as Esc (everything saved below)
                 break

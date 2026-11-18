@@ -55,6 +55,7 @@ class ProjectorWindow:
         self.size = (int(size[0]), int(size[1]))
         self.windowed = windowed
         self.geometry_ok = False
+        self.last: np.ndarray | None = None              # D100: what the wall shows (the laptop's split screen)
         self.geometry_report = "not opened"
 
     def open(self) -> None:
@@ -109,6 +110,7 @@ class ProjectorWindow:
         if image.shape[:2] != (h, w):
             raise ValueError(f"projector image must be {w}x{h}, got {image.shape[1]}x{image.shape[0]}")
         cv2.imshow(self.NAME, image)
+        self.last = image
 
     def close(self) -> None:
         try:
