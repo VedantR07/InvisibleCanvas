@@ -33,9 +33,8 @@ from .wallpapers import image_wallpaper  # noqa: F401  (D82's, now beside the ot
 APP_NAME = "Invisible Canvas"
 LEARN_NAME = "AI Learning"                 # §9.20: the second app
 SETTINGS_NAME = "Settings"                 # D96
-CHROME_NAME = "Chrome"                     # D98: the browser on the laptop, on its own
-SPLIT_NAME = "Split Screen"                # D98: the laptop split: the board left, Chrome right
-APPS = (APP_NAME, LEARN_NAME, CHROME_NAME, SPLIT_NAME, SETTINGS_NAME)
+CHROME_NAME = "Chrome"                     # D98, D99: Chrome on the whole board, used from the laptop
+APPS = (APP_NAME, LEARN_NAME, CHROME_NAME, SETTINGS_NAME)
 APP_GAP = 260                              # px between the apps' centres
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
 WHITE = (255, 255, 255)
@@ -198,10 +197,6 @@ class HomeScreen:
         x0, y0, x1, y1 = self.tiles[app]
         typeset.draw(img, [("rrect", (x0, y0, x1 - 1, y1 - 1), 26, ACCENT, None)])
         cx, cy = self.centre_of(app)
-        if self.apps[app] == SPLIT_NAME:                 # D98: two panes side by side, the left one filled
-            typeset.draw(img, [("rrect", (cx - 34, cy - 24, cx - 4, cy + 24), 5, WHITE, None),
-                               ("rrect", (cx + 4, cy - 24, cx + 34, cy + 24), 5, None, WHITE, 4)])
-            return
         if self.apps[app] != APP_NAME:                   # AI Learning: a cap; D96 Settings: a gear; D98 Chrome: a globe
             icon = {SETTINGS_NAME: GEAR, CHROME_NAME: GLOBE}.get(self.apps[app], CAP)
             typeset.draw(img, [("text", (cx, cy + 2), icon, typeset.font(ICON_FONT, 60 if icon == GEAR else 64), WHITE,

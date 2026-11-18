@@ -27,7 +27,7 @@ import cv2
 
 from ..calibration.store import CalibrationError, check_compatible, load_calibration
 from ..canvas import wallpapers
-from ..canvas.home import CHROME_NAME, LEARN_NAME, SETTINGS_NAME, SPLIT_NAME, HomeScreen, image_wallpaper
+from ..canvas.home import CHROME_NAME, LEARN_NAME, SETTINGS_NAME, HomeScreen, image_wallpaper
 from ..canvas import toolbar
 from ..config import Config
 from ..display.handlight import HandLight, LightParams
@@ -43,8 +43,8 @@ from .tracking_session import (TRACKER_OPTIONS, HandPoints, checked_mapper, draw
                                projector_landmarks)
 
 ENTER_KEYS = (13, 10, 32)          # Enter (and the space bar) open Invisible Canvas from the laptop
-APP_KEYS = {ord(str(k + 1)): k for k in range(5)}   # in the tiles' order: Canvas, AI Learning, Chrome, Split, Settings
-SPLIT_KEYS = (ord("w"), ord("W"))          # D98: the laptop's split screen on / off, from any screen
+APP_KEYS = {ord(str(k + 1)): k for k in range(4)}   # in the tiles' order: Canvas, AI Learning, Chrome, Settings
+CHROME_KEYS = (ord("w"), ord("W"))         # D99: Chrome on the whole board / back to it, from any screen
 STATUS_EVERY_S = 8.0               # how often the AI and the microphone are checked
 
 
@@ -266,15 +266,20 @@ def run(config: Config, args) -> int:
             if hand is None:
                 time.sleep(1 / 30)
             now = time.perf_counter()
-            at = home.app_at(cursor)
+            chrome = getattr(s, "chrome", None)
+            showing = chrome is not None and chrome.on   # D99: Chrome on the board: no app held under it
+            at = None if showing else home.app_at(cursor)
             if at is not None and at == held_app:
                 held_since = now if held_since is None else held_since
             else:
                 held_app, held_since = at, (now if at is not None else None)
             progress = 0.0 if held_since is None else (now - held_since) / toolbar.DWELL_S
             weather = None if feed is None else feed.latest
-            s.projector.show(home.frame(datetime.now(), weather, status.states, cursor, progress, light,
-                                        message if now < message_until else "", app=held_app or 0))
+            if showing:
+                s.projector.show(chrome.frame(now, cursor, light))
+            else:
+                s.projector.show(home.frame(datetime.now(), weather, status.states, cursor, progress, light,
+                                            message if now < message_until else "", app=held_app or 0))
             key = cv2.pollKey()
             # the laptop's view: the live camera, also when the setup check failed (D85: it was left on the check's
             # last, mostly black frame, and the camera looked dead)
@@ -286,29 +291,29 @@ def run(config: Config, args) -> int:
                     draw_skeleton(view, hand.landmarks)
                 ready = "   ".join(f"{name}: {state}" for name, state in status.states.items())   # D84: here only
                 todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning, 3: Chrome, "
-                        "4: Split Screen, 5: Settings; W: split screen" if hand is not None
+                        "4: Settings; W: Chrome on the board / back" if hand is not None
                         else "SETUP CHECK FAILED: keep the projection clear, then c (details in the terminal)")
                 s.operator.show(view, lines=["HOME", ready, todo, "c: check the setup again   ESC: close"])
-            clicked = next((home.app_at(c) for c in clicks if home.app_at(c) is not None), None)
+            clicked = None if showing else next((home.app_at(c) for c in clicks if home.app_at(c) is not None), None)
             choice = (held_app if progress >= 1.0 else 0 if key in ENTER_KEYS else APP_KEYS.get(key, clicked))
             launch = choice is not None and choice < len(home.apps)
             settings_chosen = launch and home.apps[choice] == SETTINGS_NAME          # D96: no checked setup needed
-            laptop_chosen = launch and home.apps[choice] in (CHROME_NAME, SPLIT_NAME)   # D98: neither does the laptop
-            split = getattr(s, "split", None)
-            if split is not None:
-                split.tick()                             # D98: a browser just started is placed when it appears
+            chrome_chosen = launch and home.apps[choice] == CHROME_NAME      # D99: neither does Chrome
             clicks.clear()
             if key == 27:
                 break
             if args.seconds and now - start >= args.seconds:
                 break
-            if key in SPLIT_KEYS or laptop_chosen:       # D98: Chrome on its own, or the laptop split in two
-                text = ("Split screen is not available here." if split is None else split.open_browser()
-                        if laptop_chosen and home.apps[choice] == CHROME_NAME else split.toggle())
+            if key in CHROME_KEYS or chrome_chosen:      # D99: Chrome on the whole board, or back to the home screen
+                text = ("Chrome is not available here." if chrome is None else
+                        chrome.show() if chrome_chosen else chrome.toggle())
                 print("home: " + text)
-                message, message_until = text, now + 8.0
+                if chrome is None or not chrome.on:
+                    message, message_until = text, now + 8.0
                 held_app, held_since = None, None
                 continue
+            if launch and showing:                       # an app opened from the laptop: the board first
+                chrome.hide()
             if key in (ord("c"), ord("C")) or (launch and prepared is None and not settings_chosen):   # the check again
                 prepared, message = prepare(config, s, tracker, prepared)
                 message_until = float("inf")

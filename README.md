@@ -108,20 +108,19 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
-## Chrome and the split screen on the laptop (D98)
+## Chrome on the board (D99)
 
-Two tiles on the home screen beside the apps (keys on the laptop in the tiles' order: 1 Invisible Canvas, 2 AI
-Learning, 3 Chrome, 4 Split Screen, 5 Settings). Chrome is used with the laptop's mouse and keyboard; the projector
-keeps showing the board, exactly as calibrated.
+The **Chrome** tile on the home screen (key **3** on the laptop; **W** from any screen) shows Chrome on the whole
+board, live, about ten pictures a second: use it with the laptop's mouse and keyboard (search, scroll, type). **W**
+again, or holding **Back to board** at the top right of the wall, brings the board back exactly as it was (the app
+keeps running underneath; nothing is drawn or pressed while Chrome is shown). Keys in the tiles' order: 1 Invisible
+Canvas, 2 AI Learning, 3 Chrome, 4 Settings.
 
-- **Chrome**: an open Chrome window is brought forward on the laptop (it is started only when none is open). No
-  Chrome: Microsoft Edge; neither: the default browser.
-- **Split Screen** (or **W** on the laptop, from any screen, the board kept): the laptop's screen in two halves, the
-  Invisible Canvas window on the left (the board as the projector shows it, Invisible Canvas or AI Learning, with the
-  camera small below) and Chrome on the right. Again: back as before; Chrome stays open. Both windows can be resized
-  and maximised as usual; nothing stays on top.
-- The laptop is the display that is not the projector; with only one display (the projector duplicated) the split is
-  refused, so the calibrated board is never resized or moved.
+- An open Chrome window is used (it is started only when none is open; no Chrome: Microsoft Edge), moved on the
+  laptop to the board's shape (1920 x 1080: at 150 % scaling a 1280 x 720 page) and never closed.
+- Everything in that Chrome window shows on the wall, the bookmarks bar too (Ctrl+Shift+B hides it).
+- The projector's window, its calibration and the camera are untouched; the check that the projector moved pauses
+  while Chrome is shown (C on the laptop still checks).
 
 ## Settings (D96)
 

@@ -140,10 +140,10 @@ def test_the_laptop_keys_and_the_hold_progress(tmp_path):
 
 def test_settings_is_the_third_app_with_a_gear_and_the_dark_theme_is_charcoal():
     home = HomeScreen(SIZE, "Raipur")
-    assert home.apps[-1] == SETTINGS_NAME and len(home.tiles) == 5                # D98: Chrome, Split before it
-    xs = [home.centre_of(i)[0] for i in range(5)]
-    assert xs[2] == 640 and len({b - a for a, b in zip(xs, xs[1:])}) == 1 and xs[1] - xs[0] >= 200   # centred
-    assert home.app_at(home.centre_of(4)) == 4
+    assert home.apps[-1] == SETTINGS_NAME and len(home.tiles) == 4                # D99: Chrome before it
+    xs = [home.centre_of(i)[0] for i in range(4)]
+    assert (xs[0] + xs[3]) / 2 == 640 and len({b - a for a, b in zip(xs, xs[1:])}) == 1 and xs[1] - xs[0] >= 200
+    assert home.app_at(home.centre_of(3)) == 3
     dark = HomeScreen(SIZE, "Raipur", theme="dark")
     img = dark.frame(NOW, None, READY)
     assert tuple(img[5, 5]) == DARK.bg and not dark.clock_dark                       # white text on charcoal
@@ -167,7 +167,7 @@ def test_key_3_opens_settings_and_the_choice_shows_on_the_home_screen_at_once(mo
     probe = SettingsScreen(SIZE, ".", Path("unused.json"))
     dark = centre(probe, "theme:dark")
     cursors = [(200.0, 200.0), (100.0, 650.0)] + [dark] * 13                         # in Settings: held on Dark
-    code, log = run_home(monkeypatch, cursors, [ord("5")] + [-1] * 14)           # D98: Settings is 5
+    code, log = run_home(monkeypatch, cursors, [ord("4")] + [-1] * 14)           # D99: Settings is 4
     assert code == 0 and log["launched"] == [] and log["checks"] == 1             # no app, no second check
     assert store.load(store.path_for(".")).theme == "dark"
     assert tuple(log["shown"][-1][5, 5]) == DARK.bg                                # the home screen, dark now
@@ -177,7 +177,7 @@ def test_key_3_opens_settings_and_the_choice_shows_on_the_home_screen_at_once(mo
 
 
 def test_settings_opens_without_a_checked_setup_and_is_left_with_esc(monkeypatch):
-    code, log = run_home(monkeypatch, [], [ord("5"), 9, 27], check=False)
+    code, log = run_home(monkeypatch, [], [ord("4"), 9, 27], check=False)
     assert code == 0 and log["checks"] == 1 and log["launched"] == []             # not checked again for Settings
     assert store.load(store.path_for(".")) == store.Settings()                      # nothing chosen
 
@@ -383,7 +383,7 @@ def test_check_the_setup_again_from_settings_runs_the_check_in_the_home_loop(mon
     nav = centre(probe, "nav:system")
     check = centre(probe, "system:check")
     cursors = [(200.0, 200.0), (100.0, 690.0)] + [nav] * 13 + [check] * 13
-    code, log = run_home(monkeypatch, cursors, [ord("5")] + [-1] * 30)
+    code, log = run_home(monkeypatch, cursors, [ord("4")] + [-1] * 30)
     assert code == 0 and log["checks"] == 2 and log["launched"] == []              # checked again, no app
 
 

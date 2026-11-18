@@ -1,24 +1,15 @@
-"""Chrome beside Invisible Canvas on the laptop (brain.md D98; the user: "if we want to use only chrome individual i
-can use and there is a option if i want to use both at same time like in split screen ... left side canvas or ai
-learning and in right side chrome"; Chrome is opened by pointing at the home screen and used with the laptop's
-mouse and keyboard, not by hand on the projection).
+"""The browser on Windows (brain.md D98, D99): finding it, its windows, placing a window, and a live picture of a
+window (`capture`). Windows only (ctypes, winreg: nothing installed); elsewhere every call is a no-op.
 
 - `find_browser()`: Chrome from Windows' App Paths (the current user's, then the machine's), then its usual folders
-  (Program Files, Program Files (x86), the user's AppData); else Microsoft Edge the same way; else None (the default
-  browser is opened with `os.startfile`).
-- `SplitScreen.open_browser()`: an open browser window is brought forward (restored if minimised); only when none is
-  open is the browser started, detached (closing Invisible Canvas never closes it). `toggle()`: the laptop split in
-  two, the Invisible Canvas window (the board as the projector shows it: `display/operator.py`) on the left half and
-  the browser on the right; again: the laptop window back as it was (the browser stays where it is).
-- The laptop display is the one that is not the projector (`laptop_display`); its work area (without the taskbar) is
-  halved. With the projector duplicated or no projector (one display), the split is refused: resizing the projected
-  board would break the calibration. The projector's window is never moved or resized (`place` refuses any window
-  on the projector's display), nothing is made topmost, and both windows can be resized and maximised as usual.
-- Windows' invisible resize borders (DWM's extended frame) are allowed for, so the two windows' visible edges meet
-  in the middle. A window that cannot be placed (another app refused it) is reported, never fatal.
-- A browser just started has no window for a moment: `tick()` (every frame, cheap) places it when it appears, for at
-  most `LAUNCH_WAIT_S`, so nothing ever waits for it.
-Windows only (ctypes, winreg: nothing installed); elsewhere every call is a no-op that says so."""
+  (Program Files, Program Files (x86), the user's AppData); else Microsoft Edge the same way; else None.
+- `launch()`: the browser started on its own (detached: closing Invisible Canvas never closes it).
+- `windows_of(exe)`: its visible top-level windows; `place(hwnd, rect, forbidden)`: a window's visible bounds put at
+  `rect`, Windows' invisible resize borders allowed for; never onto `forbidden` (the projector's display), never
+  topmost; a window that will not go left of the screen is narrowed to end where asked (`shrink_to`).
+- `capture(hwnd)`: the window as it is drawn now (PrintWindow with PW_RENDERFULLCONTENT: live 2026-11-18 the plain
+  call gave Chrome all black; this one the whole window in 16-18 ms), without its invisible borders.
+"""
 
 from __future__ import annotations
 
@@ -272,120 +263,87 @@ def laptop_display(displays, projector):
     return next((d for d in others if getattr(d, "primary", False)), others[0])
 
 
-def halves(area: tuple) -> tuple[tuple, tuple]:
-    """The work area split in two side by side, (x, y, w, h) each; the right one takes an odd pixel."""
-    x, y, w, h = area
-    left = w // 2
-    return (x, y, left, h), (x + left, y, w - left, h)
+# -- a live picture of a window ------------------------------------------------------------------------------------------
+
+PW_RENDERFULLCONTENT = 2
+
+if WINDOWS:
+    _gdi32 = ctypes.WinDLL("gdi32")
+    _VP = ctypes.c_void_p
+    _user32.GetWindowDC.argtypes, _user32.GetWindowDC.restype = [wintypes.HWND], _VP
+    _user32.ReleaseDC.argtypes = [wintypes.HWND, _VP]
+    _user32.PrintWindow.argtypes = [wintypes.HWND, _VP, ctypes.c_uint]
+    _gdi32.CreateCompatibleDC.argtypes, _gdi32.CreateCompatibleDC.restype = [_VP], _VP
+    _gdi32.CreateCompatibleBitmap.argtypes, _gdi32.CreateCompatibleBitmap.restype = [_VP, ctypes.c_int, ctypes.c_int], _VP
+    _gdi32.SelectObject.argtypes, _gdi32.SelectObject.restype = [_VP, _VP], _VP
+    _gdi32.GetDIBits.argtypes = [_VP, _VP, ctypes.c_uint, ctypes.c_uint, _VP, _VP, ctypes.c_uint]
+    _gdi32.DeleteObject.argtypes = [_VP]
+    _gdi32.DeleteDC.argtypes = [_VP]
+
+    class _BITMAPINFOHEADER(ctypes.Structure):
+        _fields_ = [("biSize", wintypes.DWORD), ("biWidth", ctypes.c_long), ("biHeight", ctypes.c_long),
+                    ("biPlanes", wintypes.WORD), ("biBitCount", wintypes.WORD), ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD), ("biXPelsPerMeter", ctypes.c_long),
+                    ("biYPelsPerMeter", ctypes.c_long), ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
 
 
-class SplitScreen:
-    """The laptop's layout. `operator`: the Invisible Canvas window on the laptop (`set_layout(rect | None)`);
-    `projector`: the projector's Display (never touched); `displays()`: the displays now (`monitors.list_displays`)."""
-
-    def __init__(self, operator, projector, displays, *, finder=find_browser, launcher=launch, lister=windows_of,
-                 placer=place, area_of=work_area, forward=bring_forward, default_browser=open_default_browser,
-                 clock=time.monotonic, rect_of=window_rect):
-        self.operator, self.projector, self._displays = operator, projector, displays
-        self._find, self._launch, self._windows, self._place = finder, launcher, lister, placer
-        self._area, self._forward, self._default, self._clock = area_of, forward, default_browser, clock
-        self._rect_of = rect_of
-        self.on = False
-        self.browser: Browser | None = None
-        self._waiting: tuple[str, float] | None = None   # (what to do with the window: "split" | "alone", until)
-        self.log: list[str] = []
-
-    def _laptop(self) -> tuple | None:
-        d = laptop_display(self._displays(), self.projector)
-        return None if d is None else self._area(d)
-
-    def _forbidden(self) -> tuple | None:
-        p = self.projector
-        return None if p is None else (p.x, p.y, p.width, p.height)
-
-    def _browser_window(self, launch_if_none: bool, purpose: str) -> int | None:
-        self.browser = self.browser or self._find()
-        if self.browser is None:
-            return None
-        existing = self._windows(self.browser.exe)
-        if existing:
-            return existing[0]
-        if launch_if_none:
-            self._launch(self.browser)
-            self._waiting = (purpose, self._clock() + LAUNCH_WAIT_S)
-            self.log.append(f"launched {self.browser.name}")
+def capture(hwnd):
+    """The window as it is drawn now (BGR, its visible bounds only), or None (gone, minimised, refused)."""
+    import numpy as np
+    if not WINDOWS or not hwnd or _user32.IsIconic(wintypes.HWND(hwnd)):
         return None
+    outer, visible = _outer_rect(hwnd), window_rect(hwnd)
+    if outer is None or outer[2] <= 0 or outer[3] <= 0:
+        return None
+    w, h = outer[2], outer[3]
+    wdc = _user32.GetWindowDC(wintypes.HWND(hwnd))
+    if not wdc:
+        return None
+    mdc = _gdi32.CreateCompatibleDC(wdc)
+    bmp = _gdi32.CreateCompatibleBitmap(wdc, w, h)
+    old = _gdi32.SelectObject(mdc, bmp)
+    try:
+        if not _user32.PrintWindow(wintypes.HWND(hwnd), mdc, PW_RENDERFULLCONTENT):
+            return None
+        info = _BITMAPINFOHEADER()
+        info.biSize, info.biWidth, info.biHeight, info.biPlanes, info.biBitCount = ctypes.sizeof(info), w, -h, 1, 32
+        pixels = np.empty((h, w, 4), np.uint8)
+        _gdi32.SelectObject(mdc, old)
+        if not _gdi32.GetDIBits(mdc, bmp, 0, h, _VP(pixels.ctypes.data), ctypes.byref(info), 0):
+            return None
+    finally:
+        _gdi32.DeleteObject(bmp)
+        _gdi32.DeleteDC(mdc)
+        _user32.ReleaseDC(wintypes.HWND(hwnd), wdc)
+    if visible is not None:                              # the invisible resize borders cut off
+        x0, y0 = max(visible[0] - outer[0], 0), max(visible[1] - outer[1], 0)
+        pixels = pixels[y0:y0 + visible[3], x0:x0 + visible[2]]
+    return np.ascontiguousarray(pixels[:, :, :3])
 
-    def open_browser(self) -> str:
-        """The browser on its own: an open window brought forward, else the browser started."""
-        hwnd = self._browser_window(True, "alone")
-        if self.browser is None:
-            self._default()
-            return "Chrome was not found: the default browser was opened on the laptop."
-        if hwnd is None:
-            return f"{self.browser.name} is opening on the laptop."
-        self._show_alone(hwnd)
-        return f"{self.browser.name} is on the laptop."
 
-    def _show_alone(self, hwnd) -> None:
-        forbidden = self._forbidden()
-        rect = self._rect_of(hwnd)
-        area = self._laptop()
-        if area is not None and rect is not None and forbidden is not None and _overlaps(rect, forbidden):
-            self._place(hwnd, area, forbidden)           # it was on the projector: onto the laptop
-        self._forward(hwnd)
+def fit(image, size: tuple[int, int], fill=(255, 255, 255)):
+    """`image` scaled to fit `size` (w, h), centred on `fill` (white: the hand stays lit, D34)."""
+    import cv2
+    import numpy as np
+    w, h = size
+    out = np.full((h, w, 3), fill, np.uint8)
+    ih, iw = image.shape[:2]
+    scale = min(w / iw, h / ih)
+    nw, nh = max(int(round(iw * scale)), 1), max(int(round(ih * scale)), 1)
+    x0, y0 = (w - nw) // 2, (h - nh) // 2
+    out[y0:y0 + nh, x0:x0 + nw] = cv2.resize(image, (nw, nh), interpolation=cv2.INTER_AREA if scale < 1 else
+                                             cv2.INTER_LINEAR)
+    return out
 
-    def toggle(self) -> str:
-        return self.stop() if self.on else self.start()
 
-    def start(self) -> str:
-        area = self._laptop()
-        if area is None:
-            return ("Split screen needs the laptop's own screen beside the projector (Windows display: Extend). "
-                    "The projector is left as it is.")
-        left, right = halves(area)
-        self.on = True
-        self.operator.set_layout(left)
-        self.log.append(f"split on: laptop {area}, left {left}, right {right}")
-        hwnd = self._browser_window(True, "split")
-        if self.browser is None:
-            self._default()
-            return "Split screen on: the board on the left. Chrome was not found: the default browser was opened."
-        name = self.browser.name
-        if hwnd is None:
-            return f"Split screen on: the board on the left; {name} opens on the right."
-        placed = self._place(hwnd, right, self._forbidden())
-        self.log.append(f"{name} placed: {placed}")
-        return (f"Split screen on: the board on the left, {name} on the right." if placed else
-                f"Split screen on: the board on the left; {name} could not be moved to the right half.")
-
-    def stop(self) -> str:
-        self.on = False
-        self._waiting = None if self._waiting and self._waiting[0] == "split" else self._waiting
-        self.operator.set_layout(None)
-        self.log.append("split off")
-        if self.browser is None:
-            return "Split screen off."
-        return f"Split screen off: {self.browser.name} stays open on the laptop."
-
-    def tick(self) -> None:
-        """Every frame: a browser just started is placed (split) or brought forward (alone) when its window appears."""
-        if self._waiting is None or self.browser is None:
-            return
-        purpose, until = self._waiting
-        if self._clock() > until:
-            self._waiting = None
-            self.log.append(f"{self.browser.name}: no window within {LAUNCH_WAIT_S:.0f} s")
-            return
-        found = self._windows(self.browser.exe)
-        if not found:
-            return
-        self._waiting = None
-        if purpose == "split" and self.on:
-            area = self._laptop()
-            if area is not None:
-                placed = self._place(found[0], halves(area)[1], self._forbidden())
-                self.log.append(f"{self.browser.name} placed: {placed}")
-        else:
-            self._show_alone(found[0])
-
+def board_shaped(area: tuple, board: tuple[int, int], widest: int = 1920) -> tuple[int, int, int, int]:
+    """A place on the laptop for the browser in the board's shape (16:9 for 1280 x 720), at most `widest` px wide
+    (1920 x 1080 at 150 % scaling is a 1280 x 720 page: it fills the board 1:1 in size), at the top left."""
+    x, y, w, h = area
+    bw, bh = board
+    width = min(w, widest)
+    height = int(round(width * bh / bw))
+    if height > h:
+        height = h
+        width = int(round(height * bw / bh))
+    return x, y, width, height
