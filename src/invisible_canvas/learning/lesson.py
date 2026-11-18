@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-MODES = ("core", "deep", "practice", "research")     # D97: Web Research, on demand
+MODES = ("core", "deep", "practice")
 MODE_LABELS = {"core": "AI CORE CONCEPTS", "deep": "DEEP LEARNING", "practice": "PRACTICE"}
 FORMAT, VERSION = "invisible-canvas/learning-lesson", 1
 
@@ -36,7 +36,6 @@ class Lesson:
     answered: int = 0
     right: int = 0
     errors: dict = field(default_factory=dict)         # mode -> the last failure's sentence
-    research: dict | None = None                       # D97: {"query", "status", "sources", "answer", "error"}
     version: int = 0
 
     def changed(self) -> None:
@@ -49,8 +48,6 @@ class Lesson:
             return self.core is not None
         if mode == "deep":
             return bool(self.sections)
-        if mode == "research":
-            return bool(self.research and self.research.get("answer"))
         return bool(self.questions)
 
     @property
@@ -105,7 +102,7 @@ class Lesson:
                 "core": self.core, "outline": self.outline, "sections": self.sections, "level": self.level,
                 "questions": self.questions, "current": self.current,
                 "answers": {str(k): v for k, v in self.answers.items()}, "asked": self.asked,
-                "answered": self.answered, "right": self.right, "research": self.research}
+                "answered": self.answered, "right": self.right}
 
     @classmethod
     def from_dict(cls, d: dict) -> Lesson:
@@ -116,5 +113,4 @@ class Lesson:
                    core=d.get("core"), outline=d.get("outline"), sections=list(d.get("sections") or []),
                    level=str(d.get("level", "medium")), questions=list(d.get("questions") or []),
                    current=int(d.get("current", 0)), answers={int(k): v for k, v in (d.get("answers") or {}).items()},
-                   asked=list(d.get("asked") or []), answered=int(d.get("answered", 0)), right=int(d.get("right", 0)),
-                   research=d.get("research") if isinstance(d.get("research"), dict) else None)
+                   asked=list(d.get("asked") or []), answered=int(d.get("answered", 0)), right=int(d.get("right", 0)))

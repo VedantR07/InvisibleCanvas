@@ -43,7 +43,6 @@ from ..config import Config
 from ..display import patterns
 from ..display.handlight import HandLight, LightParams
 from ..interaction.engine import InteractionEngine
-from ..learning import research as research_mod
 from ..learning import theme
 from ..canvas.toolbar import set_dwell
 from ..settings import store as settings_store
@@ -160,13 +159,6 @@ def watched(controller):
     from ..learning.layout import Rect
     w, h = controller.layout.size
     return Rect(0, 0, w, h)
-
-
-def open_on_laptop(url: str) -> None:
-    """D97: a page in the laptop's own browser (the projector keeps the board), without holding up the frame."""
-    import threading
-    import webbrowser
-    threading.Thread(target=webbrowser.open, args=(url, 2), name="open-url", daemon=True).start()
 
 
 def _busy_fps(records: list, busy: list, state: bool) -> float | None:
@@ -379,19 +371,6 @@ def run(config: Config, args, prepared=None) -> int:
                         runner.new_set(request[7:])
                     elif request == "evaluate":
                         runner.evaluate(controller.typed)
-                    elif request.startswith("research:"):    # D97: Web Research on the typed query
-                        runner.research(request[9:])
-                    elif request.startswith("web:source:"):      # D97: a source, in the laptop's browser
-                        found = runner.lesson.research or {}
-                        source = next((s for s in found.get("sources") or [] if str(s["n"]) == request[11:]), None)
-                        if source is not None:
-                            open_on_laptop(source["url"])
-                            controller.show_notice(f"Opened on the laptop: {source['title']}", 6.0)
-                    elif request == "web:search":                # D97: the query searched in the browser
-                        query = (runner.lesson.research or {}).get("query") or runner.lesson.topic
-                        if query:
-                            open_on_laptop(research_mod.search_url(query))
-                            controller.show_notice(f"Searching the web on the laptop: {query}", 6.0)
                     elif request.startswith("topic:"):   # D92: another reading chosen, or the topic typed
                         if runner.set_topic(request[6:]):
                             controller.lesson = runner.lesson

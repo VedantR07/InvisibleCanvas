@@ -117,7 +117,7 @@ class LearningController:
         self.ai_status = ""                            # D93: "gemini" | "ollama" | "unavailable" (set by the app)
         self.scroll = {m: 0 for m in MODES}
         self.typing, self.typed = False, ""
-        self.typing_for = "answer"                     # D92: "answer" (PRACTICE) or "topic"; D97: "research"
+        self.typing_for = "answer"                     # D92: "answer" (PRACTICE) or "topic" (the topic typed)
         self._content: tuple | None = None
         self._answered: tuple | None = None            # (lesson, question, answered) when the content was laid out
         self._two: dict | None = None                  # D90: the two-finger drag going on
@@ -339,15 +339,6 @@ class LearningController:
         elif name == "topic:type":                     # D92: the topic typed on the laptop
             self.typing, self.typed, self.typing_for = True, "", "topic"
             self.scroll[self.mode] = 0
-        elif name in ("web:new", "web:type"):          # D97: a (new) Web Research query, typed on the laptop
-            r = self.lesson.research
-            self.typing, self.typing_for = True, "research"
-            self.typed = (r or {}).get("query") or self.lesson.topic if name == "web:type" else ""
-            self.scroll["research"] = 0
-        elif name.startswith("web:source:"):           # D97: a source opened in the laptop's browser
-            self.requests.append(name)
-        elif name == "web:search":                     # D97: the query searched in the laptop's browser
-            self.requests.append(name)
         elif name == "practice:next":
             self.lesson.next()
             self.scroll["practice"] = 0
@@ -408,14 +399,6 @@ class LearningController:
         if mode != self.mode:
             self.typing = False
         lesson = self.lesson
-        if mode == "research":                         # D97: on demand, needs no topic from the board
-            if mode == self.mode and self.sheet_open and not self.typing:
-                self.sheet_open = False
-                return
-            self.mode, self.sheet_open = mode, True
-            if lesson.research is None:                # the board's topic to start from: Enter searches it
-                self.typing, self.typed, self.typing_for = True, lesson.topic, "research"
-            return
         if not lesson.topic and not (self.typing and self.typing_for == "topic"):
             self.mode, self.sheet_open = mode, True
             self.requests.append("understand")
@@ -442,8 +425,7 @@ class LearningController:
         elif key in (13, 10):
             if self.typed.strip():
                 self.typing = False
-                self.requests.append({"topic": "topic:" + self.typed.strip(), "research": "research:"
-                                      + self.typed.strip()}.get(self.typing_for, "evaluate"))
+                self.requests.append("topic:" + self.typed.strip() if self.typing_for == "topic" else "evaluate")
         elif key == 8:
             self.typed = self.typed[:-1]
         elif 32 <= key < 127 and len(self.typed) < TYPED_MAX:

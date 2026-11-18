@@ -80,9 +80,8 @@ class Button:
 ICONS = {"menu": "\ue700", "home": "\ue80f", "learn": "\ue7be", "recent": "\ue81c", "pen": "\ue70f",
          "eraser": "\ue75c", "select": "\uef20", "undo": "\ue7a7", "redo": "\ue7a6", "clear": "\ue74d",
          "colour": "\ue790", "new": "\ue710", "check": "\ue713", "understand": "\ue945", "close": "\ue711",
-         "mode:core": "\uea80", "mode:deep": "\ue736", "mode:practice": "\ue8fd", "mode:research": "\ue774"}
-MODES = (("mode:core", "AI Core Concepts"), ("mode:deep", "Deep Learning"), ("mode:practice", "Practice"),
-         ("mode:research", "Web Research"))          # D97: on demand, the topic typed on the laptop
+         "mode:core": "\uea80", "mode:deep": "\ue736", "mode:practice": "\ue8fd"}
+MODES = (("mode:core", "AI Core Concepts"), ("mode:deep", "Deep Learning"), ("mode:practice", "Practice"))
 TOOLS = (("pen", "Pen"), ("size", "Size"), ("colour", "Colour"), ("eraser", "Eraser"), ("select", "Select"),
          ("undo", "Undo"), ("redo", "Redo"), ("clear", "Clear"))
 TOOL_BREAKS = (1, 5)       # D91 (the user's picture): a separator before Size and before Undo
@@ -125,7 +124,7 @@ class LearningLayout:
         # D89: the three modes, equal and large, in their own framed group right of the drawing tools (D91: with
         # separators between them, as in the user's picture)
         gx0, gx1 = self.tool_group.right + 16, w - 12
-        mw = (gx1 - gx0 - 2 * GROUP_PAD - (len(MODES) - 1) * SEP) // len(MODES)
+        mw = (gx1 - gx0 - 2 * GROUP_PAD - 2 * SEP) // 3
         self.modes = [Button(name, label, ICONS[name], Rect(gx0 + GROUP_PAD + i * (mw + SEP), y0, mw, TOOL_H))
                       for i, (name, label) in enumerate(MODES)]
         self.mode_separators = [m.rect.right + SEP // 2 for m in self.modes[:-1]]

@@ -32,10 +32,8 @@ from .layout import GAP, Rect
 from .lesson import Lesson
 
 SHEET_W, HEADER, SCROLL_W, PAD = 460, 52, 56, 16
-MODE_TITLES = {"core": "AI Core Concepts", "deep": "Deep Learning", "practice": "Practice",
-               "research": "Web Research"}
-MODE_ICONS = {"core": "", "deep": "", "practice": "", "research": ""}
-UNAVAILABLE = "Web Research unavailable – using local AI."        # D97: the user's words (offline)
+MODE_TITLES = {"core": "AI Core Concepts", "deep": "Deep Learning", "practice": "Practice"}
+MODE_ICONS = {"core": "", "deep": "", "practice": ""}
 WARNING, CHECK, CHEVRON = "", "", ""
 OPTION_LETTERS = "ABCD"
 
@@ -410,74 +408,6 @@ def practice_content(b: Builder, lesson: Lesson, busy: bool, typing: bool, typed
         b.gap(btn.h + 8)
 
 
-def research_content(b: Builder, lesson: Lesson, busy: bool, typing: bool, typed: str) -> None:
-    """D97: Web Research: the query typed on the laptop; then what was found (the AI's explanation with numbered
-    citations, what the numbers mean, the sources to open on the laptop) or why nothing was."""
-    r = lesson.research
-    if typing:
-        b.text("Type what to research on the laptop: Enter searches Wikipedia, Esc cancels.", "small",
-               theme.SHEET_MUTED)
-        b.gap(6)
-        j = b.begin(theme.SHEET, theme.BLUE)
-        b.text(typed + "_")
-        b.end(j)
-        return
-    if r is None:
-        b.status("Search Wikipedia for a topic and get an explanation with its sources.")
-        b.gap(6)
-        btn = b.button("web:type", "Type a topic (on the laptop)", "primary")
-        b.gap(btn.h + 8)
-        return
-    if busy or r.get("status") == "searching":
-        b.status(f"Searching Wikipedia for \u201c{r.get('query', '')}\u201d and writing the explanation...")
-        return
-    by = lesson.by.get("research")
-    sources, answer, status = r.get("sources") or [], r.get("answer"), r.get("status")
-    if status == "unavailable":
-        local = (by or {}).get("provider") == "ollama" or not answer
-        b.text(UNAVAILABLE if local else "Web Research unavailable: answered without web sources.", "small",
-               theme.PARTLY)
-    elif by:
-        b.text(by_text(by) + (f" \u00b7 with {len(sources)} web source{'s' if len(sources) != 1 else ''}"
-                              if sources else ""), "small", theme.BLUE if by["provider"] in ("gemini", "groq")
-               else theme.PARTLY)
-    if status == "none":
-        b.text("No Wikipedia article matched: this is the AI's general knowledge.", "small", theme.SHEET_MUTED)
-    b.gap(4)
-    if answer is None:
-        i = b.callout("The AI could not explain it", "bad")
-        b.text((r.get("error") or "The AI request failed.") + " Press New search to try again.")
-        b.end(i)
-    else:
-        b.text(answer["title"], "title", theme.SHEET_TEXT)
-        b.gap(4)
-        b.text(answer["summary"])
-        if answer["points"]:
-            i = b.card("Key points")
-            b.bullets(answer["points"])
-            b.end(i)
-        if answer.get("disagreement"):
-            i = b.callout("The sources differ", "partly")
-            b.text(answer["disagreement"])
-            b.end(i)
-        if sources:
-            b.gap(4)
-            b.text("Numbers like [1] mark facts from the sources below; the rest is the AI's general knowledge.",
-                   "small", theme.SHEET_MUTED)
-    if sources:
-        i = b.card("Sources (hold one to open it on the laptop)")
-        b.end(i)
-        for s in sources:
-            btn = b.button(f"web:source:{s['n']}", f"[{s['n']}]  {s['title']}  \u2013  {s['site']}", "normal",
-                           min_h=44)
-            b.gap(btn.h + 8)
-    b.gap(6)
-    half = (b.width - 10) // 2
-    left = b.button("web:search", "Search the web (laptop)", "normal", w=half, min_h=48)
-    b.button("web:new", "New search", "primary", x=half + 10, w=half, min_h=48)
-    b.gap(left.h + 8)
-
-
 def by_text(by: dict) -> str:
     """D93, D94: "By Gemini"; "By Groq: Gemini is busy or down"; "By the local AI (Ollama): no internet" (why the
     cloud AIs before it did not answer). A lesson saved before D94 has only Gemini's reason ("fallback")."""
@@ -516,9 +446,6 @@ def read_as(b: Builder, lesson: Lesson, typing_topic: bool, typed: str, mode: st
 def build(lesson: Lesson, mode: str, width: int, busy: bool, typing: bool = False, typed: str = "",
           typing_for: str = "answer") -> Content:
     b = Builder(width)
-    if mode == "research":                            # D97: its own query, not the board's reading
-        research_content(b, lesson, busy, typing and typing_for == "research", typed)
-        return Content(b.rows, b.buttons, b.y + 24)
     read_as(b, lesson, typing and typing_for == "topic", typed, mode)
     answer_typing = typing and typing_for == "answer"
     if not lesson.topic:
