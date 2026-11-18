@@ -22,15 +22,16 @@ SIZE = (1280, 720)
 def test_the_heart_has_fifteen_named_structures_each_with_a_fact_and_a_credit(tmp_path):
     h = catalog.HEART
     ids = [s.id for s in h.structures]
-    assert len(ids) == 15 == len(set(ids)) and {s.kind for s in h.structures} == {"chamber", "vessel", "valve",
-                                                                                   "coronary"}
+    assert len(ids) == 15 == len(set(ids)) and {s.kind for s in h.structures} == {
+        "Chamber", "Great vessel", "Valve", "The heart's own vessels"}
+    assert set(h.see_inside) == {s.id for s in h.structures if s.kind == "Chamber"}
     assert all(len(s.fact) > 60 and s.fact.endswith(".") for s in h.structures)
     assert "BodyParts3D" in h.credit and "CC Attribution 4.0" in h.credit
     assert {sid for sid, _ in build.GROUPS} == set(ids)                       # every structure is built
-    assert catalog.available(tmp_path) == []                                  # not installed: not offered
+    assert h not in catalog.available(tmp_path)                               # not installed: not offered
     h.path(tmp_path).parent.mkdir(parents=True)
     h.path(tmp_path).write_bytes(b"x")
-    assert catalog.available(tmp_path) == [h]
+    assert h in catalog.available(tmp_path)
 
 
 # -- the build -------------------------------------------------------------------------------------------------------
@@ -147,7 +148,7 @@ def test_the_renderer_draws_picks_sees_through_walls_and_points_at_what_shows(gl
     assert r.render(colours, selected="side") is faded and r.renders == 3           # nothing changed: not drawn again
     r.turn(0.5, 0.2)
     r.zoom_by(10)
-    assert r.zoom == 3.0 and r.render(colours) is not faded
+    assert r.zoom == 4.0 and r.render(colours) is not faded
     r.reset()
     assert (r.yaw, r.pitch, r.zoom) == (0.0, 0.0, 1.0)
     r.release()
@@ -195,7 +196,7 @@ def installed(tmp_path) -> Path:
 
 def lab_with(tmp_path, renderer=None):
     r = renderer or FakeRenderer()
-    return VirtualLab(SIZE, installed(tmp_path), renderer_for=lambda model: r), r
+    return VirtualLab(SIZE, installed(tmp_path), renderer_for=lambda model: r, models=[catalog.HEART]), r
 
 
 def _hold(lab, point, start, seconds, two=False, step=0.05):
@@ -213,7 +214,8 @@ def _centre(t):
 def test_its_home_offers_the_installed_heart_and_holding_its_card_opens_it(tmp_path):
     from invisible_canvas.canvas import toolbar
     lab, r = lab_with(tmp_path)
-    assert lab.screen == "home" and [t.name for t in lab.targets()] == ["home", "open:heart"]
+    assert lab.screen == "home" and [t.name for t in lab.targets() if not t.name.startswith("subject:")] == [
+        "home", "open:heart"]
     img = lab.frame((640, 360))
     assert img.shape == (720, 1280, 3) and lab.problem == ""
     card = next(t for t in lab.targets() if t.name == "open:heart")
@@ -222,13 +224,14 @@ def test_its_home_offers_the_installed_heart_and_holding_its_card_opens_it(tmp_p
 
 
 def test_nothing_is_offered_as_working_when_the_heart_or_opengl_is_missing(tmp_path):
-    lab = VirtualLab(SIZE, tmp_path, renderer_for=lambda m: FakeRenderer())
-    assert lab.models == [] and "--build-heart" in lab.problem and [t.name for t in lab.targets()] == ["home"]
+    lab = VirtualLab(SIZE, tmp_path, renderer_for=lambda m: FakeRenderer(), models=[catalog.HEART])
+    assert lab.models == [] and lab.missing == [catalog.HEART] and lab.on_page() == [(catalog.HEART, False)]
+    assert [t.name for t in lab.targets() if not t.name.startswith("subject:")] == ["home"]   # a grey card only
     lab.frame()
 
     def broken(model):
         raise RuntimeError("no OpenGL 3.3 here")
-    lab2 = VirtualLab(SIZE, installed(tmp_path), renderer_for=broken)
+    lab2 = VirtualLab(SIZE, installed(tmp_path), renderer_for=broken, models=[catalog.HEART])
     assert lab2.open("heart") is False and lab2.screen == "home" and "no OpenGL" in lab2.problem
 
 
@@ -272,7 +275,7 @@ def test_the_parts_names_the_tools_see_inside_subjects_and_home(tmp_path):
     press("part:mitral_valve")
     assert lab.selected == "mitral_valve"
     press("inside")
-    chambers = {s.id for s in catalog.HEART.structures if s.kind == "chamber"}
+    chambers = set(catalog.HEART.see_inside)
     assert lab.inside and lab.see_through() == frozenset(chambers)             # the walls see-through
     lab.frame()
     assert r.last == ("mitral_valve", frozenset(chambers))

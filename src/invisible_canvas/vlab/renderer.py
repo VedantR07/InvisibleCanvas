@@ -1,18 +1,24 @@
-"""Virtual Lab's 3D view (brain.md D104; the user's choice "OpenGL, new library": moderngl, MIT, free). Drawn
+"""Virtual Lab's 3D view (brain.md D104, D105; the user's choice "OpenGL, new library": moderngl, MIT, free). Drawn
 offscreen into a picture that the app lays into the projector's image, as every Invisible Canvas screen is drawn; the
 projector's window, the calibration and the camera are not touched.
 
-- A model is named parts, each its points (in a unit box, the view's axes), normals and triangles (`build`).
+- A model is named parts, each its points (in a unit box, the view's axes), normals and triangles (`build`,
+  `shapes`).
 - The view: turned (`yaw`, `pitch`, radians), zoomed (`zoom`), a gentle perspective; two lights and a soft shine.
+- D105, the scene (`set_scene`): each part's pose (a 4x4 matrix in the model's space: animations move parts),
+  the parts that glow (`emissive`: drawn unlit, the Sun, a spark), a light at a point of the model (`light`: the Sun
+  lights the Earth for the seasons) instead of the two fixed lights, a part's new shape (`set_geometry`: a net
+  folding out).
 - `render(colours, selected, see_through)`: the parts in their colours; with one selected, it stays as it is and
   the others fade towards the background; `see_through` parts (the chambers' walls) drawn faint and transparent,
   after the others, so the valves inside show. Anti-aliased (`SAMPLES`).
-- `pick(x, y)`: the part under a point of the picture: every part drawn once in its own colour (no light, no
-  smoothing) and that pixel read.
-- `centre_of(part)`: where a part's middle is in the picture (its name's place).
-- The picture is made again only when something changed (`render` caches its last one)."""
+- `pick(x, y)`, `centre_of(part)`: from an ID picture of the same view (every part in its own colour): the part
+  under a point, and a visible pixel of a part (its name's place).
+- A picture is made again only when something changed (the view, the scene, the selection)."""
 
 from __future__ import annotations
+
+import hashlib
 
 import numpy as np
 
@@ -22,23 +28,34 @@ BACKGROUND = (246, 247, 249)       # RGB: Invisible Canvas's light screen (style
 FADE = 0.62                        # a part not selected: this much towards the background (0.72 vanished on the
                                    # wall, live 2026-11-19)
 GLASS = 0.22                       # a see-through wall's opacity
-ZOOMS = (0.7, 3.0)
+ZOOMS = (0.5, 4.0)
 
 VERTEX = """#version 330
-uniform mat4 mvp; uniform mat4 model; in vec3 pos; in vec3 nrm; out vec3 n;
-void main(){ n = mat3(model) * nrm; gl_Position = mvp * vec4(pos, 1.0); }"""
+uniform mat4 mvp; uniform mat4 model; uniform mat4 part; in vec3 pos; in vec3 nrm; out vec3 n; out vec3 w;
+void main(){ vec4 p = part * vec4(pos, 1.0); n = mat3(model) * (mat3(part) * nrm); w = (model * p).xyz;
+  gl_Position = mvp * p; }"""
 FRAGMENT = """#version 330
 uniform vec3 colour; uniform vec3 back; uniform float fade; uniform float alpha; uniform float flat_;
-in vec3 n; out vec4 f;
+uniform float glow; uniform float point; uniform vec3 light;
+in vec3 n; in vec3 w; out vec4 f;
 void main(){
   if (flat_ > 0.5) { f = vec4(colour, 1.0); return; }
+  if (glow > 0.5) { f = vec4(mix(colour, back, fade), alpha); return; }
   vec3 N = normalize(n); if (!gl_FrontFacing) N = -N;
-  vec3 L = normalize(vec3(-0.4, 0.6, 0.7)); vec3 L2 = normalize(vec3(0.6, -0.2, 0.5));
-  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
-  float d = max(dot(N, L), 0.0); float d2 = max(dot(N, L2), 0.0); float s = pow(max(dot(N, H), 0.0), 32.0);
-  vec3 c = colour * (0.42 + 0.55 * d + 0.25 * d2) + vec3(0.28) * s;
+  vec3 c;
+  if (point > 0.5) {
+    vec3 L = normalize(light - w); float d = max(dot(N, L), 0.0);
+    vec3 H = normalize(L + vec3(0.0, 0.0, 1.0)); float s = pow(max(dot(N, H), 0.0), 32.0);
+    c = colour * (0.24 + 0.85 * d) + vec3(0.25) * s * d;   // the night side dim, still seen on the wall
+  } else {
+    vec3 L = normalize(vec3(-0.4, 0.6, 0.7)); vec3 L2 = normalize(vec3(0.6, -0.2, 0.5));
+    vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+    float d = max(dot(N, L), 0.0); float d2 = max(dot(N, L2), 0.0); float s = pow(max(dot(N, H), 0.0), 32.0);
+    c = colour * (0.42 + 0.55 * d + 0.25 * d2) + vec3(0.28) * s;
+  }
   f = vec4(mix(c, back, fade), alpha);
 }"""
+IDENTITY = np.eye(4, dtype=np.float32)
 
 
 def perspective(fov_deg: float, aspect: float, near: float, far: float) -> np.ndarray:
@@ -69,29 +86,61 @@ class Renderer:
         self.out = self.ctx.framebuffer(color_attachments=[self.ctx.renderbuffer((w, h))])
         self.ids = self.ctx.framebuffer(color_attachments=[self.ctx.renderbuffer((w, h))],
                                         depth_attachment=self.ctx.depth_renderbuffer((w, h)))
-        self.parts, self.vaos, self.centres = list(parts), {}, {}
+        self.parts, self.vaos, self.buffers = list(parts), {}, {}
         for pid, (v, n, f) in parts.items():
-            data = np.hstack([np.asarray(v, np.float32), np.asarray(n, np.float32)]).astype("f4")
-            vbo = self.ctx.buffer(data.tobytes())
-            ibo = self.ctx.buffer(np.asarray(f, np.int32).astype("i4").tobytes())
-            self.vaos[pid] = self.ctx.vertex_array(self.prog, [(vbo, "3f 3f", "pos", "nrm")], ibo)
-            used = np.asarray(v, np.float32)[np.unique(np.asarray(f))]
-            self.centres[pid] = used.mean(axis=0)
+            self.set_geometry(pid, v, n, f)
         self.yaw, self.pitch, self.zoom = 0.0, 0.0, 1.0
+        self.home = (0.0, 0.0, 1.0)                        # `reset` goes back here (a model's own first view)
+        self.poses: dict = {}
+        self.emissive: frozenset = frozenset()
+        self.light = None                                  # a point of the model lighting it (None: the two lights)
+        self._scene_key = ""
         self._key, self._picture = None, None
+        self._ids_key, self._ids = None, None
         self.renders = 0
+
+    # -- the parts and the scene -------------------------------------------------------------------------------
+
+    def set_geometry(self, pid: str, v, n, f) -> None:
+        """A part's (new) shape."""
+        for b in self.buffers.pop(pid, ()):
+            b.release()
+        if pid in self.vaos:
+            self.vaos.pop(pid).release()
+        data = np.hstack([np.asarray(v, np.float32), np.asarray(n, np.float32)]).astype("f4")
+        vbo = self.ctx.buffer(data.tobytes())
+        ibo = self.ctx.buffer(np.asarray(f, np.int32).astype("i4").tobytes())
+        self.vaos[pid] = self.ctx.vertex_array(self.prog, [(vbo, "3f 3f", "pos", "nrm")], ibo)
+        self.buffers[pid] = (vbo, ibo)
+        if pid not in self.parts:
+            self.parts.append(pid)
+        self._key = self._ids_key = None
+        self._geometry_version = getattr(self, "_geometry_version", 0) + 1
+
+    def set_scene(self, poses: dict | None = None, emissive=frozenset(), light=None) -> None:
+        """Each part's pose (4x4, model space), the glowing parts, a light at a point (or None)."""
+        self.poses = dict(poses or {})
+        self.emissive = frozenset(emissive)
+        self.light = None if light is None else np.asarray(light, np.float32)
+        h = hashlib.sha1()
+        for pid in sorted(self.poses):
+            h.update(pid.encode())
+            h.update(np.asarray(self.poses[pid], np.float32).tobytes())
+        h.update(repr((sorted(self.emissive), None if light is None else tuple(np.round(self.light, 5)),
+                       getattr(self, "_geometry_version", 0))).encode())
+        self._scene_key = h.hexdigest()
 
     # -- the view ----------------------------------------------------------------------------------------------
 
     def turn(self, dyaw: float, dpitch: float) -> None:
         self.yaw = (self.yaw + dyaw) % (2 * np.pi)
-        self.pitch = float(np.clip(self.pitch + dpitch, -1.35, 1.35))
+        self.pitch = float(np.clip(self.pitch + dpitch, -1.45, 1.45))
 
     def zoom_by(self, factor: float) -> None:
         self.zoom = float(np.clip(self.zoom * factor, *ZOOMS))
 
     def reset(self) -> None:
-        self.yaw, self.pitch, self.zoom = 0.0, 0.0, 1.0
+        self.yaw, self.pitch, self.zoom = self.home
 
     def matrices(self) -> tuple[np.ndarray, np.ndarray]:
         w, h = self.size
@@ -105,13 +154,22 @@ class Renderer:
         self.prog["mvp"].write(mvp.T.copy().tobytes())
         self.prog["model"].write(model.T.copy().tobytes())
         self.prog["back"].value = tuple(c / 255 for c in BACKGROUND)
+        self.prog["point"].value = 0.0 if self.light is None else 1.0
+        if self.light is not None:
+            self.prog["light"].value = tuple(float(x) for x in (model @ np.append(self.light, 1.0))[:3])
+
+    def _pose(self, pid: str) -> None:
+        pose = self.poses.get(pid, IDENTITY)
+        self.prog["part"].write(np.asarray(pose, np.float32).T.copy().tobytes())
+
+    def _view_key(self) -> tuple:
+        return round(self.yaw, 5), round(self.pitch, 5), round(self.zoom, 5), self._scene_key
 
     # -- drawing -----------------------------------------------------------------------------------------------
 
     def render(self, colours: dict, selected: str | None = None, see_through: frozenset = frozenset()) -> np.ndarray:
         """The picture (BGR, size); the same one again while nothing changed."""
-        key = (round(self.yaw, 5), round(self.pitch, 5), round(self.zoom, 5), selected, frozenset(see_through),
-               tuple(sorted(colours.items())))
+        key = (self._view_key(), selected, frozenset(see_through), tuple(sorted(colours.items())))
         if key == self._key and self._picture is not None:
             return self._picture
         mgl = self.moderngl
@@ -125,18 +183,22 @@ class Renderer:
         solid = [p for p in self.parts if p not in see_through]
         glass = [p for p in self.parts if p in see_through]
         for pid in solid:
+            self._pose(pid)
             self.prog["colour"].value = tuple(c / 255 for c in colours.get(pid, (180, 180, 180)))
             self.prog["fade"].value = FADE if selected is not None and pid != selected else 0.0
             self.prog["alpha"].value = 1.0
+            self.prog["glow"].value = 1.0 if pid in self.emissive else 0.0
             self.vaos[pid].render()
         if glass:                                          # the walls last, faint, not hiding what is inside
             self.ctx.enable(mgl.BLEND)
             self.ctx.blend_func = mgl.SRC_ALPHA, mgl.ONE_MINUS_SRC_ALPHA
             self.ctx.depth_mask = False
             for pid in glass:
+                self._pose(pid)
                 self.prog["colour"].value = tuple(c / 255 for c in colours.get(pid, (180, 180, 180)))
                 self.prog["fade"].value = 0.35 if selected is not None and pid != selected else 0.0
                 self.prog["alpha"].value = 0.85 if pid == selected else GLASS
+                self.prog["glow"].value = 0.0
                 self.vaos[pid].render()
             self.ctx.depth_mask = True
             self.ctx.disable(mgl.BLEND)
@@ -148,10 +210,10 @@ class Renderer:
         return self._picture
 
     def id_image(self, see_through: frozenset = frozenset()) -> np.ndarray:
-        """Which part each pixel shows (0: the background, k + 1: the k-th part); drawn once per view and kept.
-        See-through walls are left out, so what is inside them is found."""
-        key = (round(self.yaw, 5), round(self.pitch, 5), round(self.zoom, 5), frozenset(see_through))
-        if getattr(self, "_ids_key", None) == key:
+        """Which part each pixel shows (0: the background, k + 1: the k-th part); drawn once per view and scene,
+        and kept. See-through walls are left out, so what is inside them is found."""
+        key = (self._view_key(), frozenset(see_through))
+        if self._ids_key == key:
             return self._ids
         mgl = self.moderngl
         mvp, model = self.matrices()
@@ -161,11 +223,12 @@ class Renderer:
         self.ctx.clear(0.0, 0.0, 0.0, 1.0)
         self._use(mvp, model)
         self.prog["flat_"].value = 1.0
-        self.prog["fade"].value, self.prog["alpha"].value = 0.0, 1.0
+        self.prog["fade"].value, self.prog["alpha"].value, self.prog["glow"].value = 0.0, 1.0, 0.0
         for k, pid in enumerate(self.parts):
             if pid in see_through:
                 continue
             n = k + 1
+            self._pose(pid)
             self.prog["colour"].value = ((n & 255) / 255, ((n >> 8) & 255) / 255, 0.0)
             self.vaos[pid].render()
         self.prog["flat_"].value = 0.0
@@ -200,6 +263,9 @@ class Renderer:
     def release(self) -> None:
         for vao in self.vaos.values():
             vao.release()
+        for bufs in self.buffers.values():
+            for b in bufs:
+                b.release()
         for fb in (self.fbo, self.out, self.ids):
             fb.release()
         self.prog.release()

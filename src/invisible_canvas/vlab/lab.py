@@ -1,18 +1,21 @@
-"""Virtual Lab's screens and what the hand does there (brain.md D104). Pure: no camera, no window; `tools/vlab.py`
-runs it inside the home screen's loop (or alone), with the home screen's hand cursor and light.
+"""Virtual Lab's screens and what the hand does there (brain.md D104, D105). Pure: no camera, no window;
+`tools/vlab.py` runs it inside the home screen's loop (or alone), with the home screen's hand cursor and light.
 
 - Its home: the title, the user's line ("Explore 3D models, perform virtual experiments, and learn with AI."), the
-  subjects and their models as cards (a picture of the model rendered here). Only installed models are offered; a
-  missing one says how to install it, a missing OpenGL says so: nothing that does not work is shown as working.
-- A model (the Human Heart): the 3D view at the left, the parts panel at the right (the selected part's card, then
-  every part by name), the view's tools under it (zoom out, zoom in, reset, see inside). HOME (back to the home
-  screen) and SUBJECTS (back to Virtual Lab's home) at the top right.
-- The hand: hold the cursor on a button or a part's name (`toolbar.DWELL_S`, as every Invisible Canvas button): pressed
-  once, then the cursor leaves it before it can be pressed again. On the model: two fingers apart (a V, D90) drag it
-  round (left / right turns it, up / down tips it); hold one finger still on a part (`SELECT_HOLD_S` within
-  `SELECT_RADIUS`) to select it, on the background to clear the selection; the part under a still finger is named.
+  subjects as tabs, their models as cards, six to a page (a picture of the model rendered here; ANIMATED on the
+  animated ones). A model built from a download that is not there yet is a grey card saying how to install it (the
+  user: nothing that does not work shown as working); a missing OpenGL is said on the card.
+- A model: the 3D view at the left (the animation's caption over it), the parts panel at the right (the selected
+  part's card, then every part by name), the view's tools under it: zoom out, zoom in, reset, SEE INSIDE (the models
+  with an inside), PLAY / PAUSE and SPEED (0.5x, 1x, 2x: the animated ones). HOME (back to the home screen) and
+  SUBJECTS (back to Virtual Lab's home) at the top right.
+- The hand: hold the cursor on a button, a tab, a card or a part's name (`toolbar.DWELL_S`, as every Invisible Canvas
+  button): pressed once, then the cursor leaves it before it can be pressed again. On the model: two fingers apart (a
+  V, D90) drag it round (left / right turns it, up / down tips it); hold one finger still on a part (`SELECT_HOLD_S`
+  within `SELECT_RADIUS`) to select it, on the background to clear the selection; the part under a still finger is
+  named. Animations play from the start and go on while a part is selected.
 - Drawn in the light palette whatever the theme (the projection is the hand's light, D34). The bars and panels are
-  drawn once per state; the model is rendered only when the view changes (`renderer`)."""
+  drawn once per state; the model is rendered only when the view or the animation changes (`renderer`)."""
 
 from __future__ import annotations
 
@@ -37,6 +40,9 @@ TOOLS_Y = VIEW.bottom + 10
 PANEL = Rect(896, TOP + 12, 368, 632)
 CARD_H = 220                                         # the selected part's card in the panel
 ROW_H, ROW_GAP = 36, 6                               # the parts' names: 8 rows of 2 inside the panel
+TABS_Y = 178
+GRID = (48, 244, 384, 212, 16, 14)                   # x0, y0, card w, card h, gap x, gap y: three by two
+PER_PAGE = 6
 SELECT_HOLD_S = 0.8                                  # one finger still on the model: select what is under it
 SELECT_RADIUS = 16.0
 REARM_PX = 40.0
@@ -44,10 +50,11 @@ TURN_RAD_PER_PX = 0.008
 DEAD_PX = 6.0
 HOVER_EVERY_S = 0.15
 ZOOM_STEP = 1.25
+SPEEDS = (0.5, 1.0, 2.0)
 CURSOR_RADIUS = 38
 GLYPH = {"home": "", "back": "", "zoom_in": "", "zoom_out": "", "reset": "",
-         "inside": "", "open": ""}
-KIND = {"chamber": "Chamber", "vessel": "Great vessel", "valve": "Valve", "coronary": "The heart's own vessels"}
+         "inside": "", "play": "", "pause": "", "speed": "", "prev": "",
+         "next": ""}
 
 
 class Target:
@@ -95,21 +102,27 @@ class ViewHand:
 
 
 class VirtualLab:
-    """`renderer_for(model)` -> a renderer (`renderer.Renderer` over the model's file; the tests give a stand-in);
-    None or an exception: OpenGL or the model is missing (said on the screen)."""
+    """`renderer_for(model)` -> a renderer (`renderer.Renderer` over the model's parts; the tests give a stand-in);
+    an exception: OpenGL or the model is missing (said on the screen)."""
 
-    def __init__(self, size, root, renderer_for=None):
+    def __init__(self, size, root, renderer_for=None, models=None):
         self.size = (int(size[0]), int(size[1]))
         self.root = root
         self.renderer_for = renderer_for or default_renderer(root)
-        self.models = catalog.available(root)
+        everything = list(models) if models is not None else catalog.all_models()
+        self.models = [m for m in everything if m.installed(root)]
+        self.missing = [m for m in everything if not m.installed(root)]
+        self.subject = catalog.SUBJECTS[0].id
+        self.page = 0
         self.screen = "home"
         self.model: catalog.LabModel | None = None
         self.renderer = None
-        self.problem = ""                                # why a model cannot be shown (on its card)
+        self.problem = ""                                # why a model cannot be shown (on the home screen)
         self.selected: str | None = None
         self.hovered: str | None = None
-        self.inside = False                              # see inside: the chambers' walls see-through
+        self.inside = False                              # see inside: the model's walls see-through
+        self.playing, self.speed, self.anim_t, self._last_t = True, 1.0, 0.0, None
+        self.scene = catalog.Scene()
         self.hand = ViewHand()
         self.held, self.held_since, self.done = None, None, None
         self.progress, self.view_progress = 0.0, 0.0
@@ -118,10 +131,6 @@ class VirtualLab:
         self._static: tuple | None = None
         self._thumbs: dict = {}
         self.redraws = 0
-        if not self.models:
-            missing = catalog.MODELS[0]
-            self.problem = (f"The {missing.name} is not installed: on the laptop run "
-                            "python -m invisible_canvas virtual-lab --build-heart")
 
     # -- what is where -----------------------------------------------------------------------------------------
 
@@ -131,14 +140,52 @@ class VirtualLab:
     def subjects_rect(self) -> Rect:
         return Rect(self.size[0] - 16 - 128 - 12 - 150, 8, 150, 48)
 
+    def subject_models(self) -> list[catalog.LabModel]:
+        return catalog.of_subject(self.models, self.subject)
+
+    def subject_missing(self) -> list[catalog.LabModel]:
+        return catalog.of_subject(self.missing, self.subject)
+
+    def pages(self) -> int:
+        n = len(self.subject_models()) + len(self.subject_missing())
+        return max(1, -(-n // PER_PAGE))
+
     def card_rect(self, k: int) -> Rect:
-        return Rect(48 + k * 392, 232, 368, 340)
+        x0, y0, w, h, gx, gy = GRID
+        col, row = k % 3, k // 3
+        return Rect(x0 + col * (w + gx), y0 + row * (h + gy), w, h)
+
+    def tab_rects(self) -> list[Target]:
+        out, x = [], 48
+        f = typeset.font(SEMI, 17)
+        for s in catalog.SUBJECTS:
+            w = int(typeset.width(s.name, f)) + 40
+            out.append(Target(f"subject:{s.id}", Rect(x, TABS_Y, w, 46), s.name))
+            x += w + 10
+        return out
+
+    def page_rects(self) -> tuple[Rect, Rect]:
+        right = self.size[0] - 48
+        return Rect(right - 52 - 12 - 52, TABS_Y, 52, 46), Rect(right - 52, TABS_Y, 52, 46)
+
+    def on_page(self) -> list[tuple[catalog.LabModel, bool]]:
+        """(model, installed) of the cards on this page."""
+        cards = [(m, True) for m in self.subject_models()] + [(m, False) for m in self.subject_missing()]
+        return cards[self.page * PER_PAGE:(self.page + 1) * PER_PAGE]
 
     def tool_rects(self) -> list[Target]:
-        names = (("zoom_out", "Zoom out"), ("zoom_in", "Zoom in"), ("reset", "Reset view"), ("inside", "See inside"))
-        w, gap = 204, 16
-        return [Target(n, Rect(VIEW.x + k * (w + gap), TOOLS_Y, w, 52), label, GLYPH[n])
-                for k, (n, label) in enumerate(names)]
+        m = self.model
+        names = [("zoom_out", "", 60), ("zoom_in", "", 60), ("reset", "Reset view", 160)]
+        if m is not None and m.see_inside:
+            names.append(("inside", "See inside", 160))
+        if m is not None and m.animation is not None:
+            names += [("play", "Pause" if self.playing else "Play", 140), ("speed", f"Speed {self.speed:g}x", 150)]
+        out, x = [], VIEW.x
+        for n, label, w in names:
+            glyph = GLYPH["pause"] if n == "play" and self.playing else GLYPH[n]
+            out.append(Target(n, Rect(x, TOOLS_Y, w, 52), label, glyph))
+            x += w + 12
+        return out
 
     def part_rects(self) -> list[Target]:
         out = []
@@ -146,7 +193,7 @@ class VirtualLab:
             return out
         x0, y0 = PANEL.x + 12, PANEL.y + CARD_H + 44
         w = (PANEL.w - 24 - 8) // 2
-        for k, s in enumerate(self.model.structures):
+        for k, s in enumerate(self.model.structures[:16]):
             col, row = k % 2, k // 2
             out.append(Target(f"part:{s.id}", Rect(x0 + col * (w + 8), y0 + row * (ROW_H + ROW_GAP), w, ROW_H),
                               s.name))
@@ -155,7 +202,15 @@ class VirtualLab:
     def targets(self) -> list[Target]:
         out = [Target("home", self.home_rect(), "Home", GLYPH["home"])]
         if self.screen == "home":
-            out += [Target(f"open:{m.id}", self.card_rect(k), m.name) for k, m in enumerate(self.models)]
+            out += self.tab_rects()
+            out += [Target(f"open:{m.id}", self.card_rect(k), m.name) for k, (m, ok) in enumerate(self.on_page())
+                    if ok]
+            if self.pages() > 1:
+                prev, nxt = self.page_rects()
+                if self.page > 0:
+                    out.append(Target("page:prev", prev, "", GLYPH["prev"]))
+                if self.page < self.pages() - 1:
+                    out.append(Target("page:next", nxt, "", GLYPH["next"]))
         else:
             out.append(Target("subjects", self.subjects_rect(), "Subjects", GLYPH["back"]))
             out += self.tool_rects() + self.part_rects()
@@ -172,19 +227,39 @@ class VirtualLab:
             return False
         if self.renderer is None or self.model is not model:
             try:
-                self.renderer = self.renderer_for(model)
-            except Exception as e:                       # OpenGL or the file: said on the card, nothing opens
-                self.renderer, self.problem = None, f"The {model.name} could not be shown: {e}"[:160]
+                renderer = self.renderer_for(model)
+            except Exception as e:                       # OpenGL or the file: said on the home screen, nothing opens
+                self.problem = f"{model.name} could not be shown: {e}"[:160]
                 return False
+            if self.renderer is not None and hasattr(self.renderer, "release"):
+                self.renderer.release()
+            self.renderer = renderer
         self.model, self.screen = model, "model"
         self.selected, self.hovered, self.inside = None, None, False
+        self.playing, self.speed, self.anim_t, self._last_t = True, 1.0, 0.0, None
+        self.renderer.home = model.view
         self.renderer.reset()
+        self._apply_scene()
         return True
 
     def see_through(self) -> frozenset:
         if not self.inside or self.model is None:
             return frozenset()
-        return frozenset(s.id for s in self.model.structures if s.kind == "chamber" and s.id != self.selected)
+        return frozenset(p for p in self.model.see_inside if p != self.selected)
+
+    def _apply_scene(self) -> None:
+        if self.model is None or self.renderer is None:
+            return
+        self.scene = self.model.scene(self.anim_t)
+        for pid, mesh in self.scene.geometry.items():
+            self.renderer.set_geometry(pid, *mesh)
+        if hasattr(self.renderer, "set_scene"):
+            self.renderer.set_scene(self.scene.poses, self.scene.emissive, self.scene.light)
+
+    def colours(self) -> dict:
+        out = {s.id: s.colour for s in self.model.structures}
+        out.update(self.scene.colours)
+        return out
 
     def press(self, name: str) -> str | None:
         """Do what `name` does; "home" when Virtual Lab should close."""
@@ -194,6 +269,10 @@ class VirtualLab:
         kind, _, value = name.partition(":")
         if kind == "open":
             self.open(value)
+        elif kind == "subject" and any(s.id == value for s in catalog.SUBJECTS):
+            self.subject, self.page = value, 0
+        elif kind == "page":
+            self.page = min(max(self.page + (1 if value == "next" else -1), 0), self.pages() - 1)
         elif name == "subjects":
             self.screen, self.selected, self.hovered = "home", None, None
         elif self.renderer is not None and name == "zoom_in":
@@ -202,20 +281,29 @@ class VirtualLab:
             self.renderer.zoom_by(1 / ZOOM_STEP)
         elif self.renderer is not None and name == "reset":
             self.renderer.reset()
-        elif name == "inside":
+        elif name == "inside" and self.model is not None and self.model.see_inside:
             self.inside = not self.inside
+        elif name == "play" and self.model is not None and self.model.animation is not None:
+            self.playing = not self.playing
+        elif name == "speed":
+            self.speed = SPEEDS[(SPEEDS.index(self.speed) + 1) % len(SPEEDS)] if self.speed in SPEEDS else 1.0
         elif kind == "part" and self.model is not None and self.model.structure(value) is not None:
             self.selected = None if self.selected == value else value
         return None
 
     def key(self, code: int) -> str | None:
         """The laptop's keys: Esc home (from a model: its subjects first), arrows turn, +/- zoom, r reset,
-        i see inside."""
+        i see inside, space play / pause; on its home, Tab the next subject."""
         if code == 27:
             if self.screen == "model":
                 return self.press("subjects")
             return "home"
-        if self.screen != "model" or self.renderer is None:
+        if self.screen == "home":
+            if code == 9:
+                ids = [s.id for s in catalog.SUBJECTS]
+                self.press(f"subject:{ids[(ids.index(self.subject) + 1) % len(ids)]}")
+            return None
+        if self.renderer is None:
             return None
         step = 0.2
         moves = {0x250000: (-step, 0), 0x270000: (step, 0), 0x260000: (0, -step), 0x280000: (0, step)}
@@ -229,6 +317,8 @@ class VirtualLab:
             self.press("reset")
         elif code in (ord("i"), ord("I")):
             self.press("inside")
+        elif code == 32:
+            self.press("play")
         return None
 
     def click(self, p) -> str | None:
@@ -246,7 +336,11 @@ class VirtualLab:
         self.log.append(f"select:{part}")
 
     def update(self, t: float, cursor, two: bool = False) -> str | None:
-        """Every frame: the hand. "home" when HOME was pressed."""
+        """Every frame: the hand, and the animation. "home" when HOME was pressed."""
+        dt = 0.0 if self._last_t is None else min(max(t - self._last_t, 0.0), 0.1)
+        self._last_t = t
+        if self.screen == "model" and self.playing and self.model is not None and self.model.animation is not None:
+            self.anim_t += dt * self.speed
         p = None if cursor is None else (float(cursor[0]), float(cursor[1]))
         target = self.target_at(p)
         name = None if target is None else target.name
@@ -261,6 +355,8 @@ class VirtualLab:
             self.done, self.progress = self.held, 0.0
             result = self.press(self.held)
             self.hand.fired_at = p                       # what was pressed may go: nothing selected under it next
+        if self.screen == "model":
+            self._apply_scene()
         on_view = self.screen == "model" and self.renderer is not None and target is None and VIEW.contains(p)
         actions, self.view_progress = self.hand.update(t, p if on_view else None, two and on_view)
         for action in actions:
@@ -297,26 +393,34 @@ class VirtualLab:
         if model.id in self._thumbs:
             return self._thumbs[model.id]
         pic = None
+        r = None
         try:
-            r = self.renderer if self.model is model and self.renderer is not None else self.renderer_for(model)
-            if self.renderer is None:
-                self.renderer, self.model = r, model
-            keep = (r.yaw, r.pitch, r.zoom)
-            r.yaw, r.pitch, r.zoom = -0.35, 0.12, 1.05
-            pic = r.render({s.id: s.colour for s in model.structures})
-            r.yaw, r.pitch, r.zoom = keep
+            r = self.renderer_for(model)
+            yaw, pitch, zoom = model.view
+            r.yaw, r.pitch, r.zoom = yaw - 0.3, pitch + 0.08, zoom * 1.05
+            scene = model.scene(0.6 if model.animation is not None else 0.0)
+            for pid, mesh in scene.geometry.items():
+                r.set_geometry(pid, *mesh)
+            if hasattr(r, "set_scene"):
+                r.set_scene(scene.poses, scene.emissive, scene.light)
+            colours = {s.id: s.colour for s in model.structures}
+            colours.update(scene.colours)
+            pic = r.render(colours)
             ph, pw = pic.shape[:2]
-            scale = min(w / pw, h / ph) * 1.25
-            big = cv2.resize(pic, (int(pw * scale), int(ph * scale)), interpolation=cv2.INTER_AREA)
-            y0, x0 = max(0, (big.shape[0] - h) // 2), max(0, (big.shape[1] - w) // 2)
+            scale = min(w / pw, h / ph) * 1.3
+            big = cv2.resize(pic, (max(1, int(pw * scale)), max(1, int(ph * scale))), interpolation=cv2.INTER_AREA)
             from .renderer import BACKGROUND
             big[(big == np.array(BACKGROUND[::-1], np.uint8)).all(axis=2)] = P.surface    # on the card's white
+            y0, x0 = max(0, (big.shape[0] - h) // 2), max(0, (big.shape[1] - w) // 2)
             pic = np.full((h, w, 3), P.surface, np.uint8)
             crop = big[y0:y0 + h, x0:x0 + w]
             pic[:crop.shape[0], :crop.shape[1]] = crop
         except Exception as e:
-            self.problem = f"The {model.name} could not be shown: {e}"[:160]
+            self.problem = f"{model.name} could not be shown: {e}"[:160]
             pic = None
+        finally:
+            if r is not None and r is not self.renderer and hasattr(r, "release"):
+                r.release()
         self._thumbs[model.id] = pic
         return pic
 
@@ -324,32 +428,49 @@ class VirtualLab:
         from ..learning.sheet import wrap
         f = typeset.font
         w = self.size[0]
-        ops += [("text", (48, 118), "Explore, experiment, learn", f(BOLD, 34), P.text, "lm"),
-                ("text", (48, 162), TAGLINE, f(UI, 20), P.muted, "lm")]
-        subject = catalog.SUBJECTS[0]
-        ops += [("text", (48, 208), subject.name, f(BOLD, 22), P.text, "lm"),
-                ("text", (48 + int(typeset.width(subject.name, f(BOLD, 22))) + 14, 209), subject.blurb, f(UI, 18),
-                 P.muted, "lm")]
+        ops += [("text", (48, 108), "Explore, experiment, learn", f(BOLD, 32), P.text, "lm"),
+                ("text", (48, 146), TAGLINE, f(UI, 19), P.muted, "lm")]
+        for t in self.tab_rects():
+            r, on = t.rect, t.name == f"subject:{self.subject}"
+            ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), r.h // 2, P.accent if on else P.surface,
+                     None if on else P.edge),
+                    ("text", (r.x + r.w // 2, r.y + r.h // 2), t.label, f(SEMI, 17), P.on_accent if on else P.text,
+                     "mm")]
+        if self.pages() > 1:
+            prev, nxt = self.page_rects()
+            for r, glyph, enabled in ((prev, GLYPH["prev"], self.page > 0),
+                                      (nxt, GLYPH["next"], self.page < self.pages() - 1)):
+                ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), r.h // 2, P.surface, P.edge),
+                        ("text", (r.x + r.w // 2, r.y + r.h // 2), glyph, f(ICON, 18), P.text if enabled else P.off,
+                         "mm")]
+            ops.append(("text", (prev.x - 14, prev.y + prev.h // 2), f"Page {self.page + 1} of {self.pages()}",
+                        f(UI, 16), P.muted, "rm"))
         typeset.draw(img, ops)
         ops.clear()
-        for k, model in enumerate(self.models):
+        for k, (model, ok) in enumerate(self.on_page()):
             r = self.card_rect(k)
-            typeset.draw(img, [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 16, P.surface, P.edge)])
-            thumb = self._thumb(model, r.w - 24, 200)
-            if thumb is not None:
-                img[r.y + 12:r.y + 212, r.x + 12:r.right - 12] = thumb
-            lines = wrap(model.blurb, f(UI, 16), r.w - 40)[:2]
-            card = [("text", (r.x + 20, r.y + 236), model.name, f(BOLD, 22), P.text, "lm")]
-            card += [("text", (r.x + 20, r.y + 266 + 22 * i), line, f(UI, 16), P.muted, "lm")
-                     for i, line in enumerate(lines)]
-            card += [("rrect", (r.right - 110, r.bottom - 50, r.right - 20, r.bottom - 14), 18, P.accent, None),
-                     ("text", (r.right - 65, r.bottom - 32), "Open", f(SEMI, 16), P.on_accent, "mm")]
+            typeset.draw(img, [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 16, P.surface if ok else P.surface_2,
+                                P.edge)])
+            card = [("text", (r.x + 18, r.y + 158), model.name, f(BOLD, 20), P.text if ok else P.muted, "lm")]
+            if ok:
+                thumb = self._thumb(model, r.w - 24, 124)
+                if thumb is not None:
+                    img[r.y + 12:r.y + 136, r.x + 12:r.right - 12] = thumb
+                card.append(("text", (r.x + 18, r.y + 186), typeset.fit(model.blurb, f(UI, 15), r.w - 36), f(UI, 15),
+                             P.muted, "lm"))
+                if model.animation is not None:
+                    card += [("rrect", (r.right - 104, r.y + 18, r.right - 20, r.y + 44), 13, P.accent_tint, None),
+                             ("text", (r.right - 62, r.y + 31), "Animated", f(SEMI, 13), P.accent, "mm")]
+            else:
+                lines = wrap("Not installed yet: on the laptop run python -m invisible_canvas virtual-lab "
+                             "--build-models", f(UI, 15), r.w - 36)
+                card += [("text", (r.x + 18, r.y + 186 + 20 * i), line, f(UI, 15), P.muted, "lm")
+                         for i, line in enumerate(lines[:2])]
             typeset.draw(img, card)
         if self.problem:
-            lines = wrap(self.problem, f(UI, 18), w - 96)
-            box = Rect(48, 600, w - 96, 28 + 26 * len(lines))
-            typeset.draw(img, [("rrect", (box.x, box.y, box.right - 1, box.bottom - 1), 12, P.surface_2, P.edge)]
-                         + [("text", (box.x + 18, box.y + 26 + 26 * i), line, f(UI, 18), P.text, "lm")
+            lines = wrap(self.problem, f(UI, 16), w - 96)[:2]
+            typeset.draw(img, [("rrect", (48, 690 - 22 * len(lines), w - 49, 712), 10, P.surface_2, P.edge)]
+                         + [("text", (64, 701 - 22 * (len(lines) - i)), line, f(UI, 16), P.text, "lm")
                             for i, line in enumerate(lines)])
 
     def _model_static(self, img: np.ndarray, ops: list) -> None:
@@ -361,8 +482,8 @@ class VirtualLab:
         cx, cy = PANEL.x + 20, PANEL.y + 34
         if s is None:
             ops += [("text", (cx, cy), "Choose a part", f(BOLD, 22), P.text, "lm")]
-            tips = ["Hold one finger still on a part of the heart, or hold its name below.",
-                    "Two fingers apart (a V): drag to turn the heart."]
+            tips = ["Hold one finger still on a part of the model, or hold its name below.",
+                    "Two fingers apart (a V): drag to turn the model."]
             y = cy + 36
             for tip in tips:
                 for line in wrap(tip, f(UI, 17), PANEL.w - 40):
@@ -371,8 +492,8 @@ class VirtualLab:
                 y += 8
         else:
             ops += [("rrect", (cx, cy - 9, cx + 18, cy + 9), 9, s.colour[::-1], P.edge),
-                    ("text", (cx + 30, cy), s.name, f(BOLD, 22), P.text, "lm"),
-                    ("text", (cx, cy + 32), KIND[s.kind], f(SEMI, 15), P.accent, "lm")]
+                    ("text", (cx + 30, cy), typeset.fit(s.name, f(BOLD, 22), PANEL.w - 70), f(BOLD, 22), P.text, "lm"),
+                    ("text", (cx, cy + 32), s.kind, f(SEMI, 15), P.accent, "lm")]
             for i, line in enumerate(wrap(s.fact, f(UI, 17), PANEL.w - 40)[:6]):
                 ops.append(("text", (cx, cy + 62 + 24 * i), line, f(UI, 17), P.text, "lm"))
         ops += [("rrect", (PANEL.x + 12, PANEL.y + CARD_H + 8, PANEL.right - 13, PANEL.y + CARD_H + 8), 0, P.edge,
@@ -388,23 +509,31 @@ class VirtualLab:
                      f(SEMI if on else UI, 15), P.accent if on else P.text, "lm")]
         for t in self.tool_rects():
             r = t.rect
-            on = t.name == "inside" and self.inside
+            on = (t.name == "inside" and self.inside) or (t.name == "play" and not self.playing)
             ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 10, P.accent_tint if on else P.surface,
-                     P.accent if on else P.edge, 2 if on else 1),
-                    ("text", (r.x + 32, r.y + r.h // 2), t.glyph, f(ICON, 20), P.accent if on else P.text, "mm"),
-                    ("text", (r.x + 56, r.y + r.h // 2), t.label, f(SEMI, 17), P.accent if on else P.text, "lm")]
-        credit = "Model: BodyParts3D, © DBCLS, CC BY 4.0"
-        ops.append(("text", (VIEW.right - 10, VIEW.bottom - 14), credit, f(UI, 13), P.muted, "rm"))
+                     P.accent if on else P.edge, 2 if on else 1)]
+            if t.label:
+                ops += [("text", (r.x + 30, r.y + r.h // 2), t.glyph, f(ICON, 20), P.accent if on else P.text, "mm"),
+                        ("text", (r.x + 54, r.y + r.h // 2), t.label, f(SEMI, 17), P.accent if on else P.text, "lm")]
+            else:
+                ops.append(("text", (r.x + r.w // 2, r.y + r.h // 2), t.glyph, f(ICON, 20), P.text, "mm"))
+        if m.credit:
+            credit = "Model: BodyParts3D, © DBCLS, CC BY 4.0" if "BodyParts3D" in m.credit else m.credit
+            ops.append(("text", (VIEW.right - 10, VIEW.bottom - 14), credit, f(UI, 13), P.muted, "rm"))
 
     def static(self) -> np.ndarray:
         key = (self.screen, None if self.model is None else self.model.id, self.selected, self.inside, self.problem,
-               tuple(m.id for m in self.models))
+               self.subject, self.page, self.playing, self.speed, tuple(m.id for m in self.models))
         if self._static is not None and self._static[0] == key:
             return self._static[1]
         w, h = self.size
         img = np.full((h, w, 3), P.bg, np.uint8)
         ops: list = []
-        crumbs = "" if self.screen == "home" else f"›  {self.model.subject.capitalize()}  ›  {self.model.name}"
+        if self.screen == "home":
+            crumbs = ""
+        else:
+            subject = next((s.name for s in catalog.SUBJECTS if s.id == self.model.subject), "")
+            crumbs = f"›  {subject}  ›  {self.model.name}"
         self._bar(ops, crumbs)
         if self.screen == "home":
             self._home_static(img, ops)
@@ -416,19 +545,30 @@ class VirtualLab:
         self.redraws += 1
         return img
 
+    def _caption(self, img: np.ndarray) -> None:
+        from ..learning.sheet import wrap
+        text = self.scene.caption
+        if not text:
+            return
+        f = typeset.font(UI, 16)
+        lines = wrap(text, f, VIEW.w - 64)[:2]
+        width = max(int(typeset.width(line, f)) for line in lines) + 28
+        x0, y0 = VIEW.x + 12, VIEW.y + 12
+        typeset.draw(img, [("rrect", (x0, y0, x0 + width, y0 + 14 + 22 * len(lines)), 12, P.surface, P.edge)]
+                     + [("text", (x0 + 14, y0 + 18 + 22 * i), line, f, P.text, "lm") for i, line in enumerate(lines)])
+
     def frame(self, cursor=None, light=None) -> np.ndarray:
         img = self.static().copy()
         f = typeset.font
         if self.screen == "model" and self.renderer is not None:
-            colours = {s.id: s.colour for s in self.model.structures}
-            pic = self.renderer.render(colours, self.selected, self.see_through())
+            pic = self.renderer.render(self.colours(), self.selected, self.see_through())
             img[VIEW.y:VIEW.bottom, VIEW.x:VIEW.right] = pic
             labels = []
             for pid, strong in ((self.selected, True), (self.hovered, False)):
                 if pid is None or (not strong and pid == self.selected):
                     continue
                 at = self.renderer.centre_of(pid, self.see_through())
-                if at is None:
+                if at is None or self.model.structure(pid) is None:
                     continue
                 x, y = int(VIEW.x + at[0]), int(VIEW.y + at[1])
                 name = self.model.structure(pid).name
@@ -443,6 +583,7 @@ class VirtualLab:
                 labels += [("rrect", (lx, ly, lx + tw + 28, ly + 34), 17, fill, None if strong else P.edge),
                            ("text", (lx + 14, ly + 17), name, font, ink, "lm")]
             typeset.draw(img, labels)
+            self._caption(img)
         held = next((t for t in self.targets() if t.name == self.held), None)
         if held is not None and self.progress > 0.02:
             r = held.rect
@@ -462,7 +603,7 @@ class VirtualLab:
 
 
 def default_renderer(root):
-    """The real renderer (OpenGL, `renderer.Renderer`) over a model's file; one OpenGL context for the app."""
+    """The real renderer (OpenGL, `renderer.Renderer`) over a model's parts; one OpenGL context for the app."""
     shared = {}
 
     def make(model: catalog.LabModel):
@@ -470,8 +611,12 @@ def default_renderer(root):
         if "ctx" not in shared:
             import moderngl
             shared["ctx"] = moderngl.create_standalone_context()
-        parts = load_parts(model.path(root))
-        order = [s.id for s in model.structures if s.id in parts]
-        return Renderer({pid: parts[pid] for pid in order}, (VIEW.w, VIEW.h), ctx=shared["ctx"])
+        parts = load_parts(model.path(root)) if model.file is not None else model.make()
+        order = [s.id for s in model.structures if s.id in parts] + [p for p in parts if
+                                                                       model.structure(p) is None]
+        r = Renderer({pid: parts[pid] for pid in order}, (VIEW.w, VIEW.h), ctx=shared["ctx"])
+        r.home = model.view
+        r.reset()
+        return r
 
     return make

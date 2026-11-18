@@ -23,6 +23,8 @@ HELP = ("hold on a button or a part's name | two fingers (V): turn the model | o
 def add_parser(subparsers) -> None:
     p = subparsers.add_parser("virtual-lab", help="Virtual Lab: explore 3D models (the Human Heart) by hand")
     p.add_argument("--build-heart", action="store_true", help="make the Human Heart from BodyParts3D (CC BY 4.0)")
+    p.add_argument("--build-models", action="store_true",
+                   help="make every downloaded model (D105: the heart and the organs, the molecules)")
     p.add_argument("--zip", type=Path, help="BodyParts3D's partof_BP3D_4.0_obj_99.zip, already downloaded")
     p.add_argument("--parts", type=Path, help="BodyParts3D's partof_element_parts.txt, already downloaded")
     p.add_argument("--seconds", type=float, default=0, help="close after this long (tests)")
@@ -90,7 +92,7 @@ def run_in_home(s, hand, clicks: list, lab: VirtualLab, seconds: float = 0) -> s
 
 def run(config, args) -> int:
     """Alone: a session of its own, the setup check, then Virtual Lab until HOME / Esc."""
-    if getattr(args, "build_heart", False):
+    if getattr(args, "build_heart", False) or getattr(args, "build_models", False):
         return build(config, args)
     from ..tools.common import open_session
     from ..vision.hands import HandTracker, HandTrackingError
