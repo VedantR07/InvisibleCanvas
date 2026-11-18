@@ -61,7 +61,7 @@ def test_each_model_s_parts_are_its_structures_with_facts_and_its_animation_stay
 
 
 def test_the_planets_go_round_at_their_true_relative_speeds():
-    from invisible_canvas.vlab.models import physics
+    from invisible_canvas.vlab.subjects import physics
     year = physics.YEAR_S
     scene = physics.SOLAR.scene(year)
     earth = np.asarray(scene.poses["earth"])
@@ -73,7 +73,7 @@ def test_the_planets_go_round_at_their_true_relative_speeds():
 
 
 def test_the_seasons_follow_the_orbit_and_the_axis_keeps_its_direction():
-    from invisible_canvas.vlab.models import physics as p
+    from invisible_canvas.vlab.subjects import physics as p
     year = p.SEASON_YEAR_S
     assert "June solstice" in p.SEASONS.scene(0.0).caption
     assert "September equinox" in p.SEASONS.scene(0.25 * year).caption
@@ -89,7 +89,7 @@ def test_the_seasons_follow_the_orbit_and_the_axis_keeps_its_direction():
 
 
 def test_the_pendulum_swings_with_the_period_of_a_one_metre_string():
-    from invisible_canvas.vlab.models import physics as p
+    from invisible_canvas.vlab.subjects import physics as p
     assert p.PERIOD_S == pytest.approx(2 * math.pi * math.sqrt(1 / 9.81))
     start, half = (np.asarray(p.PENDULUM.scene(t).poses["bob"]) for t in (0.0, p.PERIOD_S / 2))
     assert math.atan2(start[1, 0], start[0, 0]) == pytest.approx(p.AMPLITUDE, abs=1e-6)
@@ -98,7 +98,7 @@ def test_the_pendulum_swings_with_the_period_of_a_one_metre_string():
 
 
 def test_the_generator_s_lamp_brightens_and_dims_with_the_coil_and_the_motor_turns():
-    from invisible_canvas.vlab.models import physics as p
+    from invisible_canvas.vlab.subjects import physics as p
     quarter = 2.5 / 4
     dark, bright = p.AC_GENERATOR.scene(0.0), p.AC_GENERATOR.scene(quarter)
     assert sum(bright.colours["lamp"]) > sum(dark.colours["lamp"]) + 200 and "lamp" in bright.emissive
@@ -196,7 +196,7 @@ def test_the_subjects_are_tabs_and_their_models_come_six_to_a_page(tmp_path):
 
 
 def test_an_animated_model_plays_pauses_changes_speed_and_shows_its_caption(tmp_path):
-    from invisible_canvas.vlab.models import physics
+    from invisible_canvas.vlab.subjects import physics
     fake = FakeRenderer()
     lab = VirtualLab(SIZE, tmp_path, renderer_for=lambda m: fake, models=[physics.PENDULUM])
     assert lab.open("pendulum") and lab.playing and lab.anim_t == 0.0
@@ -220,7 +220,7 @@ def test_an_animated_model_plays_pauses_changes_speed_and_shows_its_caption(tmp_
 
 
 def test_a_lamp_s_colour_from_the_animation_reaches_the_renderer(tmp_path):
-    from invisible_canvas.vlab.models import physics
+    from invisible_canvas.vlab.subjects import physics
     fake = FakeRenderer()
     lab = VirtualLab(SIZE, tmp_path, renderer_for=lambda m: fake, models=[physics.AC_GENERATOR])
     lab.open("ac_generator")

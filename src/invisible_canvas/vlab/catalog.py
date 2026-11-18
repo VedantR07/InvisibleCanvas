@@ -142,7 +142,7 @@ def all_models() -> list[LabModel]:
     out = [HEART]
     for module in ("physics", "chemistry", "maths", "biology"):
         try:
-            mod = __import__(f"invisible_canvas.vlab.models.{module}", fromlist=["MODELS"])
+            mod = __import__(f"invisible_canvas.vlab.subjects.{module}", fromlist=["MODELS"])
         except ImportError:
             continue
         out += [m for m in getattr(mod, "MODELS", ()) if m.id not in {x.id for x in out}]
