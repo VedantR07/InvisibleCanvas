@@ -594,3 +594,68 @@ def test_drawing_goes_on_in_the_split_screen_and_the_browser_is_heard(tmp_path, 
     report = json.loads(sorted(config.reports_dir.glob("draw-*.json"))[-1].read_text())
     assert report["strokes_on_canvas"] == 1                                        # the split never stops drawing
     assert split.calls.count("poll") > 3
+
+
+# -- D103: Astraa's mic on the wall ---------------------------------------------------------------------------------
+
+def test_the_dock_s_mic_asks_astraa_to_listen_and_shows_it_listening():
+    from invisible_canvas.canvas import toolbar
+    from invisible_canvas.display import browser_wall as bw
+    w, sent = wall_with()                                                           # a browser with no mic
+    mic = next(b for b in w.dock if b.name == "mic")
+    address = next(b for b in w.dock if b.name == "address")
+    keyboard = next(b for b in w.dock if b.name == "keyboard")
+    assert address.rect[2] < mic.rect[0] < mic.rect[2] < keyboard.rect[0]           # between the address and keys
+    p = ((mic.rect[0] + mic.rect[2]) / 2, (mic.rect[1] + mic.rect[3]) / 2)
+    t = 0.0
+    while t <= toolbar.DWELL_S + 0.1:
+        w.update(t, p, False)
+        t += 0.05
+    assert ("listen", "") not in sent                                               # no mic there: greyed
+    w.set_state(dict(w.state, mic=True))
+    w.update(t, None, False)
+    w.open_keyboard("page")
+    t += 0.1
+    start = t
+    while t <= start + toolbar.DWELL_S + 0.1:
+        w.update(t, p, False)
+        t += 0.05
+    assert sent.count(("listen", "")) == 1 and w.keyboard is None                   # pressed once; keys out of the way
+    page = np.full((720, 1280, 3), 230, np.uint8)
+    w.draw(page, t, None)
+    idle = page[mic.rect[1] + 6, mic.rect[0] + 6].copy()
+    w.set_state(dict(w.state, voice="listening"))
+    w.draw(page, t, None)
+    red = page[mic.rect[1] + 6, mic.rect[0] + 6]
+    assert tuple(red) == bw.LISTENING[::-1] and tuple(idle) != tuple(red)            # red while it listens
+
+
+def test_the_board_says_listening_while_astraa_listens():
+    f = Fakes(found=[42])
+    c = f.board()
+    c.show()
+    f.t = 20.0                                                                       # the first hint gone
+    f.inbox.states = [{"wall": True, "url": "https://a.org", "title": "A", "tabs": ["A"], "active": 0, "mic": True,
+                       "voice": "listening"}]
+    img = c.frame(20.0, None)
+    plain = c.frame(20.1, None)                                                      # same state: same toast
+    f.inbox.states = [{"wall": True, "url": "https://a.org", "title": "A", "tabs": ["A"], "active": 0, "mic": True,
+                       "voice": ""}]
+    quiet = c.frame(20.2, None)
+    band = (slice(560, 630), slice(400, 880))
+    assert (img[band].max(axis=2) < 60).sum() > 2000 and np.array_equal(img[band], plain[band])   # the dark toast
+    assert (quiet[band].max(axis=2) < 60).sum() < 50                                              # gone after
+
+
+def test_settings_hold_to_click_time_is_the_wall_s(monkeypatch):
+    """D103: Settings > Astraa's hold time (`set_click_hold`, applied by home / draw / learn) times the click."""
+    from invisible_canvas.display import browser_wall as bw
+    monkeypatch.setattr(bw, "CLICK_HOLD_S", bw.CLICK_HOLD_S)                        # restored after the test
+    for hold in (0.6, 1.2):
+        bw.set_click_hold(hold)
+        w, sent = wall_with()
+        t = 0.0
+        while not any(word == "click" for word, _ in sent) and t < 3.0:
+            w.update(t, (640, 316), False)
+            t += 0.05
+        assert hold - 0.01 <= t - 0.05 <= hold + 0.06                                # clicked after that hold

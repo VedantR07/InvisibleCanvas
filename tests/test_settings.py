@@ -151,6 +151,25 @@ def test_astraa_s_wallpaper_has_its_own_section_and_leaves_the_home_screen_s_alo
     assert store.load(tmp_path / "settings.json").browser_wallpaper == "midnight"
 
 
+def test_astraa_s_hold_to_click_time_is_chosen_under_its_wallpapers(tmp_path):
+    """D103: Settings > Astraa: how long the hand holds still to click a page of Astraa on the wall."""
+    s = screen(tmp_path)
+    assert store.Settings().browser_click_s == 0.8
+    s.press("nav:browser")
+    names = [t.name for t in s.targets()]
+    assert [n for n in names if n.startswith("opt:browser_click_s:")] == [f"opt:browser_click_s:{k}" for k in range(4)]
+    first = s.click_rect(0)
+    assert first.y > s.page_rects()[0].bottom and s.click_rect(3).right < SIZE[0] and first.bottom < SIZE[1] - 30
+    assert s.target_at((first.x + 10, first.y + 10)) == "opt:browser_click_s:0"
+    s.press("opt:browser_click_s:2")
+    assert store.load(tmp_path / "settings.json").browser_click_s == 1.0
+    s.press("nav:drawing")
+    s.press("opt:browser_click_s:0")                                              # only where it is shown
+    assert store.load(tmp_path / "settings.json").browser_click_s == 1.0
+    (tmp_path / "settings.json").write_text(json.dumps({"browser_click_s": 3}), encoding="utf-8")
+    assert store.load(tmp_path / "settings.json").browser_click_s == 0.8          # not a choice: the default
+
+
 def test_the_laptop_keys_and_the_hold_progress(tmp_path):
     s = screen(tmp_path)
     seen = [s.section] + [s.key(9) or s.section for _ in range(7)]

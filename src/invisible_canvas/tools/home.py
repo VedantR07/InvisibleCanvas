@@ -30,6 +30,7 @@ from ..canvas import wallpapers
 from ..canvas.home import BROWSER_NAME, LEARN_NAME, SETTINGS_NAME, HomeScreen, image_wallpaper
 from ..canvas import toolbar
 from ..config import Config
+from ..display.browser_wall import set_click_hold
 from ..display.handlight import HandLight, LightParams
 from ..settings import store
 from ..settings.screen import SettingsScreen
@@ -243,6 +244,7 @@ def run(config: Config, args) -> int:
     settings_file = store.path_for(config.root)             # D96: the choices made in Settings
     chosen = store.load(settings_file)
     toolbar.set_dwell(chosen.dwell_s)
+    set_click_hold(chosen.browser_click_s)                  # D103: Astraa on the wall
     feed = weather_feed(config, chosen)
     ai_on = config.ai.enabled and not getattr(args, "no_ai", False)
     voice_on = config.voice.enabled and not getattr(args, "no_voice", False)
@@ -338,6 +340,7 @@ def run(config: Config, args) -> int:
                     status.states, geocode))
                 chosen = store.load(settings_file)
                 toolbar.set_dwell(chosen.dwell_s)
+                set_click_hold(chosen.browser_click_s)
                 feed = weather_feed(config, chosen, feed)
                 home = home_screen(config, size, chosen)
                 held_app, held_since, message = None, None, ""

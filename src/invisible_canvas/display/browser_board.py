@@ -27,7 +27,7 @@ from ..browser import launcher, link
 from ..canvas import text as typeset
 from ..learning.controller import two_fingers
 from . import windows
-from .browser_wall import DOCK_H, Wall
+from .browser_wall import DOCK_H, VOICE_SAYS, Wall
 
 FPS = 15.0                          # live pictures a second (a page capture: ~10 ms at 1920 x 948)
 HINT_S = 7.0                        # how long the hint stays after the browser is shown
@@ -204,8 +204,11 @@ class BrowserBoard:
         if self.wall.update(t, pointer, two_fingers(shape)) == "board":
             self.hide()
         self.wall.draw(img, t, pointer)
+        voice = self.wall.state.get("voice")
         if text is not None and self.state in ("minimised", "closed"):
             self._toast(img, text)
+        elif voice in VOICE_SAYS:                        # D103: Astraa's mic, listening
+            self._toast(img, VOICE_SAYS[voice])
         elif self._clock() < self._hint_until and self.state == "live":
             self._toast(img, "Hold still to click  ·  two fingers to scroll  ·  BOARD to return")
         if light is not None:

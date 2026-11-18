@@ -155,6 +155,14 @@ SEARCH_SVG = ('<svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-li
               'cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>')
 GO_SVG = ('<svg viewBox="0 0 24 24" fill="none" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">'
           '<path d="M5 12h13M13 6l6 6-6 6"/></svg>')
+MIC_SVG = ('<svg viewBox="0 0 24 24" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">'
+           '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>')
+LISTEN_URL = "ic://listen"           # D103: the mic (caught by the window, only from this page)
+SET_LISTENING_JS = """function setListening(state) {
+  document.documentElement.classList.toggle('listening', !!state);
+  const i = document.querySelector('input[name=q]');
+  if (i) i.placeholder = state ? 'Listening... say what to search for' : 'Search or type an address';
+}"""
 
 
 def logo_px(size: int) -> int:
@@ -172,8 +180,9 @@ SET_LOGO_JS = """function setLogo(site, src, px) {
 
 
 def page(tile_list: list[tuple[str, str]], profile: str, theme: str = "light", focus: bool = True, *,
-         look: Look | None = None, logos: dict | None = None) -> str:
-    """`logos`: {tile address: (picture as a data: address, its size in px)} for the tiles whose logo is there."""
+         look: Look | None = None, logos: dict | None = None, mic: bool = False) -> str:
+    """`logos`: {tile address: (picture as a data: address, its size in px)} for the tiles whose logo is there;
+    `mic` (D103): the search box's mic."""
     look = look or plain_look(theme)
     logos = logos or {}
     cards = []
@@ -194,6 +203,8 @@ def page(tile_list: list[tuple[str, str]], profile: str, theme: str = "light", f
             "Personal: your sites, sign-ins and history stay on this laptop.")
     autofocus = " autofocus" if focus else ""
     kinds = " ".join(k for k, on in (("dark", look.dark), ("picture", look.picture)) if on)
+    mic_button = (f'<button type="button" class="mic" title="Search by voice" aria-label="Search by voice" '
+                  f'onclick="location.href=\'{LISTEN_URL}\'">{MIC_SVG}</button>' if mic else "")
     columns = COLUMNS.get(len(tile_list), 4)
     return f"""<!doctype html>
 <html lang="en" class="{kinds}"><head><meta charset="utf-8"><title>New tab</title>
@@ -229,6 +240,13 @@ button {{ flex: none; display: grid; place-items: center; width: 46px; height: 4
   background: var(--accent); cursor: pointer; }}
 button:hover {{ background: var(--accent2); }}
 button svg {{ width: 22px; height: 22px; stroke: #fff; }}
+button.mic {{ margin-right: 6px; background: transparent; }}
+button.mic:hover {{ background: rgba(21,134,74,.10); }}
+button.mic svg {{ stroke: var(--accent); width: 23px; height: 23px; }}
+.listening button.mic {{ background: #d93a2b; animation: pulse 1.2s ease-in-out infinite; }}
+.listening button.mic svg {{ stroke: #fff; }}
+@keyframes pulse {{ 0%, 100% {{ box-shadow: 0 0 0 0 rgba(217,58,43,.45); }}
+  50% {{ box-shadow: 0 0 0 9px rgba(217,58,43,0); }} }}
 .grid {{ display: grid; grid-template-columns: repeat({columns}, {TILE_W}px); gap: 22px 18px;
   justify-content: center; margin-top: 40px; }}
 .tile {{ display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 8px 4px; border-radius: 18px;
@@ -258,8 +276,9 @@ button svg {{ width: 22px; height: 22px; stroke: #fff; }}
 <form action="{GO_URL}" method="get" role="search">
 {SEARCH_SVG}
 <input name="q" placeholder="Search or type an address" autocomplete="off" spellcheck="false"{autofocus}>
-<button type="submit" title="Go" aria-label="Go">{GO_SVG}</button>
+{mic_button}<button type="submit" title="Go" aria-label="Go">{GO_SVG}</button>
 </form>
 <div class="grid">{''.join(cards)}</div>
 <p class="note"><span>{html.escape(note)}</span></p>
-</main><script>{SET_LOGO_JS}</script></body></html>"""
+</main><script>{SET_LOGO_JS}
+{SET_LISTENING_JS}</script></body></html>"""

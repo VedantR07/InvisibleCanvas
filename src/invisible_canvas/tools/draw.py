@@ -75,6 +75,7 @@ from ..canvas.voice_text import VoiceLayout
 from ..config import Config
 from ..display import patterns
 from ..display.file_dialog import choose_file
+from ..display.browser_wall import set_click_hold
 from ..display.handlight import HandLight, LightParams
 from ..interaction.drawing import DrawingController
 from ..interaction.engine import IDLE, InteractionEngine
@@ -406,6 +407,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
         ui_theme = chosen.theme
         use_theme(ui_theme)
         set_dwell(chosen.dwell_s)
+        set_click_hold(chosen.browser_click_s)              # D103: Astraa on the wall
         renderer = CanvasRenderer(size)
         sl = config.smart_lines
         try:                                           # D62: checked against this canvas, its toolbar (D65: panels)

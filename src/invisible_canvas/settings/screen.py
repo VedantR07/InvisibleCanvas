@@ -9,7 +9,8 @@ camera, no window; `tools/settings_app.py` runs it inside the home screen's loop
   then the user's pictures (`data/wallpapers/`).
 - Astraa (D102, the user: "in normal setting app add an option for browser wallpaper"): the wallpaper of the
   browser's start page, the same way: the soft colours (Mint first, the user's picture's), the plain screen, the
-  landscapes, the user's pictures. The browser reads it for every new tab.
+  landscapes, the user's pictures. The browser reads it for every new tab. D103 (the user's choice): how long the
+  hand holds still to click a page of Astraa on the wall (0.6-1.2 s; `browser_wall.set_click_hold`).
 - AI: which AI answers (Auto: Gemini, then Groq, then the local AI; or one alone) and whether an opened document's
   pages may go to the cloud AI; whether each key is set (never the key).
 - Home screen: the weather on or off, a 24- or 12-hour clock, the place for the weather (typed on the laptop, looked
@@ -55,6 +56,9 @@ OPTIONS = {
                  ""),
                 ("dwell_s", "Hold to press a button", tuple((s, f"{s:g} s") for s in store.DWELL_CHOICES),
                  "Shorter is quicker but presses more by accident. Clear always needs 2 s.")),
+    # D103: under Astraa's wallpapers (`click_rect`), not in the groups' places
+    "browser": (("browser_click_s", "Hold still to click on the wall",
+                 tuple((s, f"{s:g} s") for s in store.CLICK_CHOICES), ""),),
 }
 TOP = 64                            # px: the top bar
 NAV_X, NAV_W, ROW_H, ROW_GAP = 16, 248, 56, 4
@@ -148,6 +152,10 @@ class SettingsScreen:
         y = self.wall_rect(COLS * ROWS - 1).bottom + NAME_H + 24
         return Rect(CONTENT_X, y, 170, 50), Rect(CONTENT_X + 3 * 236 + 46, y, 170, 50)
 
+    def click_rect(self, k: int) -> Rect:
+        """D103: Astraa's "Hold still to click on the wall" choices, under its wallpapers."""
+        return Rect(CONTENT_X + k * (CHIP_W + CHIP_GAP), self.page_rects()[0].bottom + 44, CHIP_W, CHIP_H)
+
     def group_y(self, k: int) -> int:
         return TOP + 74 + k * GROUP_H
 
@@ -180,6 +188,8 @@ class SettingsScreen:
                     out.append(Target("page:prev", prev))
                 if self.page < self.pages - 1:
                     out.append(Target("page:next", nxt))
+            if self.section == "browser":
+                out += [Target(f"opt:browser_click_s:{k}", self.click_rect(k)) for k in range(len(store.CLICK_CHOICES))]
         elif self.section in OPTIONS:
             for g, (name, _, options, _) in enumerate(OPTIONS[self.section]):
                 out += [Target(f"opt:{name}:{k}", self.chip_rect(g, k)) for k in range(len(options))]
@@ -445,8 +455,16 @@ class SettingsScreen:
             mid = (prev.right + nxt.x) // 2
             ops.append(("text", (mid, prev.y + prev.h // 2), f"Page {self.page + 1} of {self.pages}",
                         f(UI_FONT, 17), p.muted, "mm"))
+        note_y = self.page_rects()[0].bottom + 34
+        if self.section == "browser":                   # D103: the click's hold time, under the wallpapers
+            name, label, options, _ = OPTIONS["browser"][0]
+            first = self.click_rect(0)
+            ops.append(("text", (CONTENT_X, first.y - 18), label, f(UI_SEMIBOLD, 18), p.text, "lm"))
+            for k, (value, text) in enumerate(options):
+                self._chip(ops, p, self.click_rect(k), text, value == self.value(name))
+            note_y = first.bottom + 22
         typeset.draw(img, ops)
-        self._note(img, p, PICTURES_NOTE, self.page_rects()[0].bottom + 34)
+        self._note(img, p, PICTURES_NOTE, note_y)
 
     def frame(self, cursor=None, held: str | None = None, progress: float = 0.0, light=None) -> np.ndarray:
         img = self.static().copy()

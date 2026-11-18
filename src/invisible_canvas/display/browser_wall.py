@@ -8,8 +8,9 @@ browser's window or the laptop's mouse: everything goes to the browser as words 
   two fingers apart (a V, D90) drag the content under them, as on a touch screen; the ring's moves are sent as the
   mouse moving (menus that open on hover open).
 - The dock (`DOCK_H`, the bottom of the wall): BACK, FORWARD, RELOAD (STOP while loading), HOME, the address (held:
-  the keyboard, to type an address or a search), KEYBOARD, TABS (the open tabs: switch, close, new), ZOOM - / +,
-  BOARD (back to the board). Held as every Invisible Canvas button (`toolbar.DWELL_S`).
+  the keyboard, to type an address or a search), MIC (D103: Astraa listens and searches what is said; red while
+  it listens), KEYBOARD, TABS (the open tabs: switch, close, new), ZOOM - / +, BOARD (back to the board). Held as
+  every Invisible Canvas button (`toolbar.DWELL_S`).
 - The keyboard: opens by itself when a text box of the page is tapped (held) by the hand (the browser says a text
   box has the focus within `OPEN_AFTER_CLICK_S` of the click: live 2026-11-18, a page whose search box had the
   focus when it loaded opened the keyboard uninvited; sites like Google do that), closes when the box is left;
@@ -35,7 +36,7 @@ from ..canvas import toolbar
 DOCK_H = 88
 KEY_DWELL_S = 0.55                 # a key of the wall keyboard (a toolbar button: toolbar.DWELL_S)
 REPEAT_S = 0.35                    # BACKSPACE again while held
-CLICK_HOLD_S = 0.8                 # the ring held still on the page: a click
+CLICK_HOLD_S = 0.8                 # the ring held still on the page: a click (D103: Settings > Astraa, `set_click_hold`)
 CLICK_RADIUS = 16.0                # wall px the ring may wander while held
 REARM_PX = 40.0                    # after a click, the ring moves this far before another
 HOVER_EVERY_S = 0.1
@@ -51,6 +52,19 @@ GLYPH = {
     "lock": "", "warning": "", "search": "", "backspace": "", "enter": "",
     "shift": "", "hide": "", "left": "", "right": "", "close": "", "add": "",
 }
+GLYPH["mic"] = ""            # D103: Astraa's mic (Segoe's microphone)
+
+
+def set_click_hold(seconds: float) -> None:
+    """D103 (Settings > Astraa: "Hold still to click on the wall"): from now on, read each time a hold is timed."""
+    global CLICK_HOLD_S
+    CLICK_HOLD_S = float(seconds)
+
+
+
+VOICE_SAYS = {"loading": "Getting the mic ready...", "listening": "Listening... say what to search for",
+              "hearing": "Listening...", "writing": "Got it..."}
+LISTENING = (217, 58, 43)          # RGB: the mic while it listens
 # The keys, row by row: (label, value, width in key units). A value of one character (or ".com", " ") is typed;
 # the others are keys or actions.
 ROWS = (
@@ -105,6 +119,8 @@ def dock_buttons(size) -> list[Button]:
     out.append(Button("tabs", (right - 72, top, right, bottom), GLYPH["tabs"]))
     right -= 78
     out.append(Button("keyboard", (right - 64, top, right, bottom), GLYPH["keyboard"]))
+    right -= 70
+    out.append(Button("mic", (right - 64, top, right, bottom), GLYPH["mic"]))      # D103: search by voice
     right -= 64 + 16
     out.append(Button("address", (x + 10, top, right, bottom), kind="field"))
     return out
@@ -289,7 +305,8 @@ class Wall:
             out += tab_rows(self.size, self.state.get("tabs", []))
         st = self.state
         for b in self.dock:
-            b.enabled = {"back": st.get("back", False), "forward": st.get("forward", False)}.get(b.name, True)
+            b.enabled = {"back": st.get("back", False), "forward": st.get("forward", False),
+                         "mic": st.get("mic", False)}.get(b.name, True)
         return out + self.dock
 
     def covered(self, p) -> bool:
@@ -345,6 +362,9 @@ class Wall:
             self.send("zoom", "in" if name == "zoom_in" else "out")
         elif name == "board":
             return "board"
+        elif name == "mic":                              # D103: Astraa listens (pressed again: stops)
+            self.keyboard, self.tabs_open = None, False
+            self.send("listen", "")
         elif name == "address":
             self.open_keyboard("address")
         elif name == "keyboard":
@@ -403,7 +423,7 @@ class Wall:
         shown = "•" * len(self.typed) if st.get("editing") == "password" and self.keyboard == "page" else self.typed
         return (st.get("title"), st.get("url"), st.get("loading"), st.get("back"), st.get("forward"),
                 st.get("zoom"), tuple(st.get("tabs", [])), st.get("active"), self.keyboard, self.shift, shown,
-                self.tabs_open)
+                self.tabs_open, st.get("voice"), st.get("mic"))
 
     def _draw_button(self, ops: list, b: Button) -> None:
         x0, y0, x1, y1 = b.rect
@@ -456,6 +476,10 @@ class Wall:
             else:
                 glyph = b.glyph
             on = (b.name == "tabs" and self.tabs_open) or (b.name == "keyboard" and self.keyboard is not None)
+            if b.name == "mic" and self.state.get("voice"):                    # D103: listening: red
+                ops.append(("rrect", (x0, y0, x1 - 1, y1 - 1), 16, LISTENING[::-1], None))
+                ops.append(("text", ((x0 + x1) // 2, (y0 + y1) // 2), glyph, f(ICON, 26), (255, 255, 255), "mm"))
+                return
             if on:
                 ops.append(("rrect", (x0, y0, x1 - 1, y1 - 1), 16, P.accent_tint, None))
             ops.append(("text", ((x0 + x1) // 2, (y0 + y1) // 2), glyph, f(ICON, 26), P.accent if on else ink, "mm"))
@@ -474,8 +498,8 @@ class Wall:
         mask[dy0:, :] = 1
         cv2.line(layer, (0, dy0), (w - 1, dy0), P.edge, 1)
         for b in self.dock:
-            b.enabled = {"back": self.state.get("back", False),
-                         "forward": self.state.get("forward", False)}.get(b.name, True)
+            b.enabled = {"back": self.state.get("back", False), "forward": self.state.get("forward", False),
+                         "mic": self.state.get("mic", False)}.get(b.name, True)
             self._draw_button(ops, b)
         zoom = self.state.get("zoom")
         if zoom:

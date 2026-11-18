@@ -240,6 +240,21 @@ def test_a_new_tab_is_the_start_page_its_search_opens_and_web_pages_cannot_open_
     assert r["from_web"] == f"{base}/a"                                            # a web page stays where it is
 
 
+def test_the_mic_searches_what_is_said_from_the_bar_the_start_page_and_the_wall(server, tmp_path):
+    """D103: Astraa's mic (a stand-in listener: no microphone in the tests): the bar's mic, the start page's (it
+    pulses while listening), the wall's word; what was said searched or opened in the tab; a web page cannot start
+    it."""
+    r = drive("voice", server.server_address[1], tmp_path)
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    assert r["shown"] is True and r["checked_while"] is True
+    assert r["bar"] == [f"{base}/b", False, ""]                                 # "Search for 127.0.0.1:port/b."
+    assert r["page_mic"] is True and r["page_listening"] is True and r["page"] == f"{base}/b"
+    assert r["web_started"] == 2                                                # not started by a web page
+    assert r["wall_state"] == {"voice": "loading", "mic": True}
+    assert r["wall_stopped"] == ["", True, False]
+    assert r["devices"] == ["USBAudio"] * 3                                     # [voice] device
+
+
 def _icon_files(home: Path) -> list[str]:
     return sorted(p.name for p in home.rglob("*.png"))
 
@@ -362,6 +377,34 @@ def test_full_screen_window_and_the_left_half_on_the_laptop_never_the_projector(
             assert not (x < px + pw and px < x + w and y < py + ph and py < y + h)   # never on the projector
 
 
+class FakeListener:
+    """D103: voice.listener.VoiceListener's stand-in (no microphone in the tests): ready, listening for a few polls,
+    then the words."""
+
+    def __init__(self, words: str, wait_polls: int = 8):
+        from types import SimpleNamespace
+        self.words, self.wait_polls = words, wait_polls
+        self.started, self.stopped = [], 0
+        self.status = SimpleNamespace(level=-30.0)
+        self.queue: list = []
+
+    def start(self, device=""):
+        self.started.append(device)
+        self.queue = [("status", "loading", ""), ("status", "listening", "")] + [None] * self.wait_polls + [
+            ("text", 1, self.words, 500.0)]
+        return True
+
+    def stop(self):
+        self.stopped += 1
+        self.queue = []
+
+    def poll(self):
+        if not self.queue:
+            return []
+        event = self.queue.pop(0)
+        return [] if event is None else [event]
+
+
 # -- the driver: one program, one scenario -------------------------------------------------------------------------
 
 def main(scenario: str, port: int, out: str) -> int:
@@ -411,7 +454,10 @@ def main(scenario: str, port: int, out: str) -> int:
 
     bw.BrowserWindow.new_tab = new_tab
     icons = scenario in ("icons", "guesticons")                                 # D102: only this laptop asked
+    heard = FakeListener(f"Search for 127.0.0.1:{port}/b.") if scenario == "voice" else None    # D103
+    from invisible_canvas.browser.voice_search import VoiceSearch
     win = bw.BrowserWindow(profile_name, profile, store.BrowserSettings(home_page=f"{base}/a"), placement=placement,
+                           voice=VoiceSearch(heard, "USBAudio") if heard is not None else None,
                            listen=live or scenario == "steer",
                            ask=lambda title, text: asked.append(text) or True,
                            starter=lambda *a: result.setdefault("started", []).append(list(a)),
@@ -683,6 +729,34 @@ def main(scenario: str, port: int, out: str) -> int:
         result["bg"] = again.title()
         result["title"] = win.windowTitle()
         result["icon"] = not win.windowIcon().isNull()
+    elif scenario == "voice":                                                   # D103: the mic
+        result["shown"] = win.mic_btn.isVisible()
+        win.voice_toggle()                                                      # 1. the bar's mic
+        result["checked_while"] = wait(lambda: win.mic_btn.isChecked(), 3)
+        wait(lambda: win.current().url().toString().endswith("/b"), 8)
+        result["bar"] = [win.current().url().toString(), win.mic_btn.isChecked(), win.voice_state]
+        tab = win.new_start_tab()                                               # 2. the start page's mic
+        wait(lambda: finished[id(tab)])
+        result["page_mic"] = js("!!document.querySelector('button.mic')")
+        js("document.querySelector('button.mic').click(); 1")
+        wait(lambda: len(heard.started) == 2, 5)
+        listening = False
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 3 and not listening and tab.url().toString().startswith("ic://"):
+            listening = bool(js("document.documentElement.classList.contains('listening') ? 1 : 0"))
+            wait(lambda: False, 0.05)
+        result["page_listening"] = listening
+        wait(lambda: tab.url().toString().endswith("/b"), 8)
+        result["page"] = tab.url().toString()
+        load(f"{base}/a")                                                       # 3. a web page may not start it
+        js("location.href = 'ic://listen'; 1")
+        wait(lambda: False, 1.0)
+        result["web_started"] = len(heard.started)
+        win.steer("listen", "")                                                 # 4. the wall's word: listen
+        result["wall_state"] = {k: win.wall_state()[k] for k in ("voice", "mic")}
+        win.steer("listen", "")                                                 # ... again: stop
+        result["wall_stopped"] = [win.voice_state, heard.stopped >= 3, win.voice.active]
+        result["devices"] = heard.started
     elif scenario == "switch":
         ic = link.Listener(link.ic_port())
         win.layout_name = "split"                                               # as if on the left half

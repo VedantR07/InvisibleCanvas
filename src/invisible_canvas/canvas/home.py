@@ -15,6 +15,8 @@ with a click. Pure: no camera, no window; `tools/home.py` runs it.
   blue.
 - Everything but the cursor and the hold-to-open ring is drawn once a minute (or when the weather or the status
   changes) and copied over each frame.
+- D103 (the user: "the home screen apps icons looks dull ... non ai generated icons"; the choice "A colour per app"):
+  each app's own drawn icon (`app_icons`), not a font glyph on a flat ink-blue tile.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ import numpy as np
 
 from ..style import palette
 from ..weather import Weather, weather_kind
+from . import app_icons
 from . import text as typeset
 from .wallpapers import image_wallpaper  # noqa: F401  (D82's, now beside the other wallpapers)
 
@@ -35,6 +38,7 @@ LEARN_NAME = "AI Learning"                 # §9.20: the second app
 SETTINGS_NAME = "Settings"                 # D96
 BROWSER_NAME = "Astraa"                    # D100: the built-in browser (D99: Chrome) on the whole board; D102: Astraa
 APPS = (APP_NAME, LEARN_NAME, BROWSER_NAME, SETTINGS_NAME)
+ICON_OF = {APP_NAME: "canvas", LEARN_NAME: "learning", BROWSER_NAME: "astraa", SETTINGS_NAME: "settings"}   # D103
 APP_GAP = 260                              # px between the apps' centres
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
 WHITE = (255, 255, 255)
@@ -193,23 +197,10 @@ class HomeScreen:
         typeset.draw(img, ops)
 
     def _tile(self, img: np.ndarray, app: int = 0) -> None:
-        """D95: a flat ink-blue tile (D82: a blue-violet gradient) with the app's white icon."""
-        x0, y0, x1, y1 = self.tiles[app]
-        typeset.draw(img, [("rrect", (x0, y0, x1 - 1, y1 - 1), 26, ACCENT, None)])
-        cx, cy = self.centre_of(app)
-        if self.apps[app] != APP_NAME:                   # AI Learning: a cap; D96 Settings: a gear; D100 Browser: a globe
-            icon = {SETTINGS_NAME: GEAR, BROWSER_NAME: GLOBE}.get(self.apps[app], CAP)
-            typeset.draw(img, [("text", (cx, cy + 2), icon, typeset.font(ICON_FONT, 60 if icon == GEAR else 64), WHITE,
-                                "mm")])
-            return
-        # the icon: a board on its stand with a stroke on it
-        cv2.rectangle(img, (cx - 32, cy - 30), (cx + 32, cy + 14), WHITE, -1, cv2.LINE_AA)
-        cv2.line(img, (cx - 18, cy + 14), (cx - 26, cy + 34), WHITE, 4, cv2.LINE_AA)
-        cv2.line(img, (cx + 18, cy + 14), (cx + 26, cy + 34), WHITE, 4, cv2.LINE_AA)
-        xs = np.linspace(cx - 24, cx + 22, 40)
-        ys = cy - 8 + 9 * np.sin((xs - xs[0]) / 7.5)
-        cv2.polylines(img, [np.round(np.column_stack([xs, ys])).astype(np.int32).reshape(-1, 1, 2)], False,
-                      ACCENT, 4, cv2.LINE_AA)
+        """D103 (the user: the icons "looks dull ... give it good icons"): each app its own drawn icon and colour
+        (`app_icons`: a board and pen on blue, a book with a spark on amber, Astraa's mark on white, a gear on
+        graphite), with a soft shadow. D95's flat ink-blue tiles with white font glyphs before."""
+        app_icons.paste(img, ICON_OF.get(self.apps[app], "canvas"), self.tiles[app])
 
     def static(self, now: datetime, weather: Weather | None, status: dict) -> np.ndarray:
         """Everything but the cursor and the hold-to-open ring; drawn again only when it changes. D84 (user: "remove

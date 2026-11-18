@@ -504,3 +504,94 @@ def test_the_start_page_wallpaper_is_kept_with_the_other_settings(tmp_path):
     assert ic_store.load(path).browser_wallpaper == "alpine" and ic_store.load(path).wallpaper == "plain"
     path.write_text(json.dumps({"browser_wallpaper": 5}), encoding="utf-8")
     assert ic_store.load(path).browser_wallpaper == "mint"                            # a bad value: the default
+
+
+# -- D103: Astraa's mic ---------------------------------------------------------------------------------------------
+
+class _Listener:
+    """voice.listener.VoiceListener's stand-in: what it would report, poll by poll."""
+
+    def __init__(self, script, devices=("USBAudio",)):
+        from types import SimpleNamespace
+        self.script, self.devices, self.started, self.stopped = list(script), set(devices), [], 0
+        self.status = SimpleNamespace(level=-30.0)
+        self.queue = []
+
+    def start(self, device=""):
+        self.started.append(device)
+        if device and device not in self.devices:
+            return False
+        self.queue = list(self.script)
+        return True
+
+    def stop(self):
+        self.stopped += 1
+        self.queue = []
+
+    def poll(self):
+        return [self.queue.pop(0)] if self.queue else []
+
+
+@pytest.mark.parametrize("heard, query", [
+    ("Photosynthesis.", "Photosynthesis"), ("Search for the water cycle.", "the water cycle"),
+    ("  google   Newton's laws?", "Newton's laws"), ("YouTube dot com.", "youtube.com"),
+    ("Wikipedia dot org", "wikipedia.org"), ("What is a dot product?", "What is a dot product"),
+])
+def test_what_was_said_becomes_what_is_searched(heard, query):
+    from invisible_canvas.browser import voice_search
+    assert voice_search.query(heard) == query
+
+
+def test_the_mic_listens_once_and_stops_by_itself_after_the_words():
+    from invisible_canvas.browser import voice_search
+    lst = _Listener([("status", "loading", ""), ("status", "listening", ""), ("status", "hearing", ""),
+                     ("status", "writing", ""), ("text", 1, "Search for photosynthesis.", 600.0)])
+    v = voice_search.VoiceSearch(lst, "USBAudio")
+    assert v.start() and v.active and lst.started == ["USBAudio"]
+    seen = []
+    for _ in range(6):
+        seen += v.poll()
+    assert [e[1] for e in seen if e[0] == "state"] == ["listening", "hearing", "writing"]
+    assert ("heard", "photosynthesis") in seen and not v.active and lst.stopped == 1
+
+
+def test_the_mic_falls_back_to_the_default_one_and_says_why_it_cannot_listen():
+    from invisible_canvas.browser import voice_search
+    lst = _Listener([("status", "listening", "")], devices=())
+    real_start = lst.start
+
+    def start(device=""):                                               # as the real one: a status for the miss
+        ok = real_start(device)
+        if not ok:
+            lst.queue = [("status", "unavailable", f'no microphone named "{device}"')]
+        return ok
+    lst.start = start
+    v = voice_search.VoiceSearch(lst, "USBAudio")                       # the wireless mic not plugged in
+    assert v.start() and lst.started == ["USBAudio", ""]               # Windows' default instead
+    assert v.poll() == [("state", "listening", "")] and v.active        # live: the miss had stopped the default
+    nothing = _Listener([], devices=())
+    nothing.start = lambda device="": False                              # no microphone at all
+    v2 = voice_search.VoiceSearch(nothing, "USBAudio")
+    assert not v2.start() and v2.poll()[0][0] == "failed"
+    gone = _Listener([("status", "error", "the speech model could not be loaded: missing")])
+    v3 = voice_search.VoiceSearch(gone)
+    v3.start()
+    assert v3.poll() == [("failed", "The speech model is missing: voice search is not available.")]
+
+
+def test_the_mic_stops_when_nothing_is_said():
+    from invisible_canvas.browser import voice_search
+    now = [0.0]
+    v = voice_search.VoiceSearch(_Listener([("status", "listening", "")]), clock=lambda: now[0])
+    v.start()
+    v.poll()
+    now[0] = voice_search.LISTEN_S + 0.5
+    assert v.poll() == [("failed", "Nothing heard: press the mic and speak.")] and not v.active
+
+
+def test_the_start_page_has_a_mic_only_when_astraa_has_one():
+    from invisible_canvas.browser import start_page
+    html = start_page.page([], paths.PERSONAL, mic=True)
+    assert 'class="mic"' in html and "location.href='ic://listen'" in html and "function setListening" in html
+    assert 'class="mic"' not in start_page.page([], paths.PERSONAL)
+    assert "listen" in link.STEER                                       # the wall's mic: a word with the token

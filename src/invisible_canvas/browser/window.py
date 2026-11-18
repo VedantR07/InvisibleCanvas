@@ -50,6 +50,11 @@ ICONS = {
     "warning": "", "globe": "", "split": "", "close": "", "x": "",
     "delete": "", "search": "", "more": "",
 }
+ICONS["mic"] = ""           # D103: voice search (Segoe's microphone)
+VOICE_POLL_MS = 100
+VOICE_PRELOAD_MS = 15000           # the speech model loaded this long after the start, in the background
+VOICE_SAYS = {"loading": "Getting the mic ready...", "listening": "Listening... say what to search for",
+              "hearing": "Listening...", "writing": "Got it..."}
 BLOCKED_DOWNLOADS = {
     ".exe", ".msi", ".msix", ".msixbundle", ".appx", ".appxbundle", ".bat", ".cmd", ".com", ".scr", ".pif", ".cpl",
     ".ps1", ".psm1", ".psd1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk", ".url", ".reg",
@@ -436,6 +441,10 @@ class Page(QWebEnginePage):
     def acceptNavigationRequest(self, url, kind, main_frame):
         """D101: the start page's search box (ic://go?q=...): its address or search opened instead (live 2026-11-18:
         a redirect from the ic:// scheme to a web address was not followed)."""
+        if url.scheme() == "ic" and url.host() == "listen":     # D103: the start page's mic (not a web page's)
+            if main_frame and self.url().scheme() == "ic":
+                QTimer.singleShot(0, self._browser.voice_toggle)
+            return False
         if url.scheme() == "ic" and url.host() == "go":
             if main_frame:
                 q = parse_qs(url.query(QUrl.ComponentFormattingOption.FullyEncoded)).get("q", [""])[0]
@@ -508,12 +517,17 @@ class AddressBar(QtWidgets.QLineEdit):
 class BrowserWindow(QtWidgets.QMainWindow):
     def __init__(self, profile_name: str, profile: QWebEngineProfile, settings: store.BrowserSettings, *,
                  theme: str = "light", placement: Placement | None = None, listen: bool = True,
-                 restore: bool = True, ask=None, starter=launcher.start, fetch_icons=None, ic_root=None):
+                 restore: bool = True, ask=None, starter=launcher.start, fetch_icons=None, ic_root=None, voice=None):
         """D102: `fetch_icons(url)`: which sites a tile without a logo may ask for it (None: none; the program: every
         site, `app.run`); `ic_root`: Invisible Canvas's folder (its Settings: the start page's wallpaper, the user's
-        pictures); None: the default wallpaper."""
+        pictures); None: the default wallpaper. D103: `voice`: the mic (`voice_search.VoiceSearch`; None: no mic)."""
         super().__init__()
         self.profile_name, self.profile, self.settings, self.theme = profile_name, profile, settings, theme
+        self.voice = voice
+        self.voice_state, self.voice_heard = "", ""
+        self._voice_timer = QTimer(self, interval=VOICE_POLL_MS, timeout=self._voice_tick)
+        if voice is not None:                            # the speech model ready before the first press
+            QTimer.singleShot(VOICE_PRELOAD_MS, voice.preload)
         self.ic_root = ic_root
         folder = paths.profile_dir(profile_name)
         self.icons = site_icons.IconStore(folder / "icons" if folder is not None else None)   # Guest: memory
@@ -617,6 +631,9 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.address.setMinimumWidth(220)
         self.address.returnPressed.connect(lambda: self.navigate(self.address.text()))
         self.star_btn = self._button("star", "Bookmark this page (Ctrl+D)", self.toggle_bookmark)
+        self.mic_btn = self._button("mic", "Search by voice: press, then say what to look for (Ctrl+M)",
+                                    self.voice_toggle, checkable=True)       # D103
+        self.mic_btn.setVisible(self.voice is not None)
         self.profile_btn = QtWidgets.QToolButton(objectName="profile")
         self.profile_btn.setPopupMode(QtWidgets.QToolButton.ToolButtonPopupMode.InstantPopup)
         self.profile_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -665,6 +682,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         row.addSpacing(6)
         row.addWidget(self.address, 1)
         row.addSpacing(4)
+        row.addWidget(self.mic_btn)
         row.addWidget(self.star_btn)
         row.addSpacing(10)
         for w in (self.split_btn, self.full_btn):
@@ -809,6 +827,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         key("Ctrl+R", lambda: self.current().reload())
         key("Alt+Home", self.go_home)
         key("Ctrl+D", self.toggle_bookmark)
+        key("Ctrl+M", self.voice_toggle)                 # D103: the mic
         key("Ctrl+H", lambda: self.show_panel("history"))
         key("Ctrl+Shift+O", lambda: self.show_panel("bookmarks"))
         key("F11", self.toggle_full_screen)
@@ -864,7 +883,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
             elif self.fetcher is not None:
                 self.fetcher.fetch(url, self._icons_done.done.emit)    # once per site and run; put in when it comes
         return start_page.page(tile_list, self.profile_name, self.theme, focus=self.wall is None,
-                               look=self.look(), logos=logos)
+                               look=self.look(), logos=logos, mic=self.voice is not None)
 
     # -- D102: the start page's logos and wallpaper ----------------------------------------------------------------
 
@@ -898,6 +917,67 @@ class BrowserWindow(QtWidgets.QMainWindow):
                 tab.page().runJavaScript(f"window.setLogo && setLogo({json.dumps(key)}, "
                                          f"{json.dumps(data_url(b'image/png', got[0]))}, "
                                          f"{start_page.logo_px(got[1])})", 0)
+
+    # -- D103: the mic ----------------------------------------------------------------------------------------------
+
+    def voice_toggle(self) -> None:
+        """The mic pressed (the bar's, the start page's, the wall's): listen; pressed while listening: stop."""
+        if self.voice is None:
+            self.toast("Voice search is switched off ([voice] enabled = false in the config)")
+            return
+        if self.voice.active:
+            self.voice.cancel()
+            self._voice_shown("")
+            self.toast("Voice search stopped")
+            return
+        self.voice_heard = ""
+        if self.voice.start():
+            self._voice_shown("loading")
+        self._voice_timer.start()
+        self._voice_tick()
+
+    def _voice_tick(self) -> None:
+        if self.voice is None:
+            return
+        for event in self.voice.poll():
+            if event[0] == "state":
+                self._voice_shown(event[1])
+            elif event[0] == "heard":
+                self._voice_shown("")
+                self._voice_heard(event[1])
+            elif event[0] == "failed":
+                self._voice_shown("")
+                self.toast(event[1])
+        if not self.voice.active:
+            self._voice_timer.stop()
+            if self.voice_state:
+                self._voice_shown("")
+
+    def _voice_shown(self, state: str) -> None:
+        """The mic's state on the bar's button, on the open start pages (their mic pulses), on the wall (the
+        state report), and in the toast."""
+        self.voice_state = state
+        self.mic_btn.setChecked(bool(state))
+        if state in VOICE_SAYS and self.wall is None:   # on the wall Invisible Canvas says it (live: shown twice)
+            self.toast(VOICE_SAYS[state])
+        for t in self.views():
+            if t.url().toString().startswith(start_page.START_URL):
+                t.page().runJavaScript(f"window.setListening && setListening({json.dumps(state)})", 0)
+        if self.wall is not None:
+            self._send_state(force=True)
+
+    def _voice_heard(self, words: str) -> None:
+        """What was said: in the address bar, then searched (or opened: an address), in this tab."""
+        self.voice_heard = words
+        target = urls.to_url(words, self.settings.search_engine)
+        if urls.security(target) not in ("secure", "insecure"):
+            self.toast(f"Heard “{words}”: not something to open")
+            return
+        self.address.setText(words)
+        self.toast(f"Searching: {words}")
+        self.current().setUrl(QUrl(target))
+        if self.wall is not None:
+            self._send_state(force=True)
 
     def chosen_wallpaper(self) -> str:
         """Settings' choice for the start page (read now: a change shows on the next new tab)."""
@@ -1387,6 +1467,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
                 self.current().page().setZoomFactor(self.settings.zoom / 100)
             else:
                 self._zoom_by(0.1 if arg == "in" else -0.1)
+        elif word == "listen":                           # D103: the wall's mic
+            self.voice_toggle()
         self._send_state()
 
     def _scroll(self, fx: float, fy: float, dy: float) -> None:
@@ -1423,7 +1505,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
                 "loading": bool(tab.property("loading")), "editing": self._editing,
                 "tabs": [(v.title() or urls.host_of(v.url().toString()) or "New tab")[:40] for v in self.views()][:20],
                 "active": self.tabs.currentIndex(), "zoom": int(round(tab.page().zoomFactor() * 100)),
-                "profile": self.profile_name}
+                "profile": self.profile_name, "voice": self.voice_state, "heard": self.voice_heard,
+                "mic": self.voice is not None}
 
     def _send_state(self, force: bool = False) -> None:
         if self.listener is None:
@@ -1514,6 +1597,12 @@ class BrowserWindow(QtWidgets.QMainWindow):
             self.listener.close()
         if self.fetcher is not None:
             self.fetcher.close()
+        self._voice_timer.stop()
+        if self.voice is not None:                       # D103: the microphone closed with the window
+            self.voice.cancel()
+            close = getattr(self.voice.listener, "close", None)
+            if close is not None:
+                close()
         super().closeEvent(e)
 
     def release_pages(self) -> None:

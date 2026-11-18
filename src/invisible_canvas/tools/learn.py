@@ -41,6 +41,7 @@ from ..calibration.store import check_compatible, load_calibration
 from ..calibration.watch import MOVE_PX, SetupWatch, canvas_quad
 from ..config import Config
 from ..display import patterns
+from ..display.browser_wall import set_click_hold
 from ..display.handlight import HandLight, LightParams
 from ..interaction.engine import InteractionEngine
 from ..learning import theme
@@ -219,6 +220,7 @@ def run(config: Config, args, prepared=None) -> int:
         chosen = settings_store.load(settings_store.path_for(config.root))   # D96: the Settings app's choices
         theme.use(chosen.theme)
         set_dwell(chosen.dwell_s)                      # before the buttons are laid out: they take the hold time
+        set_click_hold(chosen.browser_click_s)         # D103: Astraa on the wall
         layout = LearningLayout(size)
         controller = LearningController(layout)
         controller.ai = ai_on

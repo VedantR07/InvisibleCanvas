@@ -20,6 +20,7 @@ AI_MODES = ("auto", "gemini", "groq", "ollama")
 PEN_COLOURS = ("black", "red", "blue", "green")     # Invisible Canvas's (canvas/toolbar.py COLOURS)
 PEN_WIDTHS = ("thin", "medium", "thick")
 DWELL_CHOICES = (0.6, 0.8, 1.0, 1.5)                 # seconds to hold the cursor on a button
+CLICK_CHOICES = (0.6, 0.8, 1.0, 1.2)                 # D103: seconds to hold still to click a page of Astraa on the wall
 
 
 @dataclass
@@ -35,6 +36,7 @@ class Settings:
     pen_colour: str = "black"       # Invisible Canvas's pen when it opens
     pen_width: str = "medium"
     dwell_s: float = 1.0            # holding the cursor on a button presses it after this long (CLEAR: 2 s)
+    browser_click_s: float = 0.8    # D103: holding still on a page of Astraa on the wall clicks it after this long
 
     def valid(self, name: str, value) -> bool:
         if name == "theme":
@@ -56,6 +58,8 @@ class Settings:
             return value in PEN_WIDTHS
         if name == "dwell_s":
             return isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) in DWELL_CHOICES
+        if name == "browser_click_s":
+            return isinstance(value, (int, float)) and not isinstance(value, bool) and float(value) in CLICK_CHOICES
         return False
 
 

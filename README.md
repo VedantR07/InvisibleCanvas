@@ -47,7 +47,7 @@ python -m invisible_canvas home           # the home screen (D82): clock, date, 
                                           #          "Invisible Canvas.bat"
 python -m invisible_canvas browser        # D100: Invisible Canvas's own browser on the laptop (--profile
                                           #          personal|guest, --layout full|window|split, --url); the
-                                          #          home screen's Browser tile (3) opens it too
+                                          #          home screen's Astraa tile (3) opens it too
 python -m invisible_canvas learn          # AI Learning (brain.md §9.20), phase 1: the learning blackboard;
                                           #          --new: a new board, --project ID: a given one; c or
                                           #          CHECK SETUP (held 2 s) checks the setup (D87)
@@ -76,7 +76,7 @@ python -m pytest                          # unit tests
 
 ## The home screen (`home`, D82)
 
-Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisible_canvas home`). The projector shows a smart-board home screen: a plain off-white screen with a dark clock and flat ink-blue app tiles (D95; or your own image, `[home] wallpaper`, with white text), the clock and date from this laptop, the temperature of `[home] place` (Raipur) from Open-Meteo (free, no account; only the place's coordinates are sent, every 15 minutes; without internet the temperature is simply not shown; `[home] weather = false` turns it off), and one app, **Invisible Canvas**. Point at the app and hold for a second (as a toolbar button), press Enter on the laptop, or click it: the app opens and runs exactly as `draw` (its setup check first). Esc in the app saves and comes back to the home screen; Esc on the home screen closes everything. **Start it before the audience arrives (D83):** the camera opens and the setup check (the markers, and a recalibration if something moved) runs once, before the home screen appears; after that the app opens in about a second, with no markers. If the projector or camera is moved while the home screen is shown, press `c` on the laptop to check the setup again. Nothing else is on the wall (D84); whether the camera, the AI (Ollama) and the microphone are ready is shown in the camera window on the laptop. The laptop's camera window always shows the live camera (D85); if the setup check failed it says SETUP CHECK FAILED (the reason is in the terminal): keep the projection clear and press `c`, or close with Esc and run `calibrate`. The camera picture looks dark around the projection on purpose: its exposure is fixed low so the projection is not washed out. Options passed on to the app: `--mic`, `--no-ai`, `--no-voice`, `--no-light`, `--resume`.
+Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisible_canvas home`). The projector shows a smart-board home screen: a plain off-white screen with a dark clock and the apps' own icons (D103: a board and pen on blue, a book with a spark on amber, Astraa's mark on white, a gear on graphite; or your own image, `[home] wallpaper`, with white text), the clock and date from this laptop, the temperature of `[home] place` (Raipur) from Open-Meteo (free, no account; only the place's coordinates are sent, every 15 minutes; without internet the temperature is simply not shown; `[home] weather = false` turns it off), and one app, **Invisible Canvas**. Point at the app and hold for a second (as a toolbar button), press Enter on the laptop, or click it: the app opens and runs exactly as `draw` (its setup check first). Esc in the app saves and comes back to the home screen; Esc on the home screen closes everything. **Start it before the audience arrives (D83):** the camera opens and the setup check (the markers, and a recalibration if something moved) runs once, before the home screen appears; after that the app opens in about a second, with no markers. If the projector or camera is moved while the home screen is shown, press `c` on the laptop to check the setup again. Nothing else is on the wall (D84); whether the camera, the AI (Ollama) and the microphone are ready is shown in the camera window on the laptop. The laptop's camera window always shows the live camera (D85); if the setup check failed it says SETUP CHECK FAILED (the reason is in the terminal): keep the projection clear and press `c`, or close with Esc and run `calibrate`. The camera picture looks dark around the projection on purpose: its exposure is fixed low so the projection is not washed out. Options passed on to the app: `--mic`, `--no-ai`, `--no-voice`, `--no-light`, `--resume`.
 
 ## AI Learning (`learn`, brain.md §9.20)
 
@@ -125,7 +125,8 @@ data. The laptop's Chrome is never started, controlled or read.
   - **Two fingers apart (a V)** drag the page up and down, as in AI Learning; the box under the hand scrolls
     (a list inside a page, a YouTube comment area), else the page.
   - **The dock** (held, as every button): Back, Forward, Reload, Home, the address (held: type an address or a
-    search), the keyboard, the tabs (switch, close, new), zoom - / +, **Board**.
+    search), the **mic** (D103: say what to search for), the keyboard, the tabs (switch, close, new), zoom - / +,
+    **Board**.
   - **The wall keyboard** opens when you tap a text box (a search box, YouTube's search, a form); hold a key for
     about half a second; Backspace repeats while held; what you type shows above the keys (a password as dots).
   - The laptop's mouse and keyboard keep working at the same time; nothing moves the laptop's mouse pointer.
@@ -143,6 +144,12 @@ data. The laptop's Chrome is never started, controlled or read.
   sent, certificates are always checked). A site that refuses keeps its coloured letter until you open it in Astraa
   (NCERT does: its certificate chain is incomplete for anything but a browser). Personal keeps the logos in its
   folder (`Personal\icons`); Guest keeps them in memory only. The **wallpaper** is chosen in Settings > Astraa.
+- **The mic (D103)**: press the mic (in the start page's search box, beside the address bar on the laptop, Ctrl+M,
+  or on the wall's dock) and say what to look for ("photosynthesis", "search for the water cycle", "YouTube dot
+  com"): when you pause, it is searched, or opened if it is an address. The words come from voice writing's own
+  recognizer on this laptop (faster-whisper `base.en`: English, free, offline; nothing is sent anywhere), from the
+  `[voice] device` microphone, else Windows' default one. It listens once: it stops after what you said, after 8 s
+  of silence, or when you press the mic again. The mic turns red while it listens.
 - **Personal** keeps its sign-ins (cookies, session cookies too), site data, bookmarks, history and open tabs in
   `%LOCALAPPDATA%\InvisibleCanvas\Browser\Personal`. **Guest** is off the record: nothing is written, everything
   is gone when it closes; it never sees Personal's cookies, and Personal never sees Guest's. Switching profile
@@ -177,7 +184,8 @@ once in `data/settings.json` and used when the home screen and the apps open; a 
   `data\wallpapers`). The light landscapes keep their lower part pale, where the apps are pointed at.
 - **Astraa** (D102): the wallpaper of the browser's start page: soft colours (Mint, the default, Sky, Peach,
   Lavender, Sand, Midnight), the plain screen, the six landscapes, or your own pictures (the same `data\wallpapers`).
-  The next new tab shows it; the browser need not be restarted.
+  The next new tab shows it; the browser need not be restarted. Under them (D103): **Hold still to click on the
+  wall**, 0.6, 0.8 (the default), 1 or 1.2 s.
 - **AI:** Auto (Gemini, then Groq, then the local AI), Gemini only, Groq only or Local only; whether opened
   documents may go to the cloud AI; which keys are set (never the keys).
 - **Home screen:** the weather on or off, a 24- or 12-hour clock, the place for the weather (typed on the laptop and
