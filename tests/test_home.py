@@ -103,7 +103,7 @@ def test_the_apps_choices_are_passed_on():
 
 # -- the loop, with a stand-in session, hand and app ---------------------------------------------------------------
 
-def run_home(monkeypatch, cursors, keys, check=True):
+def run_home(monkeypatch, cursors, keys, check=True, split=None):
     """`home` with every frame's cursor from `cursors`, every frame's key from `keys` (then Esc). `check`: whether
     the setup check before the home screen succeeds (a list: one result per check)."""
     import contextlib
@@ -124,7 +124,8 @@ def run_home(monkeypatch, cursors, keys, check=True):
         window = SimpleNamespace(NAME="Invisible Canvas - Projector", show=log["shown"].append)
         live = SimpleNamespace(image=np.full((8, 8, 3), 90, np.uint8))
         yield SimpleNamespace(canvas_size=SIZE, projector=window, camera=SimpleNamespace(latest=lambda: live),
-                              operator=SimpleNamespace(show=lambda view, lines: log["laptop"].append(lines)))
+                              operator=SimpleNamespace(show=lambda view, lines: log["laptop"].append(lines)),
+                              split=split)   # D98
         log["events"].append("session closed")
 
     def prepare(config, s, tracker, previous=None):
@@ -186,9 +187,9 @@ def test_the_setup_is_checked_before_the_home_screen_and_holding_opens_the_app_a
 def test_two_apps_side_by_side_each_opened_on_its_own_icon():
     # §9.20: AI Learning beside Invisible Canvas
     home = HomeScreen(SIZE, "Raipur")
-    assert home.apps[:2] == ("Invisible Canvas", "AI Learning") and len(home.tiles) == 3    # D96: and Settings
+    assert home.apps[:2] == ("Invisible Canvas", "AI Learning") and len(home.tiles) == 5    # D96, D98: and more
     (a, ay), (b, by) = home.centre_of(0), home.centre_of(1)
-    assert ay == by and b - a >= 200 and abs((home.centre_of(0)[0] + home.centre_of(2)[0]) / 2 - 640) <= 1   # centred
+    assert ay == by and b - a >= 200 and abs((home.centre_of(0)[0] + home.centre_of(4)[0]) / 2 - 640) <= 1   # centred
     assert home.app_at((a, ay)) == 0 and home.app_at((b, by)) == 1 and home.app_at(((a + b) / 2, ay)) is None
     assert home.app_at((b, home.label_y + 10)) == 1 and home.app_at((640, 200)) is None
     img = home.frame(NOW, None, READY, progress=0.5, app=1)

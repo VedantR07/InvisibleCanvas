@@ -108,6 +108,21 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
+## Chrome and the split screen on the laptop (D98)
+
+Two tiles on the home screen beside the apps (keys on the laptop in the tiles' order: 1 Invisible Canvas, 2 AI
+Learning, 3 Chrome, 4 Split Screen, 5 Settings). Chrome is used with the laptop's mouse and keyboard; the projector
+keeps showing the board, exactly as calibrated.
+
+- **Chrome**: an open Chrome window is brought forward on the laptop (it is started only when none is open). No
+  Chrome: Microsoft Edge; neither: the default browser.
+- **Split Screen** (or **W** on the laptop, from any screen, the board kept): the laptop's screen in two halves, the
+  Invisible Canvas window on the left (the board as the projector shows it, Invisible Canvas or AI Learning, with the
+  camera small below) and Chrome on the right. Again: back as before; Chrome stays open. Both windows can be resized
+  and maximised as usual; nothing stays on top.
+- The laptop is the display that is not the projector; with only one display (the projector duplicated) the split is
+  refused, so the calibrated board is never resized or moved.
+
 ## Settings (D96)
 
 The third app on the home screen (a gear; key **3** on the laptop). Point at a choice and hold, click it, or use the

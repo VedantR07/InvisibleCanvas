@@ -19,6 +19,7 @@ from ..display import patterns
 from ..display.monitors import Display, list_displays, select_projector
 from ..display.operator import OperatorWindow
 from ..display.projector import ProjectorWindow
+from ..display.split import SplitScreen
 
 
 def now_iso() -> str:
@@ -164,6 +165,7 @@ class Session:
     camera: CameraManager
     camera_info: CameraInfo
     operator: OperatorWindow
+    split: SplitScreen | None = None   # D98: Chrome beside Invisible Canvas on the laptop
 
 
 @contextlib.contextmanager
@@ -187,7 +189,9 @@ def open_session(config: Config, args, *, allow_mode_mismatch: bool = False):
         print(f"projector window: {'OK' if projector.geometry_ok else 'NOT VERIFIED'}: {projector.geometry_report}")
         operator = OperatorWindow(info.size, primary_display())
         operator.open()
-        yield Session(config, display, canvas_size, projector, camera, info, operator)
+        operator.board_source = projector                # D98: the board mirrored in the laptop's split screen
+        split = SplitScreen(operator, None if windowed else display, lambda: list_displays(with_modes=False))
+        yield Session(config, display, canvas_size, projector, camera, info, operator, split)
     finally:
         camera.close()
         for window in (operator, projector):

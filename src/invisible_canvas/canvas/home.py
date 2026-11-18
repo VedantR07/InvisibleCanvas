@@ -32,8 +32,10 @@ from .wallpapers import image_wallpaper  # noqa: F401  (D82's, now beside the ot
 
 APP_NAME = "Invisible Canvas"
 LEARN_NAME = "AI Learning"                 # §9.20: the second app
-SETTINGS_NAME = "Settings"                 # D96: the third
-APPS = (APP_NAME, LEARN_NAME, SETTINGS_NAME)
+SETTINGS_NAME = "Settings"                 # D96
+CHROME_NAME = "Chrome"                     # D98: the browser on the laptop, on its own
+SPLIT_NAME = "Split Screen"                # D98: the laptop split: the board left, Chrome right
+APPS = (APP_NAME, LEARN_NAME, CHROME_NAME, SPLIT_NAME, SETTINGS_NAME)
 APP_GAP = 260                              # px between the apps' centres
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
 WHITE = (255, 255, 255)
@@ -48,7 +50,7 @@ TOAST = INK
 TILE = 112                         # px: the app icon's side
 TILE_REACH = 24                    # px around the icon (and over its name) that still opens it: easy to point at
 CURSOR_RADIUS = 38                 # the ring cursor, as the app's (D50 RING_RADIUS): outside the light
-ICON_FONT, CAP, GEAR = "SegoeIcons.ttf", "", ""   # Segoe Fluent Icons: a graduation cap, a gear
+ICON_FONT, CAP, GEAR, GLOBE = "SegoeIcons.ttf", "", "", ""   # Segoe Fluent Icons (D98: a globe)
 DARK_TEXT_ABOVE = 140              # D96: mean grey behind the text above which the text is dark
 # The gradient's four corners (RGB), pastel and bright (D34): the mean luma ~165
 CORNERS_RGB = {"tl": (150, 172, 232), "tr": (92, 122, 214), "bl": (238, 182, 200), "br": (176, 150, 226)}
@@ -196,8 +198,12 @@ class HomeScreen:
         x0, y0, x1, y1 = self.tiles[app]
         typeset.draw(img, [("rrect", (x0, y0, x1 - 1, y1 - 1), 26, ACCENT, None)])
         cx, cy = self.centre_of(app)
-        if self.apps[app] != APP_NAME:                   # AI Learning: a graduation cap; D96 Settings: a gear
-            icon = GEAR if self.apps[app] == SETTINGS_NAME else CAP
+        if self.apps[app] == SPLIT_NAME:                 # D98: two panes side by side, the left one filled
+            typeset.draw(img, [("rrect", (cx - 34, cy - 24, cx - 4, cy + 24), 5, WHITE, None),
+                               ("rrect", (cx + 4, cy - 24, cx + 34, cy + 24), 5, None, WHITE, 4)])
+            return
+        if self.apps[app] != APP_NAME:                   # AI Learning: a cap; D96 Settings: a gear; D98 Chrome: a globe
+            icon = {SETTINGS_NAME: GEAR, CHROME_NAME: GLOBE}.get(self.apps[app], CAP)
             typeset.draw(img, [("text", (cx, cy + 2), icon, typeset.font(ICON_FONT, 60 if icon == GEAR else 64), WHITE,
                                 "mm")])
             return

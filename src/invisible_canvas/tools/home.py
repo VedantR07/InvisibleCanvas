@@ -27,7 +27,7 @@ import cv2
 
 from ..calibration.store import CalibrationError, check_compatible, load_calibration
 from ..canvas import wallpapers
-from ..canvas.home import LEARN_NAME, SETTINGS_NAME, HomeScreen, image_wallpaper
+from ..canvas.home import CHROME_NAME, LEARN_NAME, SETTINGS_NAME, SPLIT_NAME, HomeScreen, image_wallpaper
 from ..canvas import toolbar
 from ..config import Config
 from ..display.handlight import HandLight, LightParams
@@ -43,7 +43,8 @@ from .tracking_session import (TRACKER_OPTIONS, HandPoints, checked_mapper, draw
                                projector_landmarks)
 
 ENTER_KEYS = (13, 10, 32)          # Enter (and the space bar) open Invisible Canvas from the laptop
-APP_KEYS = {ord("1"): 0, ord("2"): 1, ord("3"): 2}   # §9.20: 1 Invisible Canvas, 2 AI Learning; D96: 3 Settings
+APP_KEYS = {ord(str(k + 1)): k for k in range(5)}   # in the tiles' order: Canvas, AI Learning, Chrome, Split, Settings
+SPLIT_KEYS = (ord("w"), ord("W"))          # D98: the laptop's split screen on / off, from any screen
 STATUS_EVERY_S = 8.0               # how often the AI and the microphone are checked
 
 
@@ -257,7 +258,7 @@ def run(config: Config, args) -> int:
         status.states["Camera"] = "ready" if prepared is not None else "missing"
         hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, lit)
         print("home: point at an app and hold, or press Enter / 1 for Invisible Canvas, 2 for AI Learning, 3 for "
-              "Settings; C checks the setup again; Esc closes the home screen")
+              "Chrome, 4 for Split Screen, 5 for Settings; W: split screen; C checks the setup again; Esc closes")
         start, held_since, message_until, last_operator = time.perf_counter(), None, float("inf"), 0.0
         held_app = None                                  # §9.20: which app the cursor is held on
         while True:
@@ -284,19 +285,30 @@ def run(config: Config, args) -> int:
                 if hand is not None and hand.landmarks is not None:
                     draw_skeleton(view, hand.landmarks)
                 ready = "   ".join(f"{name}: {state}" for name, state in status.states.items())   # D84: here only
-                todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning, 3: Settings"
-                        if hand is not None
+                todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning, 3: Chrome, "
+                        "4: Split Screen, 5: Settings; W: split screen" if hand is not None
                         else "SETUP CHECK FAILED: keep the projection clear, then c (details in the terminal)")
                 s.operator.show(view, lines=["HOME", ready, todo, "c: check the setup again   ESC: close"])
             clicked = next((home.app_at(c) for c in clicks if home.app_at(c) is not None), None)
             choice = (held_app if progress >= 1.0 else 0 if key in ENTER_KEYS else APP_KEYS.get(key, clicked))
             launch = choice is not None and choice < len(home.apps)
             settings_chosen = launch and home.apps[choice] == SETTINGS_NAME          # D96: no checked setup needed
+            laptop_chosen = launch and home.apps[choice] in (CHROME_NAME, SPLIT_NAME)   # D98: neither does the laptop
+            split = getattr(s, "split", None)
+            if split is not None:
+                split.tick()                             # D98: a browser just started is placed when it appears
             clicks.clear()
             if key == 27:
                 break
             if args.seconds and now - start >= args.seconds:
                 break
+            if key in SPLIT_KEYS or laptop_chosen:       # D98: Chrome on its own, or the laptop split in two
+                text = ("Split screen is not available here." if split is None else split.open_browser()
+                        if laptop_chosen and home.apps[choice] == CHROME_NAME else split.toggle())
+                print("home: " + text)
+                message, message_until = text, now + 8.0
+                held_app, held_since = None, None
+                continue
             if key in (ord("c"), ord("C")) or (launch and prepared is None and not settings_chosen):   # the check again
                 prepared, message = prepare(config, s, tracker, prepared)
                 message_until = float("inf")

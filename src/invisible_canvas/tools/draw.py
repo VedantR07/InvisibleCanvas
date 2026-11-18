@@ -267,7 +267,7 @@ def open_document(controller: DrawingController, engine: InteractionEngine, t: f
 
 
 def handle_keys(keys, controller: DrawingController, now: float, clear_armed: dict, saved_paths: list, save,
-                toggle_light=None, size_light=None) -> bool:
+                toggle_light=None, size_light=None, toggle_split=None) -> bool:
     """The laptop keys of one frame (pollKey and waitKey: -1 when none); True means quit (ESC). While an ASK
     question is typed (D61) every key is text for it, Esc included (it cancels the question, not the session).
     D68: `l` switches the light on the hand on or off (`toggle_light`); D70: `[` makes it tighter, `]` looser
@@ -281,6 +281,8 @@ def handle_keys(keys, controller: DrawingController, now: float, clear_armed: di
             return True
         elif key in (ord("l"), ord("L")) and toggle_light is not None:
             toggle_light()
+        elif key in (ord("w"), ord("W")) and toggle_split is not None:     # D98: the laptop's split screen
+            toggle_split()
         elif key in (ord("["), ord("]")) and size_light is not None:
             size_light(-1 if key == ord("[") else 1)
         elif key in (ord("o"), ord("O")):              # D60: open a document, as the OPEN FILE button
@@ -439,6 +441,12 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
         last_t0 = None
         light_toggles, light_sizes = [], []
 
+        def toggle_split() -> None:                    # D98: W: the laptop's split screen; the board is kept
+            if getattr(s, "split", None) is not None:
+                text = s.split.toggle()
+                controller.show_notice(text)
+                print(text)
+
         def toggle_light() -> None:                    # D68: the `l` key; a fresh light holds nothing from before
             nonlocal light
             light = None if light is not None else HandLight(light_params)
@@ -585,7 +593,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
                     if controller.asking else
                     f"EDIT the line - type it, Enter saves, Esc cancels: {controller.line_edit['text']}_"
                     if controller.line_edit is not None else "",
-                    HELP, "keys: o open a file  z undo  y redo  s save  c c clear  "
+                    HELP, "keys: o open a file  w split screen  z undo  y redo  s save  c c clear  "
                     f"l light {'on' if light is not None else 'off'} ([ ] margin {light_params.margin_px:g} px)  ESC quit"])
             moved = watch.update(frame.timestamp, frame.image) if time.perf_counter() >= watch_from else None
             if moved is not None:                          # D58: the projector or the camera moved
@@ -623,7 +631,10 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
             diag.stages["post"].add((now - t2) * 1000)
             if args.seconds and now - start >= args.seconds:
                 break
-            if handle_keys(keys, controller, now, clear_armed, saved_paths, save_all, toggle_light, size_light):
+            if getattr(s, "split", None) is not None:
+                s.split.tick()                         # D98: a browser just started is placed when it appears
+            if handle_keys(keys, controller, now, clear_armed, saved_paths, save_all, toggle_light, size_light,
+                           toggle_split):
                 break
             if controller.home_requested:                  # D88: HOME, held 1 s: as Esc (everything saved below)
                 break

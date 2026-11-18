@@ -409,6 +409,12 @@ def run(config: Config, args, prepared=None) -> int:
             s.projector.show(img)
             key = cv2.pollKey()
             typed_key = 0 < key < 256 and controller.type_key(key)     # D89: an answer being typed takes the keys
+            if getattr(s, "split", None) is not None:
+                s.split.tick()                         # D98: a browser just started is placed when it appears
+                if not typed_key and key in (ord("w"), ord("W")):     # D98: the laptop's split screen; kept as is
+                    text = s.split.toggle()
+                    controller.show_notice(text)
+                    print(text)
             if typed_key:
                 key = -1
             t2 = time.perf_counter()
@@ -429,7 +435,7 @@ def run(config: Config, args, prepared=None) -> int:
                     + (f" | topic: {runner.lesson.topic}" if runner is not None and runner.lesson.topic else ""),
                     f"TYPE THE ANSWER (Enter sends, Esc cancels): {controller.typed}_" if controller.typing else
                     ("TWO FINGERS: scrolling the sheet" if scrolling else HELP),
-                    "keys: c check the setup  z undo  y redo  s save  ESC back to the home screen"])
+                    "keys: c check the setup  w split screen  z undo  y redo  s save  ESC back to the home screen"])
             if check or key in (ord("c"), ord("C")):
                 check_setup(frame.timestamp, "button" if check else "key")
                 watch.reset(board_corners(mapper, watched(controller)))

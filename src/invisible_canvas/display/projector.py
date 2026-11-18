@@ -109,6 +109,7 @@ class ProjectorWindow:
         if image.shape[:2] != (h, w):
             raise ValueError(f"projector image must be {w}x{h}, got {image.shape[1]}x{image.shape[0]}")
         cv2.imshow(self.NAME, image)
+        self.last = image                                # D98: what the wall shows, for the laptop's split screen
 
     def close(self) -> None:
         try:
