@@ -187,9 +187,9 @@ def test_the_laptop_keys_and_the_hold_progress(tmp_path):
 
 def test_settings_is_the_third_app_with_a_gear_and_the_dark_theme_is_charcoal():
     home = HomeScreen(SIZE, "Raipur")
-    assert home.apps[-1] == SETTINGS_NAME and len(home.tiles) == 4                # D99: Chrome before it
-    xs = [home.centre_of(i)[0] for i in range(4)]
-    assert (xs[0] + xs[3]) / 2 == 640 and len({b - a for a, b in zip(xs, xs[1:])}) == 1 and xs[1] - xs[0] >= 200
+    assert home.apps[3] == SETTINGS_NAME and len(home.tiles) == 5     # D99: Chrome before it; D104: Virtual Lab after
+    xs = [home.centre_of(i)[0] for i in range(5)]
+    assert (xs[0] + xs[-1]) / 2 == 640 and len({b - a for a, b in zip(xs, xs[1:])}) == 1 and xs[1] - xs[0] >= 200
     assert home.app_at(home.centre_of(3)) == 3
     dark = HomeScreen(SIZE, "Raipur", theme="dark")
     img = dark.frame(NOW, None, READY)

@@ -37,8 +37,10 @@ APP_NAME = "Invisible Canvas"
 LEARN_NAME = "AI Learning"                 # §9.20: the second app
 SETTINGS_NAME = "Settings"                 # D96
 BROWSER_NAME = "Astraa"                    # D100: the built-in browser (D99: Chrome) on the whole board; D102: Astraa
-APPS = (APP_NAME, LEARN_NAME, BROWSER_NAME, SETTINGS_NAME)
-ICON_OF = {APP_NAME: "canvas", LEARN_NAME: "learning", BROWSER_NAME: "astraa", SETTINGS_NAME: "settings"}   # D103
+VLAB_NAME = "Virtual Lab"                  # D104: the fifth app (the row of five re-centred: the user's choice)
+APPS = (APP_NAME, LEARN_NAME, BROWSER_NAME, SETTINGS_NAME, VLAB_NAME)
+ICON_OF = {APP_NAME: "canvas", LEARN_NAME: "learning", BROWSER_NAME: "astraa", SETTINGS_NAME: "settings",
+           VLAB_NAME: "vlab"}                                                                                # D103
 APP_GAP = 260                              # px between the apps' centres
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
 WHITE = (255, 255, 255)

@@ -49,6 +49,11 @@ groq = [
 browser = [
     "PySide6>=6.12,<7",
 ]
+# D104 Virtual Lab: its 3D models drawn with OpenGL, offscreen (moderngl: MIT, free; 5.13.0 tested, with glcontext
+# 3.1.0). The models themselves are built into models/vlab/ (`virtual-lab --build-heart`), not installed by pip.
+vlab = [
+    "moderngl>=5.12,<6",
+]
 # D75 voice writing (brain.md section 9.19): speech to text on this laptop, free and offline (MIT). The model folder
 # (models/whisper/base.en) is downloaded separately. sounddevice (the microphone) already comes with MediaPipe.
 voice = [

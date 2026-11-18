@@ -6,6 +6,7 @@ app its own colour and a symbol of what it does, with a gentle light from the to
 - AI Learning: an open book with a spark over it, on amber.
 - Astraa: its mark (the start page's: an A whose left leg runs into a swoosh, a star), in greens, on white.
 - Settings: a silver gear on graphite.
+- Virtual Lab (D104): a conical flask with a liquid and bubbles, on teal.
 
 Drawn `SS` times larger and scaled down (smooth edges with OpenCV alone); `icon(name, size)` gives the picture with
 its shadow and an alpha channel, made once per size (`lru_cache`); `paste` lays it on the screen.
@@ -33,6 +34,7 @@ TILES = {                           # top colour, bottom colour (RGB), edge
     "learning": ((250, 178, 52), (228, 120, 22)),
     "astraa": ((255, 255, 255), (238, 243, 240)),
     "settings": ((96, 108, 126), (50, 58, 72)),
+    "vlab": ((32, 176, 160), (12, 120, 116)),            # D104: Virtual Lab
 }
 
 
@@ -231,7 +233,30 @@ def _settings(pad: _Pad) -> None:
     pad.fill(cv2.subtract(ring, hole), (160, 170, 186))
 
 
-DRAW = {"canvas": _canvas, "learning": _learning, "astraa": _astraa, "settings": _settings}
+def _vlab(pad: _Pad) -> None:
+    """D104 Virtual Lab: a conical flask with a liquid and bubbles."""
+    glass = [(0.42, 0.18), (0.58, 0.18), (0.58, 0.40), (0.79, 0.77), (0.76, 0.82), (0.24, 0.82), (0.21, 0.77),
+             (0.42, 0.40)]
+    body = pad.mask()
+    pad.poly(body, glass)
+    pad.line(body, [(0.2, 0.795), (0.8, 0.795)], 0.05)    # round the bottom corners
+    pad.fill(body, (235, 252, 248), 0.92)
+    liquid = pad.mask()
+    pad.poly(liquid, [(0.335, 0.555), (0.665, 0.555), (0.775, 0.765), (0.755, 0.80), (0.245, 0.80), (0.225, 0.765)])
+    pad.fill(cv2.bitwise_and(liquid, body), pad.gradient((120, 232, 196), (40, 186, 150), 90.0, 0, 0.55, 1, 0.82))
+    rim = pad.mask()
+    pad.line(rim, [(0.39, 0.185), (0.61, 0.185)], 0.06)
+    pad.fill(rim, (255, 255, 255))
+    bubbles = pad.mask()
+    for x, y, r in ((0.44, 0.69, 0.035), (0.56, 0.64, 0.025), (0.5, 0.48, 0.02), (0.6, 0.73, 0.02)):
+        cv2.circle(bubbles, pad.p(x, y), pad.s(r), 255, -1)
+    pad.fill(bubbles, (255, 255, 255), 0.85)
+    shine = pad.mask()
+    pad.line(shine, [(0.47, 0.25), (0.47, 0.38)], 0.025)
+    pad.fill(shine, (255, 255, 255), 0.6)
+
+
+DRAW = {"canvas": _canvas, "learning": _learning, "astraa": _astraa, "settings": _settings, "vlab": _vlab}
 
 
 @lru_cache(maxsize=16)

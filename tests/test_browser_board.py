@@ -480,9 +480,9 @@ def test_the_split_layout_shows_the_wall_and_the_camera_and_ignores_clicks():
 
 def test_the_home_screen_has_the_browser_and_keys_in_the_tiles_order():
     home = HomeScreen(SIZE, "Raipur")
-    assert home.apps == ("Invisible Canvas", "AI Learning", BROWSER_NAME, SETTINGS_NAME) == home.apps
+    assert home.apps == ("Invisible Canvas", "AI Learning", BROWSER_NAME, SETTINGS_NAME, "Virtual Lab")   # D104
     assert BROWSER_NAME == "Astraa"                                              # D102
-    assert [home_tool.APP_KEYS[ord(str(k))] for k in range(1, 5)] == [0, 1, 2, 3]
+    assert [home_tool.APP_KEYS[ord(str(k))] for k in range(1, 6)] == [0, 1, 2, 3, 4]
     img = home.frame(datetime(2026, 11, 18, 10, 24), None, {})
     cx, cy = home.centre_of(2)
     assert (img[cy - 30:cy + 30, cx - 30:cx + 30].min(axis=2) > 230).sum() > 150  # the globe

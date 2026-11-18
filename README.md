@@ -170,6 +170,30 @@ data. The laptop's Chrome is never started, controlled or read.
   (its data is written first; if Qt's own shutdown hangs, as it sometimes does after Google's pages, the program is
   ended after 6 s).
 
+## Virtual Lab (D104, phase 1)
+
+A separate application: **Explore 3D models, perform virtual experiments, and learn with AI.** The fifth app on the
+home screen (a flask; key **5** on the laptop), or alone: `python -m invisible_canvas virtual-lab`. Its own screens
+and state; **Home** (top right) comes back to the home screen. It uses the home screen's camera, checked setup, hand
+tracking and light on the hand: nothing of Invisible Canvas or AI Learning is changed.
+
+- **Install** (once): `pip install -e .[vlab]` (moderngl: OpenGL, free), then
+  `python -m invisible_canvas virtual-lab --build-heart`: downloads BodyParts3D's mesh archive (62 MB, resumed if the
+  connection drops; or `--zip` / `--parts` for files already downloaded) and makes `models/vlab/heart.npz`.
+- **Its home**: the subjects and their models (only installed ones are shown): **Biology > Human Heart**.
+- **The Human Heart**: a real adult heart (BodyParts3D, from scans), 15 parts: the four chambers, the four valves,
+  the aorta, the pulmonary trunk, the two venae cavae, the pulmonary veins, the coronary arteries and the cardiac veins.
+  - **Two fingers apart (a V)** drag it round (left / right turns it, up / down tips it).
+  - **Hold one finger still** on a part for about a second: it is selected (it stays in colour, the rest fades, its
+    name points at it, its card at the right says what it does). On the background: the selection is cleared.
+    The part under a still finger is named.
+  - **Hold a part's name** in the list at the right to select it (the small valves are easier this way).
+  - **Zoom out / Zoom in / Reset view**; **See inside**: the chambers' walls see-through, to show the valves.
+  - **Subjects** goes back to Virtual Lab's home. Keys: the arrows turn, + / - zoom, r resets, i sees inside, Esc back.
+- Credit: "BodyParts3D, © The Database Center for Life Science, licensed under CC Attribution 4.0 International"
+  (shown in the app and in `models/vlab/CREDITS.txt`).
+- **Not built yet** (next phases): the AI's explanations, Learn mode, voice commands, experiments and the quiz.
+
 ## Settings (D96)
 
 The fourth app on the home screen (a gear; key **4** on the laptop). Point at a choice and hold, click it, or use the
