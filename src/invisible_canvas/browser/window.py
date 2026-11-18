@@ -15,16 +15,22 @@ Invisible Canvas's look (D95 white and ink blue; D96 dark when Settings says so)
 - Placement: on the laptop's display only (`Placement`), never the projector's: full screen, a window, or the left
   half (`windows.place`, the same as D98's measured split). The words to and from Invisible Canvas: `link`.
 - Later AI features start from `page_snapshot` (`actions`); none exists yet.
+- D102: called Astraa (its mark as the window's icon); the start page's logos (kept from the pages opened, else
+  fetched once from the site, `site_icons`; put into the page, and into open start pages when one comes later) and
+  its wallpaper (Settings' "Astraa" section, read again for every new start page).
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import time
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from PySide6 import QtCore, QtGui, QtWidgets
+import shiboken6
+from PySide6 import QtCore, QtGui, QtSvg, QtWidgets
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtWebEngineCore import (QWebEngineDownloadRequest, QWebEnginePage, QWebEnginePermission,
                                      QWebEngineProfile, QWebEngineProfileBuilder, QWebEngineScript,
@@ -34,7 +40,7 @@ from PySide6.QtWebEngineWidgets import QWebEngineView
 
 from .. import style
 from ..display import windows
-from . import actions, launcher, link, paths, start_page, store, urls
+from . import actions, launcher, link, paths, site_icons, start_page, store, urls
 
 ICON_FONT = "Segoe Fluent Icons"
 ICONS = {
@@ -61,6 +67,7 @@ COMPACT_BELOW = 1100              # logical px: narrower (the split's half: 853)
 WALL_POLL_MS = 250                 # D101: on the wall, how often the page is asked whether a text box is typed in
 STATE_EVERY_S = 2.0                # ... and the state sent again even when nothing changed
 TEXT_MAX = 500                     # characters typed in one message
+PICTURE_SIZE = (1920, 1200)        # D102: a landscape or picture behind the start page (covers the laptop, 16:10)
 KEYS = {                           # D101: the wall keyboard's keys that are not text
     "enter": (Qt.Key.Key_Return, "\r"), "backspace": (Qt.Key.Key_Backspace, ""), "tab": (Qt.Key.Key_Tab, "\t"),
     "escape": (Qt.Key.Key_Escape, ""), "left": (Qt.Key.Key_Left, ""), "right": (Qt.Key.Key_Right, ""),
@@ -183,9 +190,21 @@ def register_schemes() -> None:
     QWebEngineUrlScheme.registerScheme(scheme)
 
 
+def data_url(mime: bytes, data: bytes) -> str:
+    """D102: a picture inside the start page (a local page may not load another local address)."""
+    return f"data:{mime.decode()};base64,{base64.b64encode(data).decode()}"
+
+
+def reply(job: QWebEngineUrlRequestJob, mime: bytes, data: bytes) -> None:
+    buf = QtCore.QBuffer(job)
+    buf.setData(QtCore.QByteArray(data))
+    buf.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
+    job.reply(mime, buf)
+
+
 class StartPages(QWebEngineUrlSchemeHandler):
-    """`ic://start`: the start page (built for this profile now); `ic://go?q=...`: its search box, turned into an
-    address or a search (`urls.to_url`) and opened."""
+    """`ic://start`: the start page (built for this profile now; D102: its logos and picture inside it);
+    `ic://go?q=...`: its search box, turned into an address or a search (`urls.to_url`) and opened."""
 
     def __init__(self, browser: BrowserWindow):
         super().__init__(browser)
@@ -194,10 +213,7 @@ class StartPages(QWebEngineUrlSchemeHandler):
     def requestStarted(self, job: QWebEngineUrlRequestJob) -> None:
         url = job.requestUrl()
         if url.host() == "start":
-            buf = QtCore.QBuffer(job)
-            buf.setData(self._browser.start_html().encode("utf-8"))
-            buf.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
-            job.reply(b"text/html", buf)
+            reply(job, b"text/html", self._browser.start_html().encode("utf-8"))
         elif url.host() == "go":
             q = parse_qs(url.query(QUrl.ComponentFormattingOption.FullyEncoded)).get("q", [""])[0]
             target = urls.to_url(q, self._browser.settings.search_engine)
@@ -314,9 +330,72 @@ def make_profile(profile_name: str, parent) -> QWebEngineProfile:
                           (a.ScrollAnimatorEnabled, True), (a.JavascriptCanOpenWindows, False),
                           (a.LocalContentCanAccessRemoteUrls, False), (a.LocalContentCanAccessFileUrls, False),
                           (a.AllowRunningInsecureContent, False), (a.AllowGeolocationOnInsecureOrigins, False),
-                          (a.DnsPrefetchEnabled, False)):
+                          (a.DnsPrefetchEnabled, False), (a.TouchIconsEnabled, True)):    # D102: large logos
         s.setAttribute(attribute, on)
     return profile
+
+
+# -- D102: logos and the mark --------------------------------------------------------------------------------------
+
+def _png(img: QtGui.QImage) -> tuple[bytes, int] | None:
+    if img.isNull() or min(img.width(), img.height()) < 8:
+        return None
+    if max(img.width(), img.height()) > site_icons.SIZE:
+        img = img.scaled(site_icons.SIZE, site_icons.SIZE, Qt.AspectRatioMode.KeepAspectRatio,
+                         Qt.TransformationMode.SmoothTransformation)
+    buf = QtCore.QBuffer()
+    buf.open(QtCore.QIODevice.OpenModeFlag.WriteOnly)
+    img.save(buf, "PNG")
+    return bytes(buf.data()), max(img.width(), img.height())
+
+
+def decode_icon(data: bytes) -> tuple[bytes, int] | None:
+    """A site's icon file (ICO with several sizes, PNG, JPEG, GIF, WebP, SVG) -> its largest picture as PNG, at most
+    `site_icons.SIZE` px; None when Qt cannot read it. Safe on the fetcher's threads (QImage is)."""
+    buf = QtCore.QBuffer()
+    buf.setData(QtCore.QByteArray(data))
+    buf.open(QtCore.QIODevice.OpenModeFlag.ReadOnly)
+    reader = QtGui.QImageReader(buf)
+    reader.setDecideFormatFromContent(True)
+    if bytes(reader.format().data()).lower().startswith(b"svg"):
+        reader.setScaledSize(QtCore.QSize(site_icons.SIZE, site_icons.SIZE))
+    best = None
+    for i in range(min(max(reader.imageCount(), 1), 12)):    # an ICO's sizes (live: Google's, 16 and 32 px)
+        if i and not reader.jumpToImage(i):
+            break
+        img = reader.read()
+        if not img.isNull() and (best is None or img.width() * img.height() > best.width() * best.height()):
+            best = img
+    return _png(best) if best is not None else None
+
+
+def icon_png(icon: QtGui.QIcon) -> tuple[bytes, int] | None:
+    """The largest picture of a page's icon (Chromium's) as PNG."""
+    if icon.isNull():
+        return None
+    sizes = icon.availableSizes()
+    size = max(sizes, key=lambda s: s.width() * s.height()) if sizes else QtCore.QSize(64, 64)
+    return _png(icon.pixmap(size).toImage())
+
+
+def mark_icon() -> QtGui.QIcon:
+    """Astraa's mark (the window's and the taskbar's icon)."""
+    renderer = QtSvg.QSvgRenderer(QtCore.QByteArray(start_page.mark_svg().encode("utf-8")))
+    icon = QtGui.QIcon()
+    for px in (16, 24, 32, 48, 64, 128, 256):
+        pix = QtGui.QPixmap(px, px)
+        pix.fill(Qt.GlobalColor.transparent)
+        p = QtGui.QPainter(pix)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        renderer.render(p)
+        p.end()
+        icon.addPixmap(pix)
+    return icon
+
+
+class _IconsDone(QtCore.QObject):
+    """A fetch's end, from the fetcher's thread to the window's (a queued signal)."""
+    done = QtCore.Signal(str, bool)
 
 
 class Placement:
@@ -429,9 +508,20 @@ class AddressBar(QtWidgets.QLineEdit):
 class BrowserWindow(QtWidgets.QMainWindow):
     def __init__(self, profile_name: str, profile: QWebEngineProfile, settings: store.BrowserSettings, *,
                  theme: str = "light", placement: Placement | None = None, listen: bool = True,
-                 restore: bool = True, ask=None, starter=launcher.start):
+                 restore: bool = True, ask=None, starter=launcher.start, fetch_icons=None, ic_root=None):
+        """D102: `fetch_icons(url)`: which sites a tile without a logo may ask for it (None: none; the program: every
+        site, `app.run`); `ic_root`: Invisible Canvas's folder (its Settings: the start page's wallpaper, the user's
+        pictures); None: the default wallpaper."""
         super().__init__()
         self.profile_name, self.profile, self.settings, self.theme = profile_name, profile, settings, theme
+        self.ic_root = ic_root
+        folder = paths.profile_dir(profile_name)
+        self.icons = site_icons.IconStore(folder / "icons" if folder is not None else None)   # Guest: memory
+        self.fetcher = (site_icons.Fetcher(self.icons, decode_icon, profile.httpUserAgent(), allow=fetch_icons)
+                        if fetch_icons is not None else None)
+        self._icons_done = _IconsDone(self)
+        self._icons_done.done.connect(self._icon_fetched, Qt.ConnectionType.QueuedConnection)
+        self.pictures: dict[str, tuple[str, bool]] = {}      # the start page's pictures (a data: address, dark)
         self.placement = placement or Placement()
         self.bookmarks, self.history, self.session = store.for_profile(profile_name)
         self.layout_name = "window"
@@ -448,7 +538,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self._switching = False                          # closing for the other profile: the split stays
         self.setWindowTitle(launcher.APP_TITLE)
         self.setStyleSheet(stylesheet(theme))
-        self.setWindowIcon(self._glyph_icon(ICONS["globe"]))
+        self.setWindowIcon(mark_icon())                      # D102: Astraa's mark
         self.setMinimumSize(560, 420)
         self._start_pages = StartPages(self)                 # D101: the start page (ic://start)
         self.profile.installUrlSchemeHandler(b"ic", self._start_pages)
@@ -543,10 +633,10 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.profile_btn.setText(label)
         self.profile_btn.setToolTip(f"Profile: {label}. Choose Personal or Guest")
         self.profile_btn.setProperty("guest", self.profile_name == paths.GUEST)
-        self.split_btn = self._button("split", "Split screen: the browser on the left, Invisible Canvas on the right",
+        self.split_btn = self._button("split", "Split screen: Astraa on the left, Invisible Canvas on the right",
                                       self.toggle_split, checkable=True)
         self.full_btn = self._button("full", "Full screen (F11)", self.toggle_full_screen)
-        self.close_btn = self._button("close", "Close the browser", self.close)
+        self.close_btn = self._button("close", "Close Astraa", self.close)
         # the panels' buttons live in MORE (D101: one clean bar); kept for their checked state
         self.bookmarks_btn = self._button("bookmarks", "Bookmarks", lambda: self.show_panel("bookmarks"),
                                           checkable=True)
@@ -678,7 +768,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.zoom_box.setCurrentText(f"{self.settings.zoom} %")
         self.zoom_box.currentTextChanged.connect(self._zoom_changed)
         form.addWidget(self.zoom_box)
-        form.addWidget(QtWidgets.QLabel("The browser starts in"))
+        form.addWidget(QtWidgets.QLabel("Astraa starts in"))
         self.start_box = QtWidgets.QComboBox()
         self.start_box.addItems([paths.LABELS[p] for p in paths.PROFILES])
         self.start_box.setCurrentText(paths.LABELS[self.settings.start_profile])
@@ -740,7 +830,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         tab = Tab(self, self.profile)
         tab.titleChanged.connect(lambda title, t=tab: self._titled(t, title))
         tab.urlChanged.connect(lambda _u, t=tab: (self._sync() if t is self.current() else None, self._save_soon()))
-        tab.iconChanged.connect(lambda icon, t=tab: self._set_tab_icon(t, icon))
+        tab.iconChanged.connect(lambda icon, t=tab: (self._set_tab_icon(t, icon), self._keep_icon(t, icon)))
         tab.loadStarted.connect(lambda t=tab: self._loading(t, 0))
         tab.loadProgress.connect(lambda n, t=tab: self._loading(t, n))
         tab.loadFinished.connect(lambda ok, t=tab: self._loaded(t, ok))
@@ -765,8 +855,106 @@ class BrowserWindow(QtWidgets.QMainWindow):
         return tab
 
     def start_html(self) -> str:
-        return start_page.page(start_page.tiles(self.bookmarks.items(), self.history.items()), self.profile_name,
-                               self.theme, focus=self.wall is None)
+        tile_list = start_page.tiles(self.bookmarks.items(), self.history.items())
+        logos = {}
+        for _name, url in tile_list:
+            got = self.icons.get(site_icons.site_key(url))
+            if got is not None:
+                logos[url] = (data_url(b"image/png", got[0]), got[1])
+            elif self.fetcher is not None:
+                self.fetcher.fetch(url, self._icons_done.done.emit)    # once per site and run; put in when it comes
+        return start_page.page(tile_list, self.profile_name, self.theme, focus=self.wall is None,
+                               look=self.look(), logos=logos)
+
+    # -- D102: the start page's logos and wallpaper ----------------------------------------------------------------
+
+    def _keep_icon(self, tab: Tab, icon: QtGui.QIcon) -> None:
+        """A page's icon (Chromium's) kept as its site's logo (Personal: on disk; Guest: in memory)."""
+        key = site_icons.site_key(tab.url().toString())
+        if key is not None and not icon.isNull():
+            got = icon_png(icon)
+            if got is not None:
+                self.icons.keep(key, *got)
+
+    def _icon_fetched(self, _key: str, ok: bool) -> None:
+        if ok:
+            self.fill_logos()
+
+    def fill_logos(self, tab: Tab | None = None) -> None:
+        """The logos that came after a start page was built, put into it (each open start page asked which of its
+        tiles still show a letter)."""
+        for t in [tab] if tab is not None else self.views():
+            if t.url().toString().startswith(start_page.START_URL):
+                t.page().runJavaScript("[...document.querySelectorAll('.logo[data-site]:not(.has)')]"
+                                       ".map(l => l.dataset.site).join(' ')", 0,
+                                       lambda keys, t=t: self._put_logos(t, keys))
+
+    def _put_logos(self, tab: Tab, keys) -> None:
+        if not keys or not shiboken6.isValid(tab) or tab not in self.views():
+            return
+        for key in sorted(set(str(keys).split())):
+            got = self.icons.get(key)
+            if got is not None:
+                tab.page().runJavaScript(f"window.setLogo && setLogo({json.dumps(key)}, "
+                                         f"{json.dumps(data_url(b'image/png', got[0]))}, "
+                                         f"{start_page.logo_px(got[1])})", 0)
+
+    def chosen_wallpaper(self) -> str:
+        """Settings' choice for the start page (read now: a change shows on the next new tab)."""
+        from ..canvas import wallpapers
+        if self.ic_root is None:
+            return wallpapers.BROWSER_DEFAULT
+        try:
+            from ..settings import store as ic_settings
+            return ic_settings.load(ic_settings.path_for(self.ic_root)).browser_wallpaper
+        except Exception:                                # never a reason not to show the start page
+            return wallpapers.BROWSER_DEFAULT
+
+    def look(self) -> start_page.Look:
+        from ..canvas import wallpapers
+        wid = self.chosen_wallpaper()
+        soft = wallpapers.SOFT_BY_ID.get(wid)
+        if soft is not None:
+            return start_page.Look(start_page.soft_css(soft), dark=soft.dark)
+        if wid in wallpapers.BY_ID or (wid.startswith("file:") and self.ic_root is not None):
+            picture = self._picture(wid)
+            if picture is not None:
+                src, dark = picture
+                return start_page.Look(f'url("{src}") center / cover no-repeat fixed', dark=dark, picture=True)
+        if wid == "plain":
+            return start_page.plain_look(self.theme)
+        default = wallpapers.SOFT_BY_ID[wallpapers.BROWSER_DEFAULT]          # unknown, or a picture gone
+        return start_page.Look(start_page.soft_css(default), dark=default.dark)
+
+    def _picture(self, wid: str) -> tuple[str, bool] | None:
+        """A landscape or the user's picture at PICTURE_SIZE, as a JPEG data: address, and whether it is dark; kept
+        for this run (a changed file: made again)."""
+        import cv2
+
+        from ..canvas import wallpapers
+        stamp = ""
+        if wid.startswith("file:"):
+            f = wallpapers.user_dir(self.ic_root) / Path(wid[5:]).name
+            try:
+                stamp = str(f.stat().st_mtime_ns)
+            except OSError:
+                return None
+        token = hashlib.sha1(f"{wid}|{stamp}".encode("utf-8")).hexdigest()[:16]
+        if token not in self.pictures:
+            if wid.startswith("file:"):
+                img = wallpapers.image_wallpaper(f, PICTURE_SIZE)
+            else:
+                img = wallpapers.make(wid, PICTURE_SIZE, self.ic_root or ".", self.theme)
+            if img is None:
+                return None
+            ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 88])
+            if not ok:
+                return None
+            dark = float(wallpapers.luma(img[: int(img.shape[0] * 0.75)]).mean()) < 120   # where the text is
+            if len(self.pictures) >= 4:
+                self.pictures.pop(next(iter(self.pictures)))
+            self.pictures[token] = (data_url(b"image/jpeg", jpg.tobytes()), dark)
+        return self.pictures[token]
 
     def close_tab(self, index: int) -> None:
         if index < 0 or index >= self.tabs.count():
@@ -805,6 +993,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
         tab.setProperty("loading", False)
         if ok:
             self.history.add(tab.url().toString(), tab.title())
+            if tab.url().toString().startswith(start_page.START_URL):
+                self.fill_logos(tab)                         # D102: a logo that came while it loaded
         if tab is self.current():
             self.loading.hide()
             self._sync()
@@ -894,7 +1084,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         if self.panel.isVisible() and self.panel_pages.currentIndex() == index:
             self.hide_panel()
             return
-        self.panel_title.setText({"bookmarks": "Bookmarks", "history": "History", "settings": "Browser settings"}
+        self.panel_title.setText({"bookmarks": "Bookmarks", "history": "History", "settings": "Astraa settings"}
                                  [which])
         self.panel_pages.setCurrentIndex(index)
         self._fill_lists()
@@ -1252,7 +1442,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
         if Path(name).suffix.lower() in BLOCKED_DOWNLOADS:
             request.cancel()
             self.downloads.append((name, "refused"))
-            self.toast(f"{name}: programs and scripts are not downloaded by this browser")
+            self.toast(f"{name}: programs and scripts are not downloaded by Astraa")
             return
         if not self._ask("Download", f"Save “{name}” from {host} in your Downloads folder?"):
             request.cancel()
@@ -1322,6 +1512,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
         if self.listener is not None:
             self._link_timer.stop()
             self.listener.close()
+        if self.fetcher is not None:
+            self.fetcher.close()
         super().closeEvent(e)
 
     def release_pages(self) -> None:

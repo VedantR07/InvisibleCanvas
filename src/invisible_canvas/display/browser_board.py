@@ -101,7 +101,7 @@ class BrowserBoard:
             self._thread = threading.Thread(target=self._run, name="browser-board", daemon=True)
             self._thread.start()
         self.log.append("the browser on the board")
-        return "The browser on the board: hold still to click, two fingers to scroll. W or BOARD returns."
+        return "Astraa on the board: hold still to click, two fingers to scroll. W or BOARD returns."
 
     def hide(self) -> str:
         if not self.on:
@@ -195,10 +195,10 @@ class BrowserBoard:
                 img[:h - DOCK_H] = latest
         text = None
         if latest is None or self.state in ("minimised", "closed"):
-            text = {"waiting": "Opening the browser...",
-                    "minimised": "The browser is minimised on the laptop: open it there.",
-                    "closed": "The browser was closed on the laptop: W or BOARD returns."}.get(
-                self.state, "The browser...")
+            text = {"waiting": "Opening Astraa...",
+                    "minimised": "Astraa is minimised on the laptop: open it there.",
+                    "closed": "Astraa was closed on the laptop: W or BOARD returns."}.get(
+                self.state, "Astraa...")
             if latest is None:
                 img[:h - DOCK_H] = self._card(text)
         if self.wall.update(t, pointer, two_fingers(shape)) == "board":

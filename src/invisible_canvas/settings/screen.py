@@ -7,6 +7,9 @@ camera, no window; `tools/settings_app.py` runs it inside the home screen's loop
   hand, D34).
 - Wallpaper: the home screen's, as thumbnails four by two, page by page: the plain screen, the mountain landscapes,
   then the user's pictures (`data/wallpapers/`).
+- Astraa (D102, the user: "in normal setting app add an option for browser wallpaper"): the wallpaper of the
+  browser's start page, the same way: the soft colours (Mint first, the user's picture's), the plain screen, the
+  landscapes, the user's pictures. The browser reads it for every new tab.
 - AI: which AI answers (Auto: Gemini, then Groq, then the local AI; or one alone) and whether an opened document's
   pages may go to the cloud AI; whether each key is set (never the key).
 - Home screen: the weather on or off, a 24- or 12-hour clock, the place for the weather (typed on the laptop, looked
@@ -32,8 +35,10 @@ UI_FONT, UI_SEMIBOLD, UI_BOLD, ICON_FONT = "segoeui.ttf", "seguisb.ttf", "segoeu
 ICONS = {"settings": "", "home": "", "appearance": "", "wallpaper": "", "ai": "",
          "homescreen": "", "drawing": "", "system": "", "light": "", "dark": "",
          "check": "", "prev": "", "next": "", "edit": ""}
-SECTIONS = (("appearance", "Appearance"), ("wallpaper", "Wallpaper"), ("ai", "AI"), ("homescreen", "Home screen"),
-            ("drawing", "Drawing"), ("system", "System"))
+ICONS["browser"] = ""         # D102: Astraa (Segoe's globe)
+SECTIONS = (("appearance", "Appearance"), ("wallpaper", "Wallpaper"), ("browser", "Astraa"), ("ai", "AI"),
+            ("homescreen", "Home screen"), ("drawing", "Drawing"), ("system", "System"))
+GRIDS = {"wallpaper": "wallpaper", "browser": "browser_wallpaper"}     # sections of thumbnails -> their setting
 SWATCHES = {"black": (25, 25, 25), "red": (40, 40, 210), "blue": (200, 90, 20), "green": (40, 150, 40)}   # BGR
 # (setting, label, ((value, text), ...), note) per section
 OPTIONS = {
@@ -91,7 +96,8 @@ class SettingsScreen:
         self.geocode = geocode
         self.section = SECTIONS[0][0]
         self.page = 0
-        self.choices = wallpapers.choices(root)
+        self.home_choices = wallpapers.choices(root)
+        self.browser_choices = wallpapers.browser_choices(root)          # D102
         self.typing, self.typed, self.message = False, "", ""
         self._thumbs: dict = {}
         self._static: tuple | None = None
@@ -102,6 +108,15 @@ class SettingsScreen:
     @property
     def pal(self) -> Palette:
         return palette(self.settings.theme)
+
+    @property
+    def choices(self) -> list[tuple[str, str]]:
+        """The thumbnails of the section shown (the home screen's wallpapers, or Astraa's: D102)."""
+        return self.browser_choices if self.section == "browser" else self.home_choices
+
+    @property
+    def grid_setting(self) -> str:
+        return GRIDS.get(self.section, "wallpaper")
 
     @property
     def pages(self) -> int:
@@ -155,7 +170,7 @@ class SettingsScreen:
         out += [Target(f"nav:{sid}", self.nav_rect(k)) for k, (sid, _) in enumerate(SECTIONS)]
         if self.section == "appearance":
             out += [Target(f"theme:{t}", self.theme_rect(k)) for k, t in enumerate(("light", "dark"))]
-        elif self.section == "wallpaper":
+        elif self.section in GRIDS:
             for k, (wid, _) in enumerate(self.on_page()):
                 r = self.wall_rect(k)
                 out.append(Target(f"wall:{wid}", Rect(r.x, r.y, r.w, r.h + NAME_H)))
@@ -192,11 +207,13 @@ class SettingsScreen:
             return "check"
         kind, _, value = name.partition(":")
         if kind == "nav" and value in dict(SECTIONS):
+            if value != self.section:
+                self.page = 0                            # each grid starts at its first page
             self.section, self.typing, self.message = value, False, ""
         elif kind == "theme" and value in ("light", "dark"):
             self._set("theme", value)
-        elif kind == "wall" and any(w == value for w, _ in self.choices):
-            self._set("wallpaper", value)
+        elif kind == "wall" and self.section in GRIDS and any(w == value for w, _ in self.choices):
+            self._set(self.grid_setting, value)
         elif kind == "page":
             self.page = min(max(self.page + (1 if value == "next" else -1), 0), self.pages - 1)
         elif kind == "opt":
@@ -225,8 +242,8 @@ class SettingsScreen:
             return "home"
         if code == 9:
             ids = [sid for sid, _ in SECTIONS]
-            self.section = ids[(ids.index(self.section) + 1) % len(ids)]
-        elif code in (0x250000, 0x270000) and self.section == "wallpaper":      # left / right
+            self.section, self.page = ids[(ids.index(self.section) + 1) % len(ids)], 0
+        elif code in (0x250000, 0x270000) and self.section in GRIDS:             # left / right
             return self.press("page:" + ("prev" if code == 0x250000 else "next"))
         return None
 
@@ -276,13 +293,14 @@ class SettingsScreen:
                     ("text", (r.x + 58, r.y + r.h // 2), label, f(UI_SEMIBOLD, 18), colour, "lm")]
         ops.append(("rrect", (NAV_X + NAV_W + 15, TOP + 16, NAV_X + NAV_W + 15, h - 16), 0, p.edge, None))
         ops.append(("text", (CONTENT_X, TOP + 42), dict(SECTIONS)[self.section], f(UI_BOLD, 28), p.text, "lm"))
-        subtitle = {"appearance": "Theme", "wallpaper": "On the home screen"}.get(self.section)
+        subtitle = {"appearance": "Theme", "wallpaper": "On the home screen",
+                    "browser": "Wallpaper of the browser's start page (a new tab)"}.get(self.section)
         if subtitle:
             ops.append(("text", (CONTENT_X, TOP + 84), subtitle, f(UI_SEMIBOLD, 18), p.muted, "lm"))
         typeset.draw(img, ops)
         if self.section == "appearance":
             self._draw_themes(img, p)
-        elif self.section == "wallpaper":
+        elif self.section in GRIDS:
             self._draw_wallpapers(img, p)
         elif self.section in OPTIONS:
             self._draw_options(img, p)
@@ -398,8 +416,9 @@ class SettingsScreen:
 
     def _draw_wallpapers(self, img: np.ndarray, p: Palette) -> None:
         f = typeset.font
+        chosen = getattr(self.settings, self.grid_setting)
         for k, (wid, name) in enumerate(self.on_page()):
-            r, on = self.wall_rect(k), wid == self.settings.wallpaper
+            r, on = self.wall_rect(k), wid == chosen
             img[r.y:r.bottom, r.x:r.right] = self._thumb(wid)
             ops = [("rrect", (r.x - (4 if on else 1), r.y - (4 if on else 1), r.right - 1 + (4 if on else 1),
                               r.bottom - 1 + (4 if on else 1)), 8 if on else 4, None, p.accent if on else p.edge,

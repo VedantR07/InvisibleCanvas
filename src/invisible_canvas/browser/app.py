@@ -53,7 +53,8 @@ def run(config, args) -> int:
     register_schemes()                                   # D101: ic://start, before Qt starts
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([sys.argv[0]])
     profile = make_profile(profile_name, app)
-    window = BrowserWindow(profile_name, profile, settings, theme=theme_for(config), placement=placement_for(config))
+    window = BrowserWindow(profile_name, profile, settings, theme=theme_for(config), placement=placement_for(config),
+                           fetch_icons=lambda url: True, ic_root=config.root)      # D102: logos, the wallpaper
     if getattr(args, "url", None):
         url = urls.to_url(args.url, settings.search_engine)
         if url:

@@ -33,7 +33,7 @@ from .wallpapers import image_wallpaper  # noqa: F401  (D82's, now beside the ot
 APP_NAME = "Invisible Canvas"
 LEARN_NAME = "AI Learning"                 # §9.20: the second app
 SETTINGS_NAME = "Settings"                 # D96
-BROWSER_NAME = "Browser"                   # D100: the built-in browser (D99: Chrome), on the whole board
+BROWSER_NAME = "Astraa"                    # D100: the built-in browser (D99: Chrome) on the whole board; D102: Astraa
 APPS = (APP_NAME, LEARN_NAME, BROWSER_NAME, SETTINGS_NAME)
 APP_GAP = 260                              # px between the apps' centres
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"

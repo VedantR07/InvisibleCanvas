@@ -7,7 +7,10 @@ by straight lines, so the peaks are sharp) filled below, its colour fading into 
 sky gradient, with a sun or a moon, snow on the far peaks or a lake that mirrors them. Every one is the same each time
 (fixed seeds) and drawn at the projector's size. D34: the projection is the hand's only light in a dark room, so the
 light-theme landscapes keep their lower part, where the apps are pointed at, pale (`test_settings.py` checks it);
-"Night peaks" is for the dark theme and is dark."""
+"Night peaks" is for the dark theme and is dark.
+
+D102: Astraa's start page has its own choice (`browser_choices`): the soft colours (`SOFT`, Mint first, from the
+user's picture), the plain screen, these landscapes and the user's pictures."""
 
 from __future__ import annotations
 
@@ -66,6 +69,32 @@ SCENES = (
           fog=(46, 60, 90), fog_amount=0.4, sun=(0.78, 0.18, 0.028, (236, 232, 214)), stars=260, dark=True),
 )
 BY_ID = {s.id: s for s in SCENES}
+
+
+@dataclass(frozen=True)
+class Soft:
+    """D102: a soft colour wallpaper for Astraa's start page (the user's picture: a pale mint wash): a diagonal
+    blend from `start` (top left) to `end` (bottom right), a light `glow` at the top left and a `deep` tone at the
+    bottom right. The page draws it in CSS (`start_page.soft_css`); `soft_image` draws the same for the thumbnails."""
+    id: str
+    name: str
+    start: tuple                   # RGB
+    end: tuple
+    glow: tuple
+    deep: tuple
+    dark: bool = False             # light text over it
+
+
+SOFT = (
+    Soft("mint", "Mint", (234, 248, 240), (208, 239, 223), (247, 253, 250), (190, 232, 211)),
+    Soft("sky", "Sky", (236, 244, 252), (210, 227, 246), (248, 251, 255), (192, 216, 242)),
+    Soft("peach", "Peach", (253, 242, 234), (248, 220, 203), (255, 250, 245), (244, 205, 184)),
+    Soft("lavender", "Lavender", (243, 240, 252), (223, 215, 245), (251, 249, 255), (208, 198, 240)),
+    Soft("sand", "Sand", (249, 245, 234), (237, 225, 202), (255, 252, 246), (228, 212, 183)),
+    Soft("midnight", "Midnight", (26, 38, 54), (13, 21, 35), (44, 66, 90), (12, 44, 52), dark=True),
+)
+SOFT_BY_ID = {s.id: s for s in SOFT}
+BROWSER_DEFAULT = "mint"
 
 
 def _bgr(c) -> np.ndarray:
@@ -157,6 +186,26 @@ def plain_image(size: tuple[int, int], theme: str = "light") -> np.ndarray:
     return np.full((h, w, 3), palette(theme).bg, np.uint8)
 
 
+def soft_image(soft: Soft, size: tuple[int, int]) -> np.ndarray:
+    """The soft wallpaper at `size` (BGR), as the start page's CSS draws it (`start_page.soft_css`)."""
+    w, h = size
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    t = np.clip((xx / max(w, 1)) * 0.36 + (yy / max(h, 1)) * 0.94, 0, 1.3)[..., None] / 1.3   # ~160 degrees
+    img = _bgr(soft.start) * (1 - t) + _bgr(soft.end) * t
+    glow = np.clip(1 - np.hypot((xx - 0.12 * w) / (0.86 * w), (yy + 0.08 * h) / (0.62 * 1.6 * h)), 0, 1)[..., None]
+    img = img + (_bgr(soft.glow) - img) * glow
+    deep = np.clip(1 - np.hypot((xx - 1.05 * w) / (0.7 * w), (yy - 1.08 * h) / (0.64 * 1.6 * h)), 0, 1)[..., None]
+    img = img + (_bgr(soft.deep) - img) * deep
+    return np.clip(img, 0, 255).astype(np.uint8)
+
+
+def browser_choices(root) -> list[tuple[str, str]]:
+    """D102: (id, name) of Astraa's start-page wallpapers: the soft colours, the plain screen, the landscapes, then
+    the user's pictures (the same `data/wallpapers/` as the home screen's)."""
+    return ([(s.id, s.name) for s in SOFT] + [("plain", "Plain")] + [(s.id, s.name) for s in SCENES]
+            + [(f"file:{name}", Path(name).stem) for name in pictures(root)])
+
+
 def user_dir(root) -> Path:
     return Path(root) / "data" / "wallpapers"
 
@@ -185,6 +234,8 @@ def make(wallpaper: str, size: tuple[int, int], root, theme: str = "light") -> n
     size = (int(size[0]), int(size[1]))
     if wallpaper in BY_ID:
         return _scene_cached(wallpaper, size).copy()
+    if wallpaper in SOFT_BY_ID:
+        return soft_image(SOFT_BY_ID[wallpaper], size)
     if wallpaper.startswith("file:"):
         img = image_wallpaper(user_dir(root) / wallpaper[5:], size)
         if img is not None:

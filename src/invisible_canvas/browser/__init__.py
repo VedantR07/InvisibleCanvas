@@ -12,4 +12,10 @@ home screen's BROWSER tile (and W) starts it the same way (`launcher.start`).
 - `launcher`: Invisible Canvas's side: is it running, start it (this Python, this module: never Chrome).
 - `actions`: what a page holds now (its address, title, selected text, text): the seam for later AI features.
 - `window`, `app`: the Qt window and its start (these alone import PySide6).
+- `start_page`, `site_icons` (D101, D102): Astraa's start page and the sites' logos on it.
+
+D102 (the user: "for now name it astraa"): the browser is called Astraa (`NAME`): its window and taskbar title, the
+start page, the home screen's tile. Its data folder keeps its D100 name (`paths.home()`): Personal's sign-ins stay.
 """
+
+NAME = "Astraa"

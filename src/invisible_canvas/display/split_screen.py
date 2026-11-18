@@ -47,7 +47,7 @@ class SplitScreen:
             else:
                 self._start("split")
                 self.log.append("browser started on the left half")
-        return "Split screen: the browser on the left, Invisible Canvas on the right. B again ends it."
+        return "Split screen: Astraa on the left, Invisible Canvas on the right. B again ends it."
 
     def close(self, *, from_browser: bool = False) -> str:
         if not self.on:

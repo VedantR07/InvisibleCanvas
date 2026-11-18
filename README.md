@@ -111,12 +111,12 @@ delete that board (it is moved to `data/learning/trash/`, so it can be brought b
 **Invisible Canvas has the same HOME button (D88)** at its top right: hold it 1 s to save and go back to the home
 screen (as Esc); it hides while the AI, PAGES or voice panel is open there.
 
-## The built-in browser (D100)
+## Astraa, the built-in browser (D100, D102)
 
-Invisible Canvas has its own browser: Chromium through Qt WebEngine (PySide6), with its own profiles and data. The
-laptop's Chrome is never started, controlled or read.
+Invisible Canvas has its own browser, **Astraa**: Chromium through Qt WebEngine (PySide6), with its own profiles and
+data. The laptop's Chrome is never started, controlled or read.
 
-- **From the home screen**: the **Browser** tile (key **3** on the laptop) opens it and shows it on the whole
+- **From the home screen**: the **Astraa** tile (key **3** on the laptop) opens it and shows it on the whole
   board; **W** (from any screen) or holding **Board** on the wall brings the board back; the app underneath keeps
   running, nothing drawn meanwhile.
 - **By hand on the wall (D101)**: the page fills the wall above a dock, one page pixel to one wall pixel.
@@ -134,9 +134,15 @@ laptop's Chrome is never started, controlled or read.
 - **The look (D101)**: the tabs on top as in Chrome and Edge (**+** right after them), one clean bar under them:
   Back, Forward, Reload, Home, the address bar (an address opens with https://, words are searched), the star
   (bookmark), Split screen, Full screen, the profile (Personal / Guest), **...** (new tab, bookmarks, history,
-  zoom, settings), Close. A new tab opens the **start page**: a large search box and big tiles of your sites (your
-  bookmarks, the sites you visit most, then Wikipedia, YouTube, Khan Academy, NCERT, Google); it is also the home
-  page unless Settings chooses another. Ctrl+T, Ctrl+W, Ctrl+L, Alt+Left / Right, F5, F11, Ctrl+D, Ctrl+H work too.
+  zoom, settings), Close. Ctrl+T, Ctrl+W, Ctrl+L, Alt+Left / Right, F5, F11, Ctrl+D, Ctrl+H work too.
+- **The start page (D102)**: a new tab (and the home page, unless Settings chooses another) shows the Astraa name
+  and mark, a wide search box (an address or words to search) and up to 8 tiles: your bookmarks, then the sites you
+  visit, the most and the most recent first (a visit a week old counts half), then Wikipedia, YouTube, Khan
+  Academy, NCERT and Google. Each tile shows **the site's own logo**: kept when you open the site, or asked once of
+  the site itself (its home page's icon, else its favicon; nothing goes to Google or any other service, no cookie is
+  sent, certificates are always checked). A site that refuses keeps its coloured letter until you open it in Astraa
+  (NCERT does: its certificate chain is incomplete for anything but a browser). Personal keeps the logos in its
+  folder (`Personal\icons`); Guest keeps them in memory only. The **wallpaper** is chosen in Settings > Astraa.
 - **Personal** keeps its sign-ins (cookies, session cookies too), site data, bookmarks, history and open tabs in
   `%LOCALAPPDATA%\InvisibleCanvas\Browser\Personal`. **Guest** is off the record: nothing is written, everything
   is gone when it closes; it never sees Personal's cookies, and Personal never sees Guest's. Switching profile
@@ -169,6 +175,9 @@ once in `data/settings.json` and used when the home screen and the apps open; a 
 - **Wallpaper** (the home screen): six mountain landscapes drawn by the app (Dawn peaks, Alpine day, Misty valley,
   Mountain lake, Sunset ridge, Night peaks), the plain screen, or your own pictures (put PNG or JPG files in
   `data\wallpapers`). The light landscapes keep their lower part pale, where the apps are pointed at.
+- **Astraa** (D102): the wallpaper of the browser's start page: soft colours (Mint, the default, Sky, Peach,
+  Lavender, Sand, Midnight), the plain screen, the six landscapes, or your own pictures (the same `data\wallpapers`).
+  The next new tab shows it; the browser need not be restarted.
 - **AI:** Auto (Gemini, then Groq, then the local AI), Gemini only, Groq only or Local only; whether opened
   documents may go to the cloud AI; which keys are set (never the keys).
 - **Home screen:** the weather on or off, a 24- or 12-hour clock, the place for the weather (typed on the laptop and

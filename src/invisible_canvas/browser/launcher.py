@@ -13,9 +13,9 @@ import sys
 from pathlib import Path
 
 from ..display import windows
-from . import paths
+from . import NAME, paths
 
-APP_TITLE = "Invisible Canvas Browser"
+APP_TITLE = NAME                   # D102: "Astraa" (D100: "Invisible Canvas Browser"); windows are found by it
 PYTHON_EXES = ("python.exe", "pythonw.exe")
 LAYOUTS = ("full", "window", "split")
 LOG_LIMIT = 1_000_000              # bytes

@@ -21,6 +21,7 @@ import http.server
 import ipaddress
 import json
 import os
+import re
 import ssl
 import subprocess
 import sys
@@ -48,6 +49,8 @@ PAGES = {
              "<script>document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Enter') "
              "document.title = 'enter:' + e.target.value })</script></body>",
     "/c": "<title>C</title><p>page C</p>",
+    "/": "<title>Home</title><link rel=icon href=/icon16.png sizes=16x16><link rel=icon href=/icon64.png sizes=64x64>",
+    "/fav": "<title>Fav</title><link rel=icon href=/fav48.png>",
     "/geo": "<title>geo</title><script>navigator.geolocation.getCurrentPosition("
             "() => document.title = 'geo:ok', e => document.title = 'geo:' + e.code)</script>",
     "/cam": "<title>cam</title><script>navigator.mediaDevices.getUserMedia({video: true}).then(s => {"
@@ -91,6 +94,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             body = b"MZ" + b"\0" * 64
         elif url.path == "/hits":
             headers, body = {"Content-Type": "application/json"}, json.dumps(Handler.hits).encode()
+        elif re.fullmatch(r"/(icon|fav)\d{1,3}\.png", url.path):
+            import cv2                                                          # D102: an icon of that size
+            import numpy as np
+            px = int(re.search(r"\d+", url.path).group())
+            headers = {"Content-Type": "image/png"}
+            body = cv2.imencode(".png", np.full((px, px, 3), (40, 140, 60), np.uint8))[1].tobytes()
         else:
             self.send_error(404)
             return
@@ -231,6 +240,37 @@ def test_a_new_tab_is_the_start_page_its_search_opens_and_web_pages_cannot_open_
     assert r["from_web"] == f"{base}/a"                                            # a web page stays where it is
 
 
+def _icon_files(home: Path) -> list[str]:
+    return sorted(p.name for p in home.rglob("*.png"))
+
+
+@pytest.mark.parametrize("scenario", ["icons", "guesticons"])
+def test_tiles_show_logos_from_pages_or_asked_once_of_the_site_and_the_wallpaper_from_settings(server, tmp_path,
+                                                                                               scenario):
+    """D102: Astraa's start page: a page's icon kept as its site's logo; a tile with none asks its site once (here
+    only this laptop's server may be asked: the classroom sites keep their letters, nothing goes on the internet);
+    the wallpaper chosen in Settings, read for each new tab; Personal keeps the logos, Guest nothing on disk."""
+    port = server.server_address[1]
+    home = Path(os.environ["IC_BROWSER_HOME"])
+    r = drive(scenario, port, tmp_path, env={"IC_TEST_ROOT": str(tmp_path / "ic"),
+                                             "IC_SETTINGS_FILE": str(tmp_path / "ic_settings.json")})
+    assert r["kept"] == 48                                                      # /fav's icon (Chromium's)
+    assert r["tile_logo_px"] == 64                                              # the site's largest, fetched
+    assert r["asked"] == [1, 1, 0]                                              # its home page, then that icon
+    assert r["asked_again"] == 1 and r["ready_at_once"] >= 2                    # never asked twice
+    assert r["classroom_tried"] is False
+    assert r["letters_only"] == ["Wikipedia", "YouTube", "Khan Academy", "NCERT", "Google"][:len(r["letters_only"])]
+    assert r["midnight"] == "dark"                                              # Settings: Midnight
+    assert r["alpine"].startswith('picture|url("data:image/jpeg;base64,')      # then a landscape, in the page
+    assert r["bg"] == "bg:1920"
+    who = "Guest" if scenario == "guesticons" else "Personal"
+    assert r["title"].endswith(f"Astraa ({who})") and r["icon"] is True
+    if scenario == "icons":
+        assert _icon_files(home / "Personal" / "icons") == [f"127.0.0.1_{port}.png", f"localhost_{port}.png"]
+    else:
+        assert not [p for p in home.rglob("*") if "icons" in p.parts]           # Guest: nothing on disk
+
+
 def test_tabs_back_forward_reload_new_tab_links_and_the_address_bar(server, tmp_path):
     r = drive("nav", server.server_address[1], tmp_path)
     base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -242,7 +282,7 @@ def test_tabs_back_forward_reload_new_tab_links_and_the_address_bar(server, tmp_
     assert r["switched_address"] == f"{base}/c"
     assert r["after_close"] == 1 and r["last_closed"] == [1, f"{base}/a"]          # never an empty window
     assert r["typed"] == f"{base}/b"                                               # 127.0.0.1:port/b -> http (local)
-    assert r["title"].startswith("B - Invisible Canvas Browser (Personal)")
+    assert r["title"].startswith("B - Astraa (Personal)")                         # D102: its name
 
 
 def test_downloads_are_asked_for_programs_refused_and_the_camera_and_location_refused(server, tmp_path):
@@ -370,10 +410,13 @@ def main(scenario: str, port: int, out: str) -> int:
         return track(original_new_tab(self, url, background=background))
 
     bw.BrowserWindow.new_tab = new_tab
+    icons = scenario in ("icons", "guesticons")                                 # D102: only this laptop asked
     win = bw.BrowserWindow(profile_name, profile, store.BrowserSettings(home_page=f"{base}/a"), placement=placement,
                            listen=live or scenario == "steer",
                            ask=lambda title, text: asked.append(text) or True,
-                           starter=lambda *a: result.setdefault("started", []).append(list(a)))
+                           starter=lambda *a: result.setdefault("started", []).append(list(a)),
+                           fetch_icons=(lambda url: "127.0.0.1" in url) if icons else None,
+                           ic_root=Path(os.environ["IC_TEST_ROOT"]) if icons else None)
     if not live:
         win.resize(1280, 800)
         win.show()
@@ -599,6 +642,47 @@ def main(scenario: str, port: int, out: str) -> int:
         js("location.href = 'ic://start'; 1")                                   # a web page may not open it
         wait(lambda: False, 1.0)
         result["from_web"] = tab.url().toString()
+    elif icons:                                                                 # D102: logos, wallpaper, the name
+        def poll(code, timeout=10.0):
+            t0 = time.monotonic()
+            while time.monotonic() - t0 < timeout:
+                v = js(code)
+                if v:
+                    return v
+                wait(lambda: False, 0.2)
+            return js(code)
+
+        site_settings = Path(os.environ["IC_SETTINGS_FILE"])
+        load(f"http://localhost:{port}/fav")                                    # 1. a page's icon: its logo
+        key = f"localhost:{port}"
+        wait(lambda: win.icons.has(key), 8)
+        result["kept"] = (win.icons.get(key) or (b"", 0))[1]
+        win.bookmarks.add(f"{base}/a", "Local notes")                           # 2. a tile with no logo yet
+        site_settings.write_text(json.dumps({"browser_wallpaper": "midnight"}), encoding="utf-8")
+        tab = win.new_start_tab()
+        wait(lambda: finished[id(tab)])
+        result["tile_logo_px"] = poll("(document.querySelector('a.tile[href^=\"http://127.0.0.1\"] .logo.has img')"
+                                      " || {naturalWidth: 0}).naturalWidth")
+        result["letters_only"] = js("[...document.querySelectorAll('.tile')].filter(t => !t.querySelector('img'))"
+                                    ".map(t => t.querySelector('.name').textContent).join('|')").split("|")
+        result["midnight"] = js("document.documentElement.className")
+        result["classroom_tried"] = win.fetcher.tried("wikipedia.org")
+        h = hits()
+        result["asked"] = [h.get("/", 0), h.get("/icon64.png", 0), h.get("/icon16.png", 0)]
+        site_settings.write_text(json.dumps({"browser_wallpaper": "alpine"}), encoding="utf-8")
+        again = win.new_start_tab()                                             # 3. again: the logos at once
+        wait(lambda: finished[id(again)])
+        result["ready_at_once"] = js("document.querySelectorAll('.logo.has').length")
+        result["asked_again"] = hits().get("/", 0)
+        result["alpine"] = js("document.documentElement.className + '|' + "
+                              "getComputedStyle(document.documentElement).backgroundImage")
+        js("(() => { const u = getComputedStyle(document.documentElement).backgroundImage.slice(5, -2); "
+           "const i = new Image(); i.onload = () => document.title = 'bg:' + i.naturalWidth; "
+           "i.onerror = () => document.title = 'bg:error'; i.src = u; return 1 })()")
+        wait(lambda: again.title().startswith("bg:"), 8)
+        result["bg"] = again.title()
+        result["title"] = win.windowTitle()
+        result["icon"] = not win.windowIcon().isNull()
     elif scenario == "switch":
         ic = link.Listener(link.ic_port())
         win.layout_name = "split"                                               # as if on the left half

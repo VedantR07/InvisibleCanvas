@@ -124,10 +124,38 @@ def test_a_wallpaper_is_chosen_from_the_thumbnails_and_pages_appear_with_many_pi
     assert np.allclose(img[r.y + r.h // 2, r.x + r.w // 2], (150, 120, 200), atol=4)   # its thumbnail (JPEG)
 
 
+def test_astraa_s_wallpaper_has_its_own_section_and_leaves_the_home_screen_s_alone(tmp_path):
+    """D102: Settings' Astraa section: the browser's start-page wallpaper, chosen as the home screen's is."""
+    from invisible_canvas.canvas import wallpapers
+    s = screen(tmp_path)
+    s.press("nav:browser")
+    names = [t.name for t in s.targets()]
+    assert s.choices[:2] == [("mint", "Mint"), ("sky", "Sky")] and "wall:midnight" in names
+    assert s.pages == 2 and "page:next" in names                                  # 7 colours/plain + 6 landscapes
+    s.press("wall:midnight")
+    saved = store.load(tmp_path / "settings.json")
+    assert saved.browser_wallpaper == "midnight" and saved.wallpaper == "plain"
+    img = s.frame()
+    r = s.wall_rect(5)                                                             # Midnight's thumbnail: dark
+    assert img[r.y + r.h // 2, r.x + r.w // 2].mean() < 60
+    assert np.allclose(img[r.y + 2, r.x + 2], wallpapers.thumbnail("midnight", tmp_path)[2, 2], atol=3)
+    s.press("page:next")
+    assert s.page == 1 and "wall:alpine" in [t.name for t in s.targets()]
+    s.press("nav:wallpaper")                                                       # the home screen's: page 1
+    assert s.page == 0 and "wall:mint" not in [t.name for t in s.targets()]
+    s.press("wall:alpine")
+    saved = store.load(tmp_path / "settings.json")
+    assert saved.wallpaper == "alpine" and saved.browser_wallpaper == "midnight"
+    s.press("nav:browser")
+    s.press("wall:no-such")                                                        # only what is shown
+    assert store.load(tmp_path / "settings.json").browser_wallpaper == "midnight"
+
+
 def test_the_laptop_keys_and_the_hold_progress(tmp_path):
     s = screen(tmp_path)
-    seen = [s.section] + [s.key(9) or s.section for _ in range(6)]
-    assert seen == ["appearance", "wallpaper", "ai", "homescreen", "drawing", "system", "appearance"]   # Tab
+    seen = [s.section] + [s.key(9) or s.section for _ in range(7)]
+    assert seen == ["appearance", "wallpaper", "browser", "ai", "homescreen", "drawing", "system",
+                    "appearance"]                                                  # Tab (D102: Astraa)
     assert s.key(27) == "home"
     still = s.frame(cursor=centre(s, "theme:dark"))
     held = s.frame(cursor=centre(s, "theme:dark"), held="theme:dark", progress=0.5)

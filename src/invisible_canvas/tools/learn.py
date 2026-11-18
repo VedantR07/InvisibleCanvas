@@ -445,7 +445,7 @@ def run(config: Config, args, prepared=None) -> int:
                     + (f" | topic: {runner.lesson.topic}" if runner is not None and runner.lesson.topic else ""),
                     f"TYPE THE ANSWER (Enter sends, Esc cancels): {controller.typed}_" if controller.typing else
                     ("TWO FINGERS: scrolling the sheet" if scrolling else HELP),
-                    "keys: c check the setup  w browser on the board  b split screen  z undo  y redo  s save  ESC back home"])
+                    "keys: c check the setup  w Astraa on the board  b split screen  z undo  y redo  s save  ESC back home"])
             if check or key in (ord("c"), ord("C")):
                 check_setup(frame.timestamp, "button" if check else "key")
                 watch.reset(board_corners(mapper, watched(controller)))

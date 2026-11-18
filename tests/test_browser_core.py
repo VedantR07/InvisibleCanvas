@@ -282,7 +282,7 @@ def test_the_start_page_tiles_are_bookmarks_then_frequent_sites_then_classroom_o
                {"title": "y", "url": "https://www.bbc.co.uk/news"}, {"title": "z", "url": "about:blank"}]
     tiles = start_page.tiles(bookmarks, history)
     assert tiles[0] == ("Cells - Khan Academy", "https://www.khanacademy.org/science/biology/cells")
-    assert tiles[1] == ("En", "https://en.wikipedia.org/") and tiles[2][1] == "https://www.bbc.co.uk/"
+    assert tiles[1] == ("Wikipedia", "https://en.wikipedia.org/") and tiles[2][1] == "https://www.bbc.co.uk/"
     hosts = [t[1] for t in tiles]
     assert "https://www.khanacademy.org/" not in hosts                  # one tile per site: the bookmark kept
     assert len(tiles) <= start_page.TILES and all(u.startswith("https://") for u in hosts)
@@ -294,13 +294,14 @@ def test_the_start_page_escapes_what_pages_gave_and_links_only_to_web_addresses(
     evil = [{"title": '<img src=x onerror="alert(1)">', "url": "https://a.org/?q=\"><script>"},
             {"title": "js", "url": "javascript:alert(1)"}, {"title": "file", "url": "file:///C:/x"}]
     html = start_page.page(start_page.tiles(evil, []), paths.PERSONAL)
-    assert "<img src=x" not in html and "&lt;img" in html and "<script>" not in html
+    assert "<img src=x" not in html and "&lt;img" in html and "&lt;script&gt;" in html
+    assert html.count("<script>") == 1 and html.index("<script>") > html.index("</main>")    # only its own (D102)
     assert "javascript:" not in html and "file:" not in html
     assert 'action="ic://go"' in html and "autofocus" in html
     assert "autofocus" not in start_page.page([], paths.PERSONAL, focus=False)      # on the wall: no keyboard at once
     assert "erased when Guest closes" in start_page.page([], paths.GUEST)
-    assert "repeat(3, 156px)" in html                    # 6 tiles (one site of a.org + 5): 3 + 3, none alone
-    assert "repeat(5, 156px)" in start_page.page(start_page.tiles([], []), paths.PERSONAL)   # 5: one row
+    assert "repeat(3, 148px)" in html                    # 6 tiles (one site of a.org + 5): 3 + 3, none alone
+    assert "repeat(5, 148px)" in start_page.page(start_page.tiles([], []), paths.PERSONAL)   # 5: one row
 
 
 def test_the_home_page_is_the_start_page_unless_a_web_page_is_chosen(tmp_path):
@@ -311,3 +312,195 @@ def test_the_home_page_is_the_start_page_unless_a_web_page_is_chosen(tmp_path):
     assert store.BrowserSettings.load(f).home_page == start_page.START_URL
     f.write_text(json.dumps({"home_page": "ic://elsewhere"}), encoding="utf-8")
     assert store.BrowserSettings.load(f).home_page == start_page.START_URL      # anything else of ours: the default
+
+
+# -- D102: Astraa's start page: the name, the logos, the order, the wallpaper ----------------------------------------
+
+def test_the_browser_is_called_astraa_and_its_windows_are_found_by_that_name():
+    from invisible_canvas.browser import NAME, start_page
+    from invisible_canvas.canvas.home import BROWSER_NAME
+    assert NAME == "Astraa" == launcher.APP_TITLE == BROWSER_NAME
+    html = start_page.page([], paths.PERSONAL)
+    assert '<span class="word">Astraa</span>' in html and "<svg" in html
+
+
+def test_recent_sites_come_before_sites_visited_often_long_ago_and_get_readable_names():
+    from invisible_canvas.browser import start_page
+    day = 86400.0
+    now = 100 * day
+    old = [{"title": "o", "url": f"https://old.example.org/{k}", "t": now - 60 * day} for k in range(6)]
+    recent = [{"title": "r", "url": "https://www.bbc.co.uk/news", "t": now - 0.5 * day}]
+    tiles = start_page.tiles([], recent + old, now=now)                         # newest first
+    assert [n for n, _ in tiles[:2]] == ["BBC", "Example"]                       # 1 visit today > 6 two months ago
+    assert start_page.site_name("en.wikipedia.org") == "Wikipedia"
+    assert start_page.site_name("ncert.nic.in") == "NCERT" and start_page.site_name("bbc.co.uk") == "BBC"
+    assert start_page.site_name("youtube.com") == "YouTube" and start_page.site_name("docs.python.org") == "Python"
+    assert start_page.site_name("127.0.0.1") == "127.0.0.1"
+
+
+def test_the_start_page_shows_logos_over_the_letters_and_the_wallpaper_look():
+    from invisible_canvas.browser import start_page
+    tiles = [("YouTube", "https://www.youtube.com/"), ("Notes", "https://notes.example/"),
+             ("Old", "https://old.example/")]
+    logos = {"https://www.youtube.com/": ('data:image/png;base64,AAA"><b>', 128),
+             "https://notes.example/": ("data:image/png;base64,BBB", 16),
+             "https://old.example/": ("https://tracker.example/x.png", 64)}            # never an outside address
+    html = start_page.page(tiles, paths.PERSONAL, look=start_page.Look("#000", dark=True, picture=True), logos=logos)
+    assert html.count('class="logo has"') == 2 and 'width="44"' in html          # a large logo, shown at once
+    assert 'width="32"' in html                                                  # a small icon stays small
+    assert html.count("<b>Y</b>") == 1 and "<b>N</b>" in html and "<b>O</b>" in html    # the letters stay under
+    assert "AAA&quot;&gt;&lt;b&gt;" in html and "tracker.example/x.png\"" not in html   # escaped; no outside picture
+    assert 'data-site="youtube.com"' in html and "function setLogo" in html      # a later logo goes in here
+    assert '<html lang="en" class="dark picture">' in html and "background: #000;" in html
+    plain = start_page.page(tiles, paths.PERSONAL)
+    assert 'class=""' in plain and "<img" not in plain                         # no logos: letters only
+    assert start_page.logo_px(16) == 32 and start_page.logo_px(144) == 44
+
+
+def test_a_logo_link_is_found_best_first_and_only_http_or_data():
+    from invisible_canvas.browser import site_icons
+    page = (b"<html><head><link rel='shortcut icon' href='/favicon.ico'>"
+            b"<link rel=icon href='/i32.png' sizes='32x32'><link rel=icon href='/i144.png' sizes='144x144'>"
+            b"<link rel='apple-touch-icon' href='//cdn.example/touch.png'><link rel=icon href='javascript:alert(1)'>"
+            b"<link rel='mask-icon' href='/mask.svg'><link rel=stylesheet href='/s.css'></head>")
+    links = site_icons.icon_links(page, "https://www.example.org/")
+    assert links == ["https://cdn.example/touch.png", "https://www.example.org/i144.png",
+                     "https://www.example.org/favicon.ico", "https://www.example.org/i32.png"]
+    assert site_icons.icon_links(b"<link rel=icon href=/logo.svg>", "https://a.org/") == ["https://a.org/logo.svg"]
+    assert site_icons.site_key("https://www.YouTube.com/watch?v=1") == "youtube.com"
+    assert site_icons.site_key("http://127.0.0.1:8000/x") == "127.0.0.1:8000"
+    assert site_icons.site_key("javascript:alert(1)") is None and site_icons.site_key("file:///C:/x") is None
+
+
+class _Reply:
+    def __init__(self, url, body):
+        self.url, self.body = url, body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def geturl(self):
+        return self.url
+
+    def read(self, n=-1):
+        return self.body if n < 0 else self.body[:n]
+
+
+def _png(px=4):
+    import cv2
+    import numpy as np
+    return cv2.imencode(".png", np.full((px, px, 3), 200, np.uint8))[1].tobytes()
+
+
+def _decode(data):
+    from invisible_canvas.browser import site_icons
+    size = site_icons.png_size(data)
+    return (data, size) if size else None
+
+
+def test_a_logo_is_asked_of_the_site_itself_largest_first_then_its_favicon():
+    from invisible_canvas.browser import site_icons
+    asked = []
+    big = _png(144)
+    pages = {"https://www.example.org/": b"<link rel=icon href=/gone.png sizes=192x192>"
+                                         b"<link rel=icon href=/i144.png sizes=144x144>",
+             "https://www.example.org/i144.png": big}
+
+    def opener(req, timeout):
+        asked.append((req.full_url, req.get_header("Cookie"), timeout))
+        if req.full_url not in pages:
+            raise OSError("404")
+        return _Reply(req.full_url, pages[req.full_url])
+
+    got = site_icons.fetch_logo("https://www.example.org/some/page", _decode, opener, "UA")
+    assert got == (big, 144)
+    assert [a[0] for a in asked] == ["https://www.example.org/", "https://www.example.org/gone.png",
+                                     "https://www.example.org/i144.png"]
+    assert all(cookie is None and t == site_icons.TIMEOUT for _, cookie, t in asked)   # no cookie, a time limit
+    asked.clear()
+    pages = {"https://b.org/": b"<title>robot check</title>", "https://b.org/favicon.ico": _png(32)}
+    assert site_icons.fetch_logo("https://b.org/", _decode, opener)[1] == 32           # no links: /favicon.ico
+    pages = {"https://c.org/": b"<link rel=icon href=/huge.png>",
+             "https://c.org/huge.png": b"x" * (site_icons.ICON_MAX + 1)}
+    assert site_icons.fetch_logo("https://c.org/", _decode, opener) is None            # too large: refused
+
+
+def test_https_is_never_followed_to_http_and_nothing_but_the_site_answers():
+    from invisible_canvas.browser import site_icons
+
+    def opener(req, timeout):
+        return _Reply(req.full_url.replace("https://", "http://"), _png(64))           # a downgrading redirect
+    assert site_icons.fetch_logo("https://d.org/", _decode, opener) is None
+
+    def refused(req, timeout):
+        raise OSError("certificate verify failed")                                     # e.g. an incomplete chain
+    assert site_icons.fetch_logo("https://ncert.example/", _decode, refused) is None
+
+
+def test_personal_keeps_logos_on_disk_guest_only_in_memory_and_a_small_icon_never_replaces_a_large(tmp_path):
+    from invisible_canvas.browser import site_icons
+    personal = site_icons.IconStore(tmp_path / "icons")
+    assert personal.keep("youtube.com", _png(128)) and personal.get("youtube.com")[1] == 128
+    assert not personal.keep("youtube.com", _png(16))                                  # a page's small favicon later
+    assert site_icons.IconStore(tmp_path / "icons").get("youtube.com")[1] == 128       # a restart: still there
+    assert (tmp_path / "icons" / "youtube.com.png").is_file()
+    assert personal.keep("127.0.0.1:8000", _png(32)) and (tmp_path / "icons" / "127.0.0.1_8000.png").is_file()
+    assert not personal.keep("x.org", b"not a png")
+    guest = site_icons.IconStore(None)
+    assert guest.keep("youtube.com", _png(64)) and guest.has("youtube.com")
+    assert sorted(p.name for p in tmp_path.rglob("*")) == ["127.0.0.1_8000.png", "icons", "youtube.com.png"]
+
+
+def test_each_site_is_asked_once_per_run_in_the_background_and_only_where_allowed():
+    import threading
+    from invisible_canvas.browser import site_icons
+    asked, ended = [], []
+    finished = threading.Event()
+
+    def opener(req, timeout):
+        asked.append(req.full_url)
+        if req.full_url.endswith("favicon.ico"):
+            return _Reply(req.full_url, _png(32))
+        return _Reply(req.full_url, b"<title>home</title>")
+
+    store = site_icons.IconStore(None)
+    f = site_icons.Fetcher(store, _decode, "UA", allow=lambda url: "example" in url, opener=opener)
+    done = lambda key, ok: (ended.append((key, ok)), finished.set())                   # noqa: E731
+    assert f.fetch("https://www.example.org/a", done)
+    assert not f.fetch("https://example.org/b", done)                                 # the same site: once
+    assert not f.fetch("https://www.youtube.com/", done)                              # not allowed: not asked
+    assert finished.wait(5) and ended == [("example.org", True)] and store.get("example.org")[1] == 32
+    assert not f.fetch("https://www.example.org/", done)                              # has its logo now
+    assert asked == ["https://www.example.org/", "https://www.example.org/favicon.ico"]
+    f.close()
+    assert not f.fetch("https://other.example/", done)
+
+
+def test_the_browser_wallpapers_are_soft_colours_plain_landscapes_then_pictures(tmp_path):
+    import cv2
+    import numpy as np
+    from invisible_canvas.canvas import wallpapers
+    ids = [w for w, _ in wallpapers.browser_choices(tmp_path)]
+    assert ids[:7] == ["mint", "sky", "peach", "lavender", "sand", "midnight", "plain"]
+    assert ids[7:] == [s.id for s in wallpapers.SCENES] and wallpapers.BROWSER_DEFAULT == "mint"
+    (tmp_path / "data" / "wallpapers").mkdir(parents=True)
+    cv2.imwrite(str(tmp_path / "data" / "wallpapers" / "Lake.png"), np.zeros((20, 30, 3), np.uint8))
+    assert wallpapers.browser_choices(tmp_path)[-1] == ("file:Lake.png", "Lake")
+    for soft in wallpapers.SOFT:
+        img = wallpapers.make(soft.id, (320, 200), tmp_path)
+        grey = float(wallpapers.luma(img).mean())
+        assert img.shape == (200, 320, 3) and (grey < 80 if soft.dark else grey > 200), soft.id
+    assert not set(wallpapers.SOFT_BY_ID) & set(wallpapers.BY_ID)                     # no id taken twice
+
+
+def test_the_start_page_wallpaper_is_kept_with_the_other_settings(tmp_path):
+    from invisible_canvas.settings import store as ic_store
+    assert ic_store.Settings().browser_wallpaper == "mint"
+    path = tmp_path / "settings.json"
+    ic_store.save(path, ic_store.Settings(browser_wallpaper="alpine"))
+    assert ic_store.load(path).browser_wallpaper == "alpine" and ic_store.load(path).wallpaper == "plain"
+    path.write_text(json.dumps({"browser_wallpaper": 5}), encoding="utf-8")
+    assert ic_store.load(path).browser_wallpaper == "mint"                            # a bad value: the default

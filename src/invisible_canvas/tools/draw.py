@@ -608,7 +608,7 @@ def run(config: Config, args, prepared: Prepared | None = None) -> int:
                     if controller.asking else
                     f"EDIT the line - type it, Enter saves, Esc cancels: {controller.line_edit['text']}_"
                     if controller.line_edit is not None else "",
-                    HELP, "keys: o open a file  w browser on the board  b split screen  z undo  y redo  s save  c c clear  "
+                    HELP, "keys: o open a file  w Astraa on the board  b split screen  z undo  y redo  s save  c c clear  "
                     f"l light {'on' if light is not None else 'off'} ([ ] margin {light_params.margin_px:g} px)  ESC quit"])
             moved = (watch.update(frame.timestamp, frame.image) if time.perf_counter() >= watch_from
                      and not showing else None)        # D99: paused while the browser is on the board

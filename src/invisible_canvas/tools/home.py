@@ -293,8 +293,8 @@ def run(config: Config, args) -> int:
                 if hand is not None and hand.landmarks is not None:
                     draw_skeleton(view, hand.landmarks)
                 ready = "   ".join(f"{name}: {state}" for name, state in status.states.items())   # D84: here only
-                todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning, 3: Browser, "
-                        "4: Settings; W: the browser on the board / back; B: split screen" if hand is not None
+                todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning, 3: Astraa, "
+                        "4: Settings; W: Astraa on the board / back; B: split screen" if hand is not None
                         else "SETUP CHECK FAILED: keep the projection clear, then c (details in the terminal)")
                 s.operator.show(view, lines=["HOME", ready, todo, "c: check the setup again   ESC: close"])
             clicked = None if showing else next((home.app_at(c) for c in clicks if home.app_at(c) is not None), None)
@@ -313,7 +313,7 @@ def run(config: Config, args) -> int:
                 print("home: " + said)
                 message, message_until = said, now + 8.0
             if key in BROWSER_KEYS or browser_chosen:    # D99, D100: the browser on the whole board, or back home
-                text = ("The browser is not available here." if board is None else
+                text = ("Astraa is not available here." if board is None else
                         board.show() if browser_chosen else board.toggle())
                 print("home: " + text)
                 if board is None or not board.on:

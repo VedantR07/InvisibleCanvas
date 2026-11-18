@@ -26,6 +26,7 @@ DWELL_CHOICES = (0.6, 0.8, 1.0, 1.5)                 # seconds to hold the curso
 class Settings:
     theme: str = "light"            # "light" | "dark" (D96: the interface; the boards stay white)
     wallpaper: str = "plain"        # the home screen's: a built-in id (`canvas/wallpapers.py`) or "file:<name>"
+    browser_wallpaper: str = "mint"     # D102: Astraa's start page: a soft colour, "plain", a landscape, "file:<name>"
     ai_provider: str = ""           # "" = as configured (AI_PROVIDER in .env) | auto | gemini | groq | ollama
     ai_documents: bool | None = None    # an opened document's pages to the cloud AI; None = as configured
     weather: bool | None = None     # the temperature on the home screen; None = `[home] weather`
@@ -38,7 +39,7 @@ class Settings:
     def valid(self, name: str, value) -> bool:
         if name == "theme":
             return value in THEMES
-        if name == "wallpaper":
+        if name in ("wallpaper", "browser_wallpaper"):
             return isinstance(value, str) and bool(value.strip())
         if name == "ai_provider":
             return value == "" or value in AI_MODES
