@@ -198,22 +198,92 @@ def build_heart(archive: Path, parts_file: Path, out: Path) -> dict:
             off += len(keep)
         if vs:
             raw[sid] = (np.vstack(vs), np.vstack(fs))
+    _save(out, raw, made_by="the heart's parts grouped into 15 structures; the great vessels kept only near the heart")
+    return {sid: int(len(f)) for sid, (_, f) in raw.items()}
+
+
+def _save(out: Path, raw: dict, made_by: str) -> None:
+    """Centred, scaled to a unit box, turned to face the patient, normals; the credit beside it."""
     allv = np.vstack([v for v, _ in raw.values()])
     centre = (allv.min(0) + allv.max(0)) / 2
     scale = 1.0 / float(np.max(allv.max(0) - allv.min(0)))
-    arrays, made = {}, {}
+    arrays = {}
     for sid, (v, f) in raw.items():
         v = ((v - centre) * scale) @ TO_VIEW.T
         arrays[f"{sid}_v"] = v.astype(np.float32)
         arrays[f"{sid}_n"] = normals(v, f).astype(np.float16)
         arrays[f"{sid}_f"] = f.astype(np.int32)
-        made[sid] = int(len(f))
     out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(out, **arrays)
     from .catalog import HEART_CREDIT
+    credit = HEART_CREDIT.replace("Heart model", "Human body models (the heart, the brain, the lungs, the digestive "
+                                                "and urinary systems, the eye, the skeleton)")
     (out.parent / "CREDITS.txt").write_text(
-        f"{HEART_CREDIT}.\nSource: {BASE}{ARCHIVE} (Release 4.0, PART-OF tree, 99 % polygon reduction).\n"
+        f"{credit}.\nSource: {BASE}{ARCHIVE} (Release 4.0, PART-OF tree, 99 % polygon reduction).\n"
         "Licence: https://creativecommons.org/licenses/by/4.0/ (the database's licence page, 2025-02-27).\n"
-        "Changes: the heart's parts grouped into 15 structures; the great vessels kept only near the heart; "
-        "centred, scaled and turned; normals added.\n", encoding="utf-8")
-    return made
+        f"Changes (latest: {out.name}): {made_by}; centred, scaled and turned; normals added.\n", encoding="utf-8")
+
+
+def _named(by_name, names) -> set:
+    """The element files of BodyParts3D names; "re:..." matches every name containing that pattern."""
+    import re
+    files = set()
+    for n in names:
+        if n.startswith("re:"):
+            pat = re.compile(n[3:])
+            for name, fs in by_name.items():
+                if pat.search(name):
+                    files |= fs
+        else:
+            files |= by_name.get(n, set())
+    return files
+
+
+def build_organ(archive: Path, parts_file: Path, out: Path, within: tuple, groups: tuple,
+                one_side: str | None = None) -> dict:
+    """D105: an organ (system) as Virtual Lab's parts: the element files of the `within` names, grouped by `groups`
+    ((part, names), the most specific first; names "*" = every element not grouped yet). Returns triangles per part;
+    an element in no group is left out (none is, with a "*" group last). `one_side`: a part found on one side of the
+    body only; every part is cut at the middle (left to right) and kept on that part's side (live 2026-11-19: the right
+    eye's sclera, choroid, cornea and ligament meshes each have 12-54 stray points on the far side of the face, long
+    stray triangles that made the model twice as wide)."""
+    by_name = _parts(parts_file)
+    pool = _named(by_name, within)
+    zf = zipfile.ZipFile(archive)
+    members = {Path(n).stem: n for n in zf.namelist() if n.lower().endswith(".obj")}
+    pool &= set(members)
+    if not pool:
+        raise ValueError(f"no meshes for {', '.join(within)} in this archive")
+    used: set = set()
+    raw: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for sid, names in groups:
+        files = (pool - used) if names == ("*",) else (_named(by_name, names) & pool) - used
+        used |= files
+        vs, fs, off = [], [], 0
+        for fj in sorted(files):
+            v, f = _load(zf, members[fj])
+            if not len(f):
+                continue
+            keep, inv = np.unique(f, return_inverse=True)
+            vs.append(v[keep])
+            fs.append(inv.reshape(-1, 3) + off)
+            off += len(keep)
+        if vs and sid in raw:                               # the same part named twice: one part
+            v0, f0 = raw[sid]
+            vs, fs = [v0] + vs, [f0] + [f + len(v0) for f in fs]
+        if vs:
+            raw[sid] = (np.vstack(vs), np.vstack(fs))
+    if one_side is not None and one_side in raw:
+        allv = np.vstack([v for v, _ in raw.values()])
+        middle = float(allv[:, 0].min() + allv[:, 0].max()) / 2
+        above = float(raw[one_side][0][:, 0].mean()) > middle
+        for sid in list(raw):
+            v, f = clip_plane(*raw[sid], 0, middle, above)
+            keep, inv = np.unique(f, return_inverse=True)
+            if len(f):
+                raw[sid] = (v[keep], inv.reshape(-1, 3).astype(np.int32))
+            else:
+                del raw[sid]
+    _save(out, raw, made_by=f"{len(raw)} parts grouped from {len(used)} BodyParts3D meshes"
+                            + (" (one side only)" if one_side else ""))
+    return {sid: int(len(f)) for sid, (_, f) in raw.items()}

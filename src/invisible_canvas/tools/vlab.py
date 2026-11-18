@@ -1,7 +1,8 @@
 """`virtual-lab` (brain.md D104): Virtual Lab, a separate application. Opened from the home screen (the fifth app,
 key 5: `run_in_home`, the home screen's session, hand cursor, light and windows, as Settings is) or alone
 (`run`: its own session and setup check, then the same loop). `--build-heart` makes the Human Heart from BodyParts3D
-(`vlab.build`; `--zip` / `--parts` for files already downloaded).
+(`vlab.build`; `--zip` / `--parts` for files already downloaded); `--build-models` (D105) also the brain, lungs,
+digestive and urinary systems, eye and skeleton from the same archive, and fetches the molecules from PubChem.
 
 Keys on the laptop: Esc (from a model: its subjects; from its home: back to the home screen), the arrows turn the
 model, + / - zoom, r resets the view, i sees inside. A click on the projector's window presses as the hand does."""
@@ -21,7 +22,8 @@ HELP = ("hold on a button or a part's name | two fingers (V): turn the model | o
 
 
 def add_parser(subparsers) -> None:
-    p = subparsers.add_parser("virtual-lab", help="Virtual Lab: explore 3D models (the Human Heart) by hand")
+    p = subparsers.add_parser("virtual-lab", help="Virtual Lab: explore animated 3D models by hand (Biology, Physics "
+                                                  "and Earth, Chemistry, Maths and engineering)")
     p.add_argument("--build-heart", action="store_true", help="make the Human Heart from BodyParts3D (CC BY 4.0)")
     p.add_argument("--build-models", action="store_true",
                    help="make every downloaded model (D105: the heart and the organs, the molecules)")
@@ -36,25 +38,38 @@ def add_parser(subparsers) -> None:
 
 
 def build(config, args) -> int:
-    """--build-heart: the heart (again); --build-models: every downloaded model not made yet (the heart, the
-    molecules)."""
+    """--build-heart: the heart (again); --build-models: every downloaded model (the heart if not made yet; the
+    brain, lungs, digestive and urinary systems, eye and skeleton from the same BodyParts3D archive; the molecules)."""
     from ..vlab import build as heart
     from ..vlab.catalog import HEART
-    from ..vlab.subjects import chemistry
+    from ..vlab.subjects import biology, chemistry
     out = HEART.path(config.root)
     source = out.parent / "source"
     code = 0
+    files: list = []
+
+    def sources():                                      # downloaded once, when first needed
+        if not files:
+            files.extend([Path(args.zip or heart.fetch(heart.ARCHIVE, source)),
+                          Path(args.parts or heart.fetch(heart.PARTS, source))])
+        return files
+
     if args.build_heart or not out.is_file():
         try:
-            archive = args.zip or heart.fetch(heart.ARCHIVE, source)
-            parts = args.parts or heart.fetch(heart.PARTS, source)
-            made = heart.build_heart(Path(archive), Path(parts), out)
+            made = heart.build_heart(*sources(), out)
             print(f"virtual-lab: {out} ({sum(made.values())} triangles in {len(made)} parts); credit in "
                   f"{out.parent / 'CREDITS.txt'}")
         except (OSError, ValueError) as e:
             print(f"virtual-lab: the heart could not be made: {e}")
             code = 1
     if getattr(args, "build_models", False):
+        for model_id, (within, groups, *options) in biology.BUILD.items():
+            try:
+                made = heart.build_organ(*sources(), out.parent / f"{model_id}.npz", within, groups, **(options or [{}])[0])
+                print(f"virtual-lab: {model_id} ({sum(made.values())} triangles in {len(made)} parts)")
+            except (OSError, ValueError, KeyError) as e:
+                print(f"virtual-lab: the {model_id} could not be made: {e}")
+                code = 1
         try:
             made = chemistry.fetch_molecules(out.parent / "molecules")
             print(f"virtual-lab: {len(made)} molecules from PubChem (public domain): {', '.join(made)}")

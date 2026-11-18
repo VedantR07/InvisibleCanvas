@@ -40,6 +40,7 @@ TOOLS_Y = VIEW.bottom + 10
 PANEL = Rect(896, TOP + 12, 368, 632)
 CARD_H = 220                                         # the selected part's card in the panel
 ROW_H, ROW_GAP = 36, 6                               # the parts' names: 8 rows of 2 inside the panel
+MAX_PARTS = 18                                       # ... or 9 rows, each 4 px shorter (D105: the beating heart's 17)
 TABS_Y = 178
 GRID = (48, 244, 384, 212, 16, 14)                   # x0, y0, card w, card h, gap x, gap y: three by two
 PER_PAGE = 6
@@ -193,9 +194,13 @@ class VirtualLab:
             return out
         x0, y0 = PANEL.x + 12, PANEL.y + CARD_H + 44
         w = (PANEL.w - 24 - 8) // 2
-        for k, s in enumerate(self.model.structures[:16]):
+        have = getattr(self.renderer, "parts", None)            # D105: only the parts the loaded model has
+        listed = [s for s in self.model.structures if have is None or s.id in have][:MAX_PARTS]
+        rows = max(1, (len(listed) + 1) // 2)                   # more than 8 rows: a little shorter, all inside
+        pitch = min(ROW_H + ROW_GAP, (PANEL.bottom - 10 - y0 + ROW_GAP) // rows)
+        for k, s in enumerate(listed):
             col, row = k % 2, k // 2
-            out.append(Target(f"part:{s.id}", Rect(x0 + col * (w + 8), y0 + row * (ROW_H + ROW_GAP), w, ROW_H),
+            out.append(Target(f"part:{s.id}", Rect(x0 + col * (w + 8), y0 + row * pitch, w, pitch - ROW_GAP),
                               s.name))
         return out
 
@@ -243,9 +248,11 @@ class VirtualLab:
         return True
 
     def see_through(self) -> frozenset:
-        if not self.inside or self.model is None:
+        if self.model is None:
             return frozenset()
-        return frozenset(p for p in self.model.see_inside if p != self.selected)
+        parts = set(self.model.see_inside) if self.inside else set()
+        parts |= set(getattr(self.scene, "glass", ()) or ())     # D105: what the animation shows inside now
+        return frozenset(p for p in parts if p != self.selected)
 
     def _apply_scene(self) -> None:
         if self.model is None or self.renderer is None:

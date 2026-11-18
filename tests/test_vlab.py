@@ -28,10 +28,11 @@ def test_the_heart_has_fifteen_named_structures_each_with_a_fact_and_a_credit(tm
     assert all(len(s.fact) > 60 and s.fact.endswith(".") for s in h.structures)
     assert "BodyParts3D" in h.credit and "CC Attribution 4.0" in h.credit
     assert {sid for sid, _ in build.GROUPS} == set(ids)                       # every structure is built
-    assert h not in catalog.available(tmp_path)                               # not installed: not offered
+    assert "heart" not in {m.id for m in catalog.available(tmp_path)}         # not installed: not offered
     h.path(tmp_path).parent.mkdir(parents=True)
     h.path(tmp_path).write_bytes(b"x")
-    assert h in catalog.available(tmp_path)
+    offered = [m for m in catalog.available(tmp_path) if m.id == "heart"]
+    assert len(offered) == 1 and offered[0].animation is not None              # D105: the beating heart, once
 
 
 # -- the build -------------------------------------------------------------------------------------------------------
@@ -72,7 +73,8 @@ def test_the_heart_is_built_from_the_archive_grouped_cut_and_credited(tmp_path):
     data = np.load(tmp_path / "out" / "heart.npz")
     allv = np.vstack([data[k] for k in data.files if k.endswith("_v")])
     assert np.abs(allv).max() <= 0.5 + 1e-5                                    # in a unit box, centred
-    assert (tmp_path / "out" / "CREDITS.txt").read_text(encoding="utf-8").startswith("Heart model: BodyParts3D")
+    credits = (tmp_path / "out" / "CREDITS.txt").read_text(encoding="utf-8")
+    assert credits.startswith("Human body models (the heart,") and "BodyParts3D" in credits and "CC" in credits
 
 
 def test_a_download_that_stops_is_resumed_from_where_it_stopped(tmp_path):
