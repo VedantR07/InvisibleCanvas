@@ -552,7 +552,7 @@ def _plane_scene(t: float) -> Scene:
         caption = (f"Sliding down a 30° slope: weight {WEIGHT:.1f} N, normal force {N_FORCE:.1f} N, friction "
                    f"{FRICTION:.1f} N (μ = {MU}); net force {NET:.1f} N down the slope, so a = {ACCEL:.2f} m/s².")
     elif t < 0.8:
-        caption = "A 2 kg block on a 30° slope, about to be let go."
+        caption = f"A 2 kg block on a 30° slope, about to be let go (the slide is shown {SLOW_SLIDE:.0f} times slower)."
     else:
         caption = (f"Without friction it would speed up faster, a = g sin θ = {G * math.sin(THETA):.1f} m/s². "
                    f"A steeper slope: a larger push down the slope, a smaller normal force.")

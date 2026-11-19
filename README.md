@@ -170,7 +170,7 @@ data. The laptop's Chrome is never started, controlled or read.
   (its data is written first; if Qt's own shutdown hangs, as it sometimes does after Google's pages, the program is
   ended after 6 s).
 
-## Virtual Lab (D104, D105)
+## Virtual Lab (D104-D106)
 
 A separate application: **Explore 3D models, perform virtual experiments, and learn with AI.** The fifth app on the
 home screen (a flask; key **5** on the laptop), or alone: `python -m invisible_canvas virtual-lab`. Its own screens
@@ -184,7 +184,7 @@ tracking and light on the hand: nothing of Invisible Canvas or AI Learning is ch
   molecules from PubChem (public domain). The models made in code need nothing. A model not built yet shows a grey
   card saying so. (`--build-heart` makes the heart alone, again.)
 - **Its home**: four subjects as tabs (Tab on the laptop: the next one), their models six to a page (the arrows at the
-  right turn the page). 31 models, every one animated:
+  right turn the page). 45 models, every one animated (D106 added the experiments marked *new*):
   - **Biology** (BodyParts3D, real adult anatomy from scans): the **Human Heart** beating (the atria, then the
     ventricles; oxygen-poor blood, blue, through the right side, oxygen-rich, red, through the left; it opens with the
     chambers see-through); the **Human Brain** (its lobes drawn apart and back); **Lungs and Breathing** (the airways
@@ -192,13 +192,24 @@ tracking and light on the hand: nothing of Invisible Canvas or AI Learning is ch
     lung surface, so the outline is drawn round the airways and vessels and is labelled as an outline); the
     **Digestive System** (a mouthful of food from the oesophagus to the rectum; the organ it is in turns see-through);
     the **Urinary System** (urine down the ureters, the bladder filling); the **Human Eye** (light bent by the cornea
-    and the lens onto the back of the eye); the **Human Skeleton** (turning).
+    and the lens onto the back of the eye); the **Human Skeleton** (turning); *new*: **Cell Division (Mitosis)**, from
+    interphase to two daughter cells.
   - **Physics and Earth**: the Solar System, Earth's Seasons, Earth's Layers, the Atom (carbon), a Simple Pendulum,
-    a DC Electric Motor, an AC Generator.
+    a DC Electric Motor, an AC Generator; *new*, each moved by its equations with its numbers in the caption:
+    **Projectile Motion** (20 m/s at 30°, 45° and 60°: the paths kept to compare, the velocity's parts as arrows),
+    **Free Fall: Air and Vacuum** (a ball and a feather; flash photos every 0.05 s), **Circular Motion** (the
+    string then cut: the ball goes straight on), **Spring Oscillation (SHM)** (the mass draws its own graph),
+    **Newton's Cradle** (one ball, then two), **Inclined Plane: Forces** (weight, normal force, friction, net force),
+    **Transverse and Longitudinal Waves**, **Light through a Prism** (Snell's law at each face; the colours' spread
+    drawn 5 times wider than real glass, said on the screen), **Simple Electric Circuit** (the switch, the electrons,
+    the current).
   - **Chemistry**: water, carbon dioxide, methane, ammonia, ethanol, benzene and glucose (their real 3D shapes from
-    PubChem, their outer atoms vibrating along their bonds), a salt crystal, diamond, graphite, the DNA double helix.
+    PubChem, their outer atoms vibrating along their bonds), a salt crystal, diamond, graphite, the DNA double helix;
+    *new*: **States of Matter** (the particles of a solid, a liquid and a gas), **Methane Burning** (bonds break,
+    the atoms rearrange, new bonds form, energy comes out; every atom kept).
   - **Maths and engineering**: a cube, a square pyramid, a cylinder and a cone opening into their nets, a four-stroke
-    engine, a gear train.
+    engine, a gear train; *new*: **Sine Wave from a Circle**, **Conic Sections** (a plane tilting through a double
+    cone: circle, ellipse, parabola, hyperbola).
 - **A model**: a caption above it says what is happening now; **Pause / Play** and **Speed** (0.5x, 1x, 2x; space on
   the laptop pauses). The parts are listed at the right (up to 18).
 - **The Human Heart** (D104): 15 parts: the four chambers, the four valves, the aorta, the pulmonary trunk, the two
