@@ -3,7 +3,11 @@ sixth app, key 6: `run_in_home`, the home screen's session, hand cursor, light a
 alone (`run`: its own session and setup check, then the same loop).
 
 Keys on the laptop: Esc HOME, Tab SWITCH (document <-> dictation board), s / p / e SELECT, PEN, ERASER, v VOICE,
-u UPLOAD, 1-4 the AI tools. A click on the projector's window presses as the hand does."""
+u UPLOAD, 1-4 the AI tools, z / y undo / redo. A click on the projector's window presses as the hand does.
+
+Phase 4: the pointing finger writes with PEN and rubs out with ERASER through the interaction engine (D46, as Invisible
+Canvas and AI Learning: `InteractionEngine` on the hand the home screen's `HandCursor` already reads); dictation is
+voice writing's own listener (`make_voice`), opened only while dictating and closed when Document Studio closes."""
 
 from __future__ import annotations
 
@@ -14,8 +18,9 @@ import cv2
 from ..studio.app import MODES, DocumentStudio
 from .tracking_session import draw_skeleton
 
-HELP = ("hold on a button | V: scroll | o: open a file | PgUp / PgDn, arrows, + / -, f: the pages | d: documents | "
-        "Tab: switch workspace | s / p / e: tools | v: voice | 1-4: AI tools | ESC: back")
+HELP = ("hold on a button | V: scroll | point: write (Pen / Eraser) | o: open a file | PgUp / PgDn, arrows, + / -, f: "
+        "the pages | d: documents | Tab: switch workspace | s / p / e: tools | v: voice | z / y: undo / redo | 1-4: AI "
+        "tools | ESC: back")
 
 
 def add_parser(subparsers) -> None:
@@ -33,6 +38,20 @@ def make_ai(config):
     from ..ai.provider import shared_provider
     from ..studio.ai import StudioAI
     return StudioAI(shared_provider(config.ai, config.root))
+
+
+def make_voice(config):
+    """Phase 4: dictation through voice writing's own recognizer (D75: `[voice]`: the microphone, faster-whisper, the
+    pauses), with no AI fix (the prompt: the AI only when the user asks); None when voice is switched off."""
+    v = getattr(config, "voice", None)
+    if v is None or not getattr(v, "enabled", True):
+        return None
+    from ..studio.dictation import Dictation
+    from ..voice.listener import VoiceListener, WhisperTranscriber
+    transcriber = WhisperTranscriber(v.model, v.threads, root=config.root, vocabulary=getattr(v, "vocabulary", ()))
+    listener = VoiceListener(transcriber, gate_dbfs=v.gate_dbfs, pause_ms=v.pause_ms,
+                             max_utterance_s=v.max_utterance_s)
+    return Dictation(listener, v.device)
 
 
 def copy_to_clipboard(text: str) -> None:
@@ -68,8 +87,17 @@ def laptop_chooser():
 
 
 def run_in_home(s, hand, clicks: list, studio: DocumentStudio, seconds: float = 0) -> str:
-    """Until HOME (or Esc): "home"."""
+    """Until HOME (or Esc): "home". The microphone (if dictation opened it) is closed whichever way it ends."""
+    try:
+        return _loop(s, hand, clicks, studio, seconds)
+    finally:
+        studio.close()
+
+
+def _loop(s, hand, clicks: list, studio: DocumentStudio, seconds: float) -> str:
+    from ..interaction.engine import InteractionEngine
     from ..learning.controller import two_fingers
+    engine = InteractionEngine()                         # phase 4: the pointing finger writes (D46)
     if studio.chooser is None:
         studio.chooser = laptop_chooser
     if studio.clipboard is None:
@@ -86,11 +114,13 @@ def run_in_home(s, hand, clicks: list, studio: DocumentStudio, seconds: float = 
             studio.ignore_hand_at(cursor, now)
             first = False
         two = hand is not None and two_fingers(hand.shape)
+        studio.handle(engine.update(now, getattr(hand, "input", None)).events)
         if studio.update(now, cursor, two) == "home":
             return "home"
         if studio.want_file:                             # OPEN FILE: the wall says to look at the laptop, then the
             s.projector.show(studio.frame(cursor, light))   # dialog (it waits for the user's choice)
             cv2.waitKey(1)
+            studio.handle(engine.release(time.perf_counter()))   # a pen lift: nothing joined across the dialog
             studio.choose_file()
             studio.ignore_hand_at(cursor, time.perf_counter())
             continue
@@ -115,7 +145,9 @@ def run_in_home(s, hand, clicks: list, studio: DocumentStudio, seconds: float = 
             if hand is not None and hand.landmarks is not None:
                 draw_skeleton(view, hand.landmarks)
             doc = studio.document.name if studio.document is not None else "no document"
-            s.operator.show(view, lines=["DOCUMENT STUDIO", f"{MODES[studio.mode]} ({doc}), tool: {studio.tool}", HELP])
+            voice = "" if studio.voice is None else " | voice: " + studio.voice.display(now)[1]
+            s.operator.show(view, lines=["DOCUMENT STUDIO", f"{MODES[studio.mode]} ({doc}), tool: {studio.tool}{voice}",
+                                         HELP])
 
 
 def run(config, args) -> int:
@@ -137,5 +169,6 @@ def run(config, args) -> int:
         if prepared is None:
             print(f"document-studio: {message} (the mouse and the keys still work)")
         hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, not args.no_light)
-        run_in_home(s, hand, clicks, DocumentStudio(s.canvas_size, config.root, ai=make_ai(config)), args.seconds)
+        run_in_home(s, hand, clicks, DocumentStudio(s.canvas_size, config.root, ai=make_ai(config),
+                                                    voice=make_voice(config)), args.seconds)
     return 0

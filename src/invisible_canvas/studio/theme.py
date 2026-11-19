@@ -28,9 +28,15 @@ SHADOW = 0.20                        # how dark a page's / the toolbar's soft sh
 PAPER = rgb(253, 251, 244)           # the exercise book: cream paper ...
 RULE = rgb(190, 210, 236)            # ... blue ruled lines ...
 MARGIN = rgb(228, 140, 140)          # ... a red margin line
+BALLPOINT = rgb(28, 64, 168)         # phase 4: the hand's writing on the board: a blue ballpoint
+RED_PEN = rgb(206, 38, 38)           # phase 4: notes on a document's pages: a teacher's red pen
+GOOD_DOT, WAIT_DOT, BAD_DOT = rgb(30, 150, 80), rgb(220, 150, 20), rgb(200, 52, 52)   # dictation's state
 
 UI, SEMI, BOLD, ITALIC = "segoeui.ttf", "seguisb.ttf", "segoeuib.ttf", "segoeuii.ttf"
 SERIF, ICON = "georgia.ttf", "SegoeIcons.ttf"   # Georgia for the page's own headings
 GLYPH = {"analyse": "", "summarise": "", "deep": "", "practice": "", "select": "",
          "pen": "", "eraser": "", "switch": "", "voice": "", "upload": "",
          "home": "", "document": "", "board": ""}
+# phase 4: dictation and the board (Segoe Fluent Icons)
+GLYPH.update({"pause": "", "play": "", "stop": "", "undo": "", "redo": "",
+              "delete": "", "up": "", "down": "", "check": "", "error": ""})

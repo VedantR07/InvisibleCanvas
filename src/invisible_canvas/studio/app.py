@@ -20,7 +20,18 @@ Laid out like a document app (the user: "make it look good, non-AI-generated, vi
   the page bar above them: previous / next page, the page number, zoom out / in, fit width, Documents (the files
   opened this session: switch between them, each keeps its page and zoom). Keys: PgUp / PgDn, the arrows, Home /
   End, + / - zoom, f fit width, o OPEN FILE, d Documents. The sidebar's foot says whether the text can be selected
-  (the file's own, or read by OCR)."""
+  (the file's own, or read by OCR).
+- Phase 4, the dictation board: VOICE opens the board (the document is kept) and listens (`dictation.Dictation`: voice
+  writing's own offline recognizer); what is said is written on the notebook's lines as it is recognised (`board.Board`),
+  voice writing's commands edit it ("new line", "delete last word", "I mean ...", "scratch that", "undo"...). The bar
+  over the notebook: the state (Listening, Processing, Transcription complete, Paused, Microphone unavailable,
+  Recognition error), Start / Stop, Pause / Resume, Undo, Redo, Clear (pressed twice). PEN and ERASER write on the
+  board, and on a document's pages as notes kept apart from the file (each page's own strokes, in its units, so they
+  stay on the same words at any zoom; Undo on the page bar); the eraser takes only such ink, never the document.
+  The hand writes with the pointing finger as in Invisible Canvas (D46, the interaction engine's strokes: `handle`).
+  SELECT on the board selects dictated words as on a page; the AI tools read them, or the whole board (with a picture
+  of it when there is handwriting). SWITCH keeps both workspaces as they were (dictation stops when the board is left).
+  Keys: z / y undo / redo, v VOICE."""
 
 from __future__ import annotations
 
@@ -36,7 +47,10 @@ import numpy as np
 
 from ..canvas import app_icons, toolbar
 from ..canvas import text as typeset
+from ..canvas.model import Canvas, Stroke
+from ..canvas.render import draw_stroke
 from ..learning.layout import Rect
+from . import board as B
 from . import documents as docs
 from . import theme as T
 from .viewer import ZOOMS, DocView
@@ -62,12 +76,17 @@ ITEM_H, ITEM_GAP = 66, 6
 NOTICE_S = 4.5
 CURSOR_RADIUS = 38
 MODES = {"document": "Document", "board": "Dictation board"}
-LATER = {   # what a later phase brings, said when it is asked for now
-    "voice": "Voice dictation comes in phase 4.",
-    "pen": "Writing with the pen comes in phase 4.",
-    "eraser": "The eraser comes in phase 4.",
-}
 SELECT_TIP = "Hold one finger still on a word to select its sentence; hold again to take the whole paragraph."
+TOOL_TIP = {
+    "pen": {"document": "Point one finger to write notes on the page; they are kept apart from the file.",
+            "board": "Point one finger to write on the board."},
+    "eraser": {"document": "Point one finger over your notes to rub them out; the document itself is never touched.",
+               "board": "Point one finger over your writing to rub it out; the dictated text stays."},
+}
+DOC_PEN_PX = 3.0                       # a note's line on a document page (at the zoom it was written at)
+ERASER_PX = 26.0
+CLEAR_CONFIRM_S = 5.0                  # Clear on the board: pressed again within this long
+VOICE_CONFIRM_S = 6.0                  # "clear current line", said again within this long (as voice writing, D75)
 SELECT_HOLD_S, SELECT_RADIUS, REARM_PX = 0.8, 16.0, 40.0     # as Virtual Lab's (D104)
 HIGHLIGHT = (90, 225, 255)                                     # BGR: a highlighter's yellow
 HIGHLIGHT_ALPHA = 0.8
@@ -115,10 +134,14 @@ CTX_W, CTX_H = 112, 42
 SHEET_H = 500                                            # the empty document: an A4 sheet on the desk
 SHEET = Rect(PAGE_AREA.x + (PAGE_AREA.w - int(SHEET_H / 1.414)) // 2, PAGE_AREA.y + 8, int(SHEET_H / 1.414), SHEET_H)
 OPEN_BUTTON = Rect(SHEET.x + (SHEET.w - 170) // 2, SHEET.y + 318, 170, 48)
-NOTEBOOK = Rect(PAGE_AREA.x, PAGE_AREA.y, PAGE_AREA.w, PAGE_AREA.h)
 # phase 2: the page bar over the desk, the pages under it (above the toolbar), the cards, the Documents list
 PAGE_BAR_Y, PAGE_BAR_H, ICON_W = TOP + 10, 46, 58
 VIEWPORT = Rect(CENTRE.x, TOP + 64, CENTRE.w, BAR_Y - 6 - 8 - (TOP + 64))
+# phase 4: the dictation board: its bar where the page bar is, the notebook page under it; the text and the hand's
+# writing in TEXT_AREA (right of the red margin, under the heading), lines LINE_H apart on the ruled lines
+NOTEBOOK = Rect(CENTRE.x + 24, VIEWPORT.y, CENTRE.w - 48, VIEWPORT.h)
+TEXT_AREA = Rect(NOTEBOOK.x + 60, NOTEBOOK.y + 54, NOTEBOOK.w - 66, NOTEBOOK.h - 60)
+MARGIN_X = NOTEBOOK.x + 48
 CARD = Rect(CENTRE.x + 110, TOP + 150, CENTRE.w - 220, 236)
 RETRY = Rect(CARD.x + (CARD.w - 220) // 2, CARD.bottom - 66, 220, 46)
 DOC_ROW_H, DOC_ROWS = 50, 6
@@ -130,14 +153,11 @@ MOVES = {0x220000: ("scroll", 1), 0x210000: ("scroll", -1), 0x280000: ("scroll",
 EXTRA_GLYPH = {"prev": "", "next": "", "zoom_out": "", "zoom_in": "", "fit": "",
                "docs": "", "error": "", "check": ""}
 BAR_GLYPH = {"page:prev": EXTRA_GLYPH["prev"], "page:next": EXTRA_GLYPH["next"], "zoom:out": EXTRA_GLYPH["zoom_out"],
-             "zoom:in": EXTRA_GLYPH["zoom_in"], "zoom:fit": EXTRA_GLYPH["fit"], "docs": EXTRA_GLYPH["docs"]}
+             "zoom:in": EXTRA_GLYPH["zoom_in"], "zoom:fit": EXTRA_GLYPH["fit"], "docs": EXTRA_GLYPH["docs"],
+             "notes:undo": T.GLYPH["undo"]}
 
 
-def page_bar() -> list[tuple[str, Rect, str]]:
-    """(name, rect, label) of the page bar's parts: a label ("label") is not pressed."""
-    parts = [("page:prev", ICON_W, ""), ("label", 150, ""), ("page:next", ICON_W, ""), ("gap", 12, ""),
-             ("zoom:out", ICON_W, ""), ("zoom:in", ICON_W, ""), ("zoom:fit", 108, "Fit width"), ("gap", 12, ""),
-             ("docs", 132, "Documents")]
+def _bar_parts(parts) -> list[tuple[str, Rect, str]]:
     width = sum(w for _, w, _ in parts) + 12
     x = CENTRE.x + (CENTRE.w - width) // 2 + 6
     out = []
@@ -147,9 +167,28 @@ def page_bar() -> list[tuple[str, Rect, str]]:
     return out
 
 
-def page_bar_rect() -> Rect:
-    parts = page_bar()
+def page_bar() -> list[tuple[str, Rect, str]]:
+    """(name, rect, label) of the page bar's parts: a label ("label") is not pressed. Phase 4: Undo for the notes
+    written on the document."""
+    return _bar_parts([("page:prev", ICON_W, ""), ("label", 130, ""), ("page:next", ICON_W, ""), ("gap", 12, ""),
+                       ("zoom:out", ICON_W, ""), ("zoom:in", ICON_W, ""), ("zoom:fit", 108, "Fit width"),
+                       ("gap", 12, ""), ("docs", 124, "Documents"), ("gap", 12, ""), ("notes:undo", ICON_W, "")])
+
+
+def board_bar() -> list[tuple[str, Rect, str]]:
+    """Phase 4: the dictation board's bar: the state ("state", not pressed), Start / Stop, Pause / Resume, Undo, Redo,
+    Clear."""
+    return _bar_parts([("state", 240, ""), ("dict:toggle", 100, ""), ("dict:pause", 116, ""), ("gap", 12, ""),
+                       ("board:undo", ICON_W, ""), ("board:redo", ICON_W, ""), ("gap", 12, ""),
+                       ("board:clear", 96, "Clear")])
+
+
+def bar_box(parts) -> Rect:
     return Rect(parts[0][1].x - 6, PAGE_BAR_Y - 4, parts[-1][1].right - parts[0][1].x + 12, PAGE_BAR_H + 8)
+
+
+def page_bar_rect() -> Rect:
+    return bar_box(page_bar())
 
 
 def rgb_red():
@@ -177,8 +216,23 @@ def soft_shadow(img: np.ndarray, box, radius: int = 8, drop: int = 6, blur: floa
     img[:] = (img.astype(np.float32) * (1.0 - strength * mask[..., None])).astype(np.uint8)
 
 
+class _PageMap:
+    """`draw_stroke`'s view for a note on a document page: page units -> viewport px at the current zoom."""
+
+    def __init__(self, view: DocView, page: int):
+        pw, ph = view.document.size(page)
+        self.sx, self.sy = view.page_width / pw, view.heights()[page] / ph
+        self.left, self.top = view.page_left(), view.tops()[page] - view.scroll
+        self.scale = self.sx
+
+    def to_wall(self, a):
+        return a * np.array([self.sx, self.sy]) + np.array([self.left, self.top])
+
+
 class DocumentStudio:
-    def __init__(self, size, root, chooser=None, opener=docs.open_document, ai=None, clipboard=None):
+    def __init__(self, size, root, chooser=None, opener=docs.open_document, ai=None, clipboard=None, voice=None):
+        self.mode = "document"
+        self._whole = {"document": False, "board": False}   # the AI tools on the whole document / board
         self.size = (int(size[0]), int(size[1]))
         self.root = root
         self.data_dir = Path(root) / "data" / "studio"
@@ -192,14 +246,12 @@ class DocumentStudio:
         self.views: dict[int, DocView] = {}             # each document's page, scroll and zoom
         self.docs_open = False                          # the Documents list shown
         self._v = None                                  # the V on the pages: where it was
-        self.mode = "document"
         self.tool = "select"
         self.selection = None                           # phase 3: a selection.Selection
         self.results: list = []                         # phase 3: the AI's answers this session (results.Result)
         self.ai = ai                                    # phase 3: a studio.ai.StudioAI (the runner's; tests: a stand-in)
         self.clipboard = clipboard                      # (text) -> None: Copy (the runner's: the laptop's clipboard)
         self.cloud = False                              # the Cloud AI switch (the user's choice: off, local AI first)
-        self.whole = False                              # the AI tools on the whole document
         self.shown_result = -1                          # which result the panel shows
         self.result_scroll = 0.0
         self._result_cache: tuple | None = None
@@ -208,10 +260,24 @@ class DocumentStudio:
         self._hold = {"anchor": None, "since": 0.0, "fired": None}
         self.select_progress = 0.0
         self._rv = None                                 # the V on the results: where it was
-        # each workspace's own state, never cleared by SWITCH (phase 2: the document's page and scroll; phase 4: the
-        # board's text and ink)
-        self.workspaces = {"document": {"document": None, "page": 0, "scroll": 0.0},
-                           "board": {"text": "", "strokes": []}}
+        # phase 4: the dictation board, dictation, the hand's writing (the board's, and notes on documents)
+        self.board = B.Board((TEXT_AREA.x, TEXT_AREA.y, TEXT_AREA.right, TEXT_AREA.bottom))
+        self.board_sel = None                           # a selection of dictated words (studio.selection)
+        self.voice = voice                              # a dictation.Dictation (the runner's), or None: no voice
+        self.voice_log: list[dict] = []                 # every utterance and what it did
+        self._seen: set[int] = set()                    # utterance numbers already used
+        self._voice_confirm = None                      # "clear current line" said once: until when it counts
+        self._clear_until = 0.0                         # Clear pressed once: until when pressing again clears
+        self.notes: dict[int, dict[int, Canvas]] = {}   # id(document) -> page -> its notes (page units)
+        self.notes_undo: dict[int, list] = {}           # id(document) -> [(page, the strokes before)]
+        self.notes_redo: dict[int, list] = {}
+        self.inking = None                              # the pen or eraser under way: {"where", "page", ...}
+        self.blocked = False                            # the stroke reached a button / left its place: until a lift
+        self._bv = None                                 # the V on the board: where it was
+        self._board_cache: tuple | None = None
+        # each workspace's own state, never cleared by SWITCH (phase 2: the document's page and scroll, kept in its
+        # DocView; phase 4: the board's text and ink, its scroll, its selection)
+        self.workspaces = {"document": {"document": None, "page": 0, "scroll": 0.0}, "board": {"board": self.board}}
         self.notice, self.notice_until = "", 0.0
         self.held, self.held_since, self.done = None, None, None
         self.progress = 0.0
@@ -226,13 +292,14 @@ class DocumentStudio:
         out = [Target("home", HOME, "Home", T.GLYPH["home"]), Target("upload", UPLOAD, "Open file", T.GLYPH["upload"])]
         out += [Target(f"ai:{cid}", r, next(t for c, t, _ in AI_TOOLS if c == cid), T.GLYPH[cid])
                 for cid, r in ai_rects()]
-        out += [Target("use_selection", USE_SELECTION, "Use selection"), Target("whole", WHOLE_DOC, "Whole document"),
+        out += [Target("use_selection", USE_SELECTION, "Use selection"),
+                Target("whole", WHOLE_DOC, "Whole board" if self.mode == "board" else "Whole document"),
                 Target("cloud", CLOUD, "Cloud AI")]
         labels = dict(TOOLS) | {"switch": "Switch", "voice": "Voice"}
         out += [Target(name, r, labels[name], T.GLYPH[name]) for name, r in toolbar_rects()]
         out = self.result_targets() + out
         if self.mode != "document":
-            return out
+            return self.ctx_targets() + self.board_targets() + out
         out = self.ctx_targets() + out
         if self.document is not None and self.loading is None and not self.error:
             if self.docs_open:
@@ -246,6 +313,32 @@ class DocumentStudio:
         elif self.loading is None:
             out.append(Target("upload", OPEN_BUTTON, "Open file", T.GLYPH["upload"]))   # on the empty page too
         return out
+
+    def board_targets(self) -> list[Target]:
+        """Phase 4: the board's bar, and the scroll column's arrows while the text is longer than the page."""
+        out = [Target(name, r, label) for name, r, label in board_bar() if name not in ("state", "gap")]
+        if self.board.column_shown():
+            for name, (x0, y0, x1, y1) in (("board:up", self.board.layout.up), ("board:down", self.board.layout.down)):
+                out.append(Target(name, Rect(x0, y0, x1 - x0, y1 - y0)))
+        return out
+
+    @property
+    def whole(self) -> bool:
+        """The AI tools on the whole document (document mode) or the whole board (the board): each its own."""
+        return self._whole[self.mode]
+
+    @whole.setter
+    def whole(self, value: bool) -> None:
+        self._whole[self.mode] = bool(value)
+
+    @property
+    def current_selection(self):
+        """The selection of the workspace shown: the document's, or the board's while its words are unchanged."""
+        if self.mode == "document":
+            return self.selection
+        if self.board_sel is not None and not self.board.valid(self.board_sel):
+            self.board_sel = None                       # the words it selected were edited away
+        return self.board_sel
 
     # -- phase 3: the results panel's and the selection's buttons ----------------------------------------------------
 
@@ -288,20 +381,36 @@ class DocumentStudio:
         return out
 
     def ctx_targets(self) -> list[Target]:
-        """Beside a selection in view: Analyse, Summarise, Clear (the prompt's contextual toolbar)."""
+        """Beside a selection in view: Analyse, Summarise, Clear (the prompt's contextual toolbar); on the board also
+        Delete (the selected words)."""
         r = self._selection_box_on_screen()
         if r is None:
             return []
+        items = [("ctx:analyse", "Analyse"), ("ctx:summarise", "Summarise"), ("ctx:clear", "Clear")]
+        area = VIEWPORT
+        if self.mode == "board":
+            items.insert(2, ("ctx:delete", "Delete"))
+            area = NOTEBOOK
         x0, y0, x1, y1 = r
-        y = y1 + 8 if y1 + 8 + CTX_H <= VIEWPORT.bottom else y0 - 8 - CTX_H
-        if y < VIEWPORT.y:
+        y = y1 + 8 if y1 + 8 + CTX_H <= area.bottom else y0 - 8 - CTX_H
+        if y < area.y:
             return []
-        x = int(min(max(x0, VIEWPORT.x + 8), VIEWPORT.right - 8 - 3 * CTX_W - 8))
+        width = len(items) * (CTX_W + 4) - 4
+        x = int(min(max(x0, area.x + 8), area.right - 8 - width))
         return [Target(name, Rect(x + k * (CTX_W + 4), int(y), CTX_W, CTX_H), label)
-                for k, (name, label) in enumerate((("ctx:analyse", "Analyse"), ("ctx:summarise", "Summarise"),
-                                                   ("ctx:clear", "Clear")))]
+                for k, (name, label) in enumerate(items)]
 
     def _selection_box_on_screen(self):
+        if self.mode == "board":
+            sel = self.current_selection
+            if sel is None:
+                return None
+            a = TEXT_AREA
+            rects = [b for b in self.board.selection_boxes(sel) if b[3] > a.y and b[1] < a.bottom]
+            if not rects:
+                return None
+            return (min(b[0] for b in rects), max(min(b[1] for b in rects), a.y),
+                    max(b[2] for b in rects), min(max(b[3] for b in rects), a.bottom))
         sel, view = self.selection, self.view
         if sel is None or view is None or self.loading is not None or self.error or self.docs_open:
             return None
@@ -469,14 +578,37 @@ class DocumentStudio:
         self.select_progress = (t - h["since"]) / SELECT_HOLD_S
         if self.select_progress >= 1.0:
             h["fired"], h["anchor"], self.select_progress = p, None, 0.0
-            self.select_at(p[0] - VIEWPORT.x, p[1] - VIEWPORT.y)
+            if self.mode == "board":
+                self.select_on_board(p)
+            else:
+                self.select_at(p[0] - VIEWPORT.x, p[1] - VIEWPORT.y)
+
+    def select_on_board(self, p) -> None:
+        """Phase 4: a hold on the board's dictated words: a sentence, again the paragraph, elsewhere a range."""
+        sel = self.board.select_at(p, self.current_selection)
+        if sel is None:
+            self.say("Hold on a dictated word to select its sentence.")
+            return
+        self.board_sel, self.whole = sel, False
+        self.log.append(f"board:select:{sel.unit}")
 
     # -- phase 3: the AI ---------------------------------------------------------------------------------------------
 
     def content_for_ai(self):
-        """(text, picture, source) the AI tools read: the whole document, the selection, else the page shown."""
+        """(text, picture, source) the AI tools read: the whole document, the selection, else the page shown. On the
+        board: the selected words, else the whole board (with its picture when the hand wrote on it: the handwriting
+        is only in the picture)."""
+        if self.mode == "board":
+            b = self.board
+            if not b.has_content:
+                return None
+            sel = self.current_selection
+            if sel is not None and not self.whole:
+                return sel.text, None, f"{B.NAME} (the selected words)"
+            png = b.picture() if b.ink.strokes else None
+            return b.plain_text(), png, f"{B.NAME} (the whole board{', with handwriting' if png else ''})"
         d = self.document
-        if self.mode != "document" or d is None or self.view is None:
+        if d is None or self.view is None:
             return None
         if self.whole:
             loader = self.loaders.get(id(d))
@@ -504,7 +636,8 @@ class DocumentStudio:
         else:
             got = self.content_for_ai()
             if got is None:
-                self.say("Open a document first (or, from phase 4, dictate on the board).")
+                self.say("Dictate or write on the board first." if self.mode == "board" else
+                         "Open a document first (or dictate on the board).")
                 return
             text, png, source = got
         if not text.strip() and png is None:
@@ -634,6 +767,262 @@ class DocumentStudio:
         self.held = self.done = self.hold_key(p)
         self.held_since = t
 
+    # -- phase 4: the pen and the eraser (the interaction engine's strokes: the pointing finger, D46) ---------------
+
+    def handle(self, events) -> None:
+        """The engine's events this frame: a stroke starts, goes on, ends (the pen lifts)."""
+        for e in events:
+            if e.kind == "stroke_start":
+                self._ink_start(e.point)
+            elif e.kind == "stroke_point":
+                self._ink_point(e.point)
+            elif e.kind == "stroke_end":
+                self._ink_finish()
+                self.blocked = False
+
+    def _ink_place(self, p):
+        """Where a stroke at `p` writes: ("board", None), ("doc", page), or None (a button, a panel, the desk)."""
+        if p is None or self.target_at(p) is not None:
+            return None
+        if self.mode == "board":
+            return ("board", None) if self.board.writes_at(p, self.board.column_shown()) else None
+        view = self.view
+        if view is None or self.loading is not None or self.error or self.docs_open or not VIEWPORT.contains(p):
+            return None
+        hit = view.page_at(p[0] - VIEWPORT.x, p[1] - VIEWPORT.y)
+        return None if hit is None else ("doc", hit[0])
+
+    def _page_point(self, p, page: int):
+        hit = self.view.page_at(p[0] - VIEWPORT.x, p[1] - VIEWPORT.y)
+        return None if hit is None or hit[0] != page else (hit[1], hit[2])
+
+    def page_notes(self, d, page: int) -> Canvas:
+        pages = self.notes.setdefault(id(d), {})
+        if page not in pages:
+            pw, ph = d.size(page)
+            pages[page] = Canvas((int(pw), int(ph)))
+        return pages[page]
+
+    def _units_per_px(self, page: int) -> float:
+        return self.document.size(page)[0] / self.view.page_width
+
+    def _ink_start(self, p) -> None:
+        self.blocked = False
+        self.inking = None
+        if self.tool not in ("pen", "eraser"):
+            return
+        where = self._ink_place(p)
+        if where is None:
+            self.blocked = True                         # started on a button or off the page: nothing until a lift
+            self.log.append("ink:refused")
+            return
+        kind, page = where
+        if kind == "board":
+            if self.tool == "pen":
+                self.inking = {"where": "board", "stroke": B.new_stroke(self.board, p)}
+            else:
+                self.board.begin_erase()
+                self.inking = {"where": "board", "erase": True}
+                self.board.erase_at(self.board.to_content(p), ERASER_PX)
+            return
+        d = self.document
+        notes = self.page_notes(d, page)
+        q = self._page_point(p, page)
+        if self.tool == "pen":
+            st = Stroke(notes.new_id(), T.RED_PEN, DOC_PEN_PX * self._units_per_px(page))
+            st.append(q)
+            self.inking = {"where": "doc", "page": page, "document": d, "stroke": st}
+        else:
+            self.inking = {"where": "doc", "page": page, "document": d, "erase": True,
+                           "before": dict(notes.strokes)}
+            notes.erase(q, ERASER_PX * self._units_per_px(page))
+
+    def _ink_point(self, p) -> None:
+        ink = self.inking
+        if self.blocked or ink is None or p is None:
+            return
+        where = self._ink_place(p)
+        if where is None or where[0] != ink["where"] or where[1] != ink.get("page"):
+            self._ink_finish()                          # it reached a button or left its page: ends there (D56)
+            self.blocked = True
+            return
+        if ink["where"] == "board":
+            q = self.board.to_content(p)
+            if "stroke" in ink:
+                ink["stroke"].append(q)
+            else:
+                self.board.erase_at(q, ERASER_PX)
+            return
+        if ink["document"] is not self.document:
+            return
+        q = self._page_point(p, ink["page"])
+        if "stroke" in ink:
+            ink["stroke"].append(q)
+        else:
+            self.page_notes(ink["document"], ink["page"]).erase(q, ERASER_PX * self._units_per_px(ink["page"]))
+
+    def _ink_finish(self) -> None:
+        ink, self.inking = self.inking, None
+        if ink is None:
+            return
+        if ink["where"] == "board":
+            if "stroke" in ink:
+                if self.board.add_stroke(ink["stroke"]):
+                    self.log.append("board:stroke")
+            elif self.board.end_erase():
+                self.log.append("board:erase")
+            return
+        d, page = ink["document"], ink["page"]
+        notes = self.page_notes(d, page)
+        before = dict(notes.strokes) if "stroke" in ink else ink["before"]
+        if "stroke" in ink:
+            if not ink["stroke"].points:
+                return
+            notes.add(ink["stroke"])
+            self.log.append("notes:stroke")
+        elif before.keys() == notes.strokes.keys():
+            return
+        else:
+            self.log.append("notes:erase")
+        stack = self.notes_undo.setdefault(id(d), [])
+        stack.append((page, before))
+        del stack[:-B.UNDO_LIMIT]
+        self.notes_redo[id(d)] = []
+
+    def notes_step(self, back: bool = True) -> bool:
+        """Undo (or redo) the last note written or rubbed out on the document shown."""
+        d = self.document
+        if d is None:
+            return False
+        src = (self.notes_undo if back else self.notes_redo).get(id(d)) or []
+        if not src:
+            return False
+        page, strokes = src.pop()
+        notes = self.page_notes(d, page)
+        (self.notes_redo if back else self.notes_undo).setdefault(id(d), []).append((page, dict(notes.strokes)))
+        notes.strokes = dict(strokes)
+        notes._next_id = max([notes._next_id] + [i + 1 for i in strokes])
+        notes.version += 1
+        return True
+
+    def has_notes(self, d=None) -> bool:
+        d = d or self.document
+        return d is not None and any(c.strokes for c in self.notes.get(id(d), {}).values())
+
+    # -- phase 4: dictation ------------------------------------------------------------------------------------------
+
+    @property
+    def dictating(self) -> bool:
+        return self.voice is not None and self.voice.active
+
+    def _poll_voice(self, t: float) -> None:
+        if self.voice is None:
+            return
+        for number, text, latency in self.voice.poll(t):
+            self.voice_result(number, text, latency)
+        kind, label, detail = self.voice.display(t)
+        if kind == "bad" and (label, detail) != getattr(self, "_said_bad", None):
+            self._said_bad = (label, detail)          # the bar's box is short: the whole reason once, as a notice
+            self.say(f"{label}: {detail}")
+            self.log.append("voice:" + ("unavailable" if "Microphone" in label else "error"))
+        elif kind != "bad":
+            self._said_bad = None
+
+    def voice_result(self, number: int, text: str, latency_ms: float | None = None) -> None:
+        """A recognised utterance (each once): a voice writing command edits the board, else it is written."""
+        from ..voice.commands import correction, match
+        if number in self._seen:
+            return
+        self._seen.add(number)
+        b = self.board
+        entry = {"t": round(self.now, 2), "n": number, "text": text, "latency_ms": latency_ms}
+        paused = self.voice is not None and self.voice.paused
+        command = match(text)
+        fix = correction(text) if command is None else None
+        if fix is not None:
+            entry["command"] = "correct"
+            if paused:
+                entry["ignored"] = "paused"
+            elif b.change(lambda: b.text.replace_last(fix)):
+                b.scroll = 0
+        elif command is not None:
+            entry["command"] = command
+            if paused and command != "resume":
+                entry["ignored"] = "paused"
+            else:
+                self._voice_command(command)
+        elif paused:
+            entry["ignored"] = "paused"
+        else:
+            b.write(text)
+        self.voice_log.append(entry)
+        self.log.append("voice:" + entry.get("command", "text") + (":ignored" if "ignored" in entry else ""))
+
+    def _voice_command(self, command: str) -> None:
+        from ..voice.commands import MARKS
+        b = self.board
+        if command == "pause":
+            self.voice.pause()
+            return
+        if command == "resume":
+            self.voice.resume()
+            return
+        if command == "undo":
+            b.undo()
+            return
+        if command == "redo":
+            b.redo()
+            return
+        if command == "delete_selection":
+            self.delete_board_selection()
+            return
+        if command == "clear_line":
+            c = self._voice_confirm
+            if not (c and self.now <= c):
+                self._voice_confirm = self.now + VOICE_CONFIRM_S
+                self.say('Say "clear current line" again to clear the line being written.')
+                return
+            self._voice_confirm = None
+        t = b.text
+        if command in MARKS:
+            b.change(lambda: t.punctuate(MARKS[command]))
+        else:
+            b.change({"new_line": t.new_line, "new_paragraph": t.new_paragraph, "delete_word": t.delete_last_word,
+                      "delete_sentence": t.delete_last_sentence, "clear_line": t.clear_line,
+                      "scratch": t.scratch}[command])
+        b.scroll = 0
+
+    def delete_board_selection(self) -> None:
+        sel = self.current_selection if self.mode == "board" else (
+            self.board_sel if self.board.valid(self.board_sel) else None)
+        if sel is None:
+            self.say("Select dictated words first (Select, then hold on a word).")
+            return
+        a, b, _ = sel.tokens
+        if self.board.delete_tokens(a, b):
+            self.board_sel = None
+            self.log.append("board:delete")
+            self.say("Deleted. Undo brings the words back.")
+
+    def toggle_voice(self) -> None:
+        if self.voice is None:
+            self.say("Voice dictation is not available: voice is switched off in the settings.")
+            return
+        if self.voice.active:
+            self.voice.stop()
+            self.log.append("voice:stop")
+            self.say("Dictation stopped: the text stays on the board.")
+        else:
+            self.voice.start()
+            self.log.append("voice:start")
+            self.say("Speak, and pause after each sentence: your words are written on the board.")
+
+    def close(self) -> None:
+        """Leaving Document Studio: the microphone closed (in the background), a stroke under way finished."""
+        self._ink_finish()
+        if self.voice is not None:
+            self.voice.close()
+
     # -- what the buttons do ---------------------------------------------------------------------------------------
 
     def say(self, text: str) -> None:
@@ -643,9 +1032,12 @@ class DocumentStudio:
         """Do what `name` does; "home" when Document Studio should close."""
         self.log.append(name)
         if name == "home":
+            self.close()
             return "home"
         view = self.view
         if name in ("upload", "doc:open"):
+            if self.mode == "board":                    # a document opens on the document side
+                self.press("switch")
             self.docs_open = False
             if self.loading is not None:
                 self.say(f"Still opening {self.loading.path.name}...")
@@ -664,31 +1056,84 @@ class DocumentStudio:
             {"page:prev": lambda: view.step(-1), "page:next": lambda: view.step(1), "zoom:out": lambda: view.zoom_step(-1),
              "zoom:in": lambda: view.zoom_step(1), "zoom:fit": view.fit_width}[name]()
         elif name == "switch":
+            self._ink_finish()
+            stopped = False
+            if self.mode == "board" and self.dictating:   # the board is not seen: nothing is written unseen
+                self.voice.stop()
+                stopped = True
             self.mode = "board" if self.mode == "document" else "document"
-            self.say(f"{MODES[self.mode]}: the other workspace is kept as it was.")
+            if self.mode == "board" and self.voice is not None:
+                self.voice.preload()                    # the speech model ready before Voice is pressed
+            self.say(f"{MODES[self.mode]}: the other workspace is kept as it was."
+                     + (" Dictation stopped." if stopped else ""))
+        elif name == "voice":
+            if self.mode == "document":                 # the prompt: VOICE opens the board (the document kept)
+                self._ink_finish()
+                self.mode = "board"
+                if self.dictating:
+                    return None
+            self.toggle_voice()
         elif name in dict(TOOLS):
+            self._ink_finish()
             self.tool = name
-            self.say(SELECT_TIP if name == "select" else LATER[name])
+            self.say(SELECT_TIP if name == "select" and self.mode == "document" else
+                     "Hold one finger still on a dictated word to select its sentence." if name == "select" else
+                     TOOL_TIP[name][self.mode])
         elif name.startswith("ai:") or name in ("ctx:analyse", "ctx:summarise"):
             self.run_tool(name.split(":")[1])
         elif name == "ctx:clear":
-            self.selection = self.area_start = None
+            if self.mode == "board":
+                self.board_sel = None
+            else:
+                self.selection = self.area_start = None
+        elif name == "ctx:delete":
+            self.delete_board_selection()
+        elif name == "dict:toggle":
+            self.toggle_voice()
+        elif name == "dict:pause":
+            if not self.dictating:
+                self.say("Start dictation first (Start, or Voice).")
+            elif self.voice.paused:
+                self.voice.resume()
+            else:
+                self.voice.pause()
+                self.say('Paused: nothing is written until you press Resume or say "resume listening".')
+        elif name in ("board:undo", "board:redo"):
+            if not (self.board.undo() if name == "board:undo" else self.board.redo()):
+                self.say("Nothing to undo." if name == "board:undo" else "Nothing to redo.")
+        elif name == "board:clear":
+            if not self.board.has_content:
+                self.say("The board is already empty.")
+            elif self.now <= self._clear_until:
+                self._clear_until = 0.0
+                self.board.clear()
+                self.board_sel = None
+                self.say("The board is cleared. Undo brings it all back.")
+            else:
+                self._clear_until = self.now + CLEAR_CONFIRM_S
+                self.say("Press Clear again to clear the whole board (Undo brings it back).")
+        elif name in ("board:up", "board:down"):
+            self.board.scroll_by(3 if name == "board:up" else -3)
+        elif name == "notes:undo":
+            if not self.notes_step(back=True):
+                self.say("No notes to undo on this document.")
         elif name == "use_selection":
             self.whole = False
-            self.say("The AI tools read the selection." if self.selection is not None else
+            board = self.mode == "board"
+            self.say("The AI tools read the selection." if self.current_selection is not None else
+                     "Nothing is selected: the AI tools read the whole board." if board else
                      "Nothing is selected: the AI tools read the page shown. " + SELECT_TIP)
         elif name == "whole":
             self.whole = not self.whole
-            self.say("The AI tools read the whole document." if self.whole else "The AI tools read the selection "
-                     "(or the page shown).")
+            what = "board" if self.mode == "board" else "document"
+            self.say(f"The AI tools read the whole {what}." if self.whole else "The AI tools read the selection "
+                     + ("(or the whole board)." if self.mode == "board" else "(or the page shown)."))
         elif name == "cloud":
             self.cloud = not self.cloud
             self.say("Cloud AI on: the content you send may go to Gemini (Google), then Groq." if self.cloud else
                      "Cloud AI off: the content stays on this laptop (the local AI).")
         elif name.startswith(("res:", "length:", "level:", "q:")) or name == "retry":
             self._press_result(name)
-        elif name in LATER:
-            self.say(LATER[name])
         return None
 
     def key(self, code: int) -> str | None:
@@ -710,7 +1155,20 @@ class DocumentStudio:
             if self.docs_open:                          # Esc closes the Documents list first
                 self.docs_open = False
                 return None
+            self.close()
             return "home"
+        if code in (ord("z"), ord("Z"), ord("y"), ord("Y")):   # phase 4: undo / redo (the board, or the notes)
+            back = code in (ord("z"), ord("Z"))
+            if self.mode == "board":
+                return self.press("board:undo" if back else "board:redo")
+            if not self.notes_step(back):
+                self.say("No notes to undo on this document." if back else "No notes to redo.")
+            return None
+        if self.mode == "board" and code in MOVES and MOVES[code][0] == "scroll":
+            amount = MOVES[code][1]
+            self.board.scroll_by((-self.board.layout.rows + 1 if amount > 0 else self.board.layout.rows - 1)
+                                 if abs(amount) == 1 else (-1 if amount > 0 else 1))
+            return None
         view = self.view if self.mode == "document" else None
         if view is not None and code in MOVES:
             kind, amount = MOVES[code]
@@ -738,8 +1196,21 @@ class DocumentStudio:
         """Every frame: the hand on the buttons. "home" when HOME was pressed."""
         self.now = t
         self._poll_loader()
+        self._poll_voice(t)
         p = None if cursor is None else (float(cursor[0]), float(cursor[1]))
         name = self.hold_key(p)
+        if self.mode == "board" and two and name is None and NOTEBOOK.contains(p):   # a V over the board: scroll
+            if self._bv is None:
+                self._bv = {"y": p[1], "acc": 0.0}
+            else:
+                self._bv["acc"] += (p[1] - self._bv["y"]) * SCROLL_GAIN       # the text follows the hand
+                self._bv["y"] = p[1]
+                lines = B.lines_for(self._bv["acc"], self.board.layout.line_height)
+                if lines:
+                    self.board.scroll_by(lines)
+                    self._bv["acc"] -= lines * self.board.layout.line_height
+        else:
+            self._bv = None
         view = self.view if self.mode == "document" and self.loading is None and not self.error else None
         if view is not None and two and name is None and VIEWPORT.contains(p):    # a V over the pages: scroll
             if self._v is None:
@@ -764,7 +1235,9 @@ class DocumentStudio:
             self._rv = None
         on_pages = (view is not None and self.tool == "select" and not two and name is None and p is not None
                     and VIEWPORT.contains(p) and not self.docs_open)
-        self._hold_on_pages(t, p if on_pages else None)
+        on_board = (self.mode == "board" and self.tool == "select" and not two and name is None
+                    and self.board.writes_at(p, self.board.column_shown()))
+        self._hold_on_pages(t, p if on_pages or on_board else None)
         if name != self.held:
             self.held, self.held_since = name, (t if name is not None else None)
             if name != self.done:
@@ -819,15 +1292,19 @@ class DocumentStudio:
                 ("text", (LEFT.x + 22, box.y - 12), "Selection", f(T.SEMI, 15), T.MUTED, "lm"),
                 ("rrect", (box.x, box.y, box.right - 1, box.bottom - 1), 10, T.SURFACE_2, None),
                 ("rrect", (box.x, box.y + 10, box.x + 3, box.bottom - 11), 0, T.ACCENT, None)]
-        sel = self.selection
-        if self.whole and self.document is not None:
-            ops.append(("text", (box.x + 16, box.y + 22), "The whole document", f(T.SEMI, 15), T.TEXT, "lm"))
-            for i, line in enumerate(wrap(self.document.name, f(T.UI, 14), box.w - 30)[:2]):
+        sel = self.current_selection
+        board = self.mode == "board"
+        if self.whole and (board or self.document is not None):
+            ops.append(("text", (box.x + 16, box.y + 22), "The whole board" if board else "The whole document",
+                        f(T.SEMI, 15), T.TEXT, "lm"))
+            for i, line in enumerate(wrap("Everything dictated and written on it." if board else self.document.name,
+                                          f(T.UI, 14), box.w - 30)[:2]):
                 ops.append(("text", (box.x + 16, box.y + 46 + 20 * i), line, f(T.UI, 14), T.MUTED, "lm"))
         elif sel is None:
             ops.append(("text", (box.x + 16, box.y + 22), "Nothing selected yet", f(T.SEMI, 15), T.TEXT, "lm"))
-            for i, line in enumerate(wrap("Choose Select, then hold one finger still on a word of the page.",
-                                          f(T.UI, 14), box.w - 30)[:4]):
+            tip = ("Choose Select, then hold one finger still on a dictated word. Without one, the AI reads the whole "
+                   "board." if board else "Choose Select, then hold one finger still on a word of the page.")
+            for i, line in enumerate(wrap(tip, f(T.UI, 14), box.w - 30)[:4]):
                 ops.append(("text", (box.x + 16, box.y + 48 + 20 * i), line, f(T.UI, 14), T.MUTED, "lm"))
         else:
             ops.append(("text", (box.x + 16, box.y + 18), typeset.fit(sel.source, f(T.SEMI, 13), box.w - 30),
@@ -840,7 +1317,7 @@ class DocumentStudio:
                                                                                box.w - 30),
                             f(T.ITALIC, 14), T.TEXT, "lm"))
         for r, label, on in ((USE_SELECTION, "Use selection", not self.whole and sel is not None),
-                             (WHOLE_DOC, "Whole document", self.whole)):
+                             (WHOLE_DOC, "Whole board" if board else "Whole document", self.whole)):
             ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 10, T.ACCENT if on else T.SURFACE,
                      None if on else T.EDGE),
                     ("text", (r.x + r.w // 2, r.y + r.h // 2), label, f(T.SEMI, 14),
@@ -848,7 +1325,6 @@ class DocumentStudio:
 
     def _desk(self, img: np.ndarray) -> None:
         """The desk and what lies on it: the empty sheet, or the exercise book."""
-        from ..learning.sheet import wrap
         f = typeset.font
         img[CENTRE.y:CENTRE.bottom, CENTRE.x:CENTRE.right] = T.DESK
         if self.mode == "document":
@@ -875,20 +1351,19 @@ class DocumentStudio:
                    ("text", (r.x + 52, r.y + r.h // 2), "Open file", f(T.SEMI, 17), T.ON_ACCENT, "lm")]
             typeset.draw(img, ops)
             return
-        n = NOTEBOOK
+        n = NOTEBOOK                                    # the exercise-book page (phase 4: its lines are the text's)
         soft_shadow(img, (n.x, n.y, n.right, n.bottom), radius=4)
         typeset.draw(img, [("rrect", (n.x, n.y, n.right - 1, n.bottom - 1), 4, T.PAPER, None)])
-        for y in range(n.y + 96, n.bottom - 12, 34):
+        lay = self.board.layout
+        top = TEXT_AREA.y + B.PAD
+        for row in range(lay.rows):                     # under each line of text
+            y = top + (row + 1) * lay.line_height - 8
             cv2.line(img, (n.x + 10, y), (n.right - 10, y), T.RULE, 1, cv2.LINE_AA)
-        cv2.line(img, (n.x + 76, n.y), (n.x + 76, n.bottom - 1), T.MARGIN, 2, cv2.LINE_AA)
+        cv2.line(img, (MARGIN_X, n.y), (MARGIN_X, n.bottom - 1), T.MARGIN, 2, cv2.LINE_AA)
         today = datetime.now()
         date = f"{today.strftime('%A')} {today.day} {today.strftime('%B')}"
-        ops = [("text", (n.x + 96, n.y + 40), "Dictation board", f(T.SERIF, 24), T.TEXT, "lm"),
-               ("text", (n.right - 24, n.y + 42), date, f(T.UI, 15), T.MUTED, "rm")]
-        for i, line in enumerate(wrap("Press Voice and speak: your words will be written on these lines.",
-                                      f(T.ITALIC, 16), n.w - 130)[:2]):
-            ops.append(("text", (n.x + 96, n.y + 96 + 34 * i - 9), line, f(T.ITALIC, 16), T.MUTED, "lm"))
-        typeset.draw(img, ops)
+        typeset.draw(img, [("text", (TEXT_AREA.x + B.PAD, n.y + 30), "Dictation board", f(T.SERIF, 22), T.TEXT, "lm"),
+                           ("text", (n.right - 22, n.y + 31), date, f(T.UI, 15), T.MUTED, "rm")])
 
     def _right(self, ops: list) -> None:
         from ..learning.sheet import wrap
@@ -932,7 +1407,7 @@ class DocumentStudio:
         ops.append(("rrect", (gap_x, b.y + 14, gap_x, b.bottom - 15), 0, T.EDGE, None))
         labels = dict(TOOLS) | {"switch": "Switch", "voice": "Voice"}
         for name, r in rects.items():
-            active = name == self.tool
+            active = name == self.tool or (name == "voice" and self.dictating)
             ink = T.ACCENT if active else T.TEXT
             if active:
                 ops.append(("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 12, T.ACCENT_TINT, None))
@@ -941,7 +1416,8 @@ class DocumentStudio:
         typeset.draw(img, ops)
 
     def static(self) -> np.ndarray:
-        key = (self.mode, self.tool, id(self.selection), bool(self.results), self.whole, self.cloud,
+        key = (self.mode, self.tool, self.dictating, id(self.current_selection), bool(self.results), self.whole,
+               self.cloud,
                datetime.now().date() if self.mode == "board" else None, id(self.document) if self.document else None,
                self.loader is not None, self.error)
         if self._static is not None and self._static[0] == key:
@@ -966,15 +1442,112 @@ class DocumentStudio:
         vp = img[VIEWPORT.y:VIEWPORT.bottom, VIEWPORT.x:VIEWPORT.right]
         vp[:] = T.DESK
         self.view.draw(vp)
+        view, d = self.view, self.document
+        for page, notes in self.notes.get(id(d), {}).items():      # phase 4: the notes, over their pages
+            if not notes.strokes:
+                continue
+            m = _PageMap(view, page)
+            if m.top > vp.shape[0] or m.top + view.heights()[page] < 0:
+                continue
+            for st in notes.strokes.values():
+                draw_stroke(vp, st, view=m)
+        ink = self.inking
+        if ink is not None and ink["where"] == "doc" and "stroke" in ink and ink["document"] is d:
+            draw_stroke(vp, ink["stroke"], view=_PageMap(view, ink["page"]))
+
+    # -- phase 4: the dictation board (drawn every frame over the static notebook) ------------------------------------
+
+    def _board(self, img: np.ndarray) -> None:
+        """The text, the selection and the handwriting: drawn once for each change, then copied each frame."""
+        b, a = self.board, TEXT_AREA
+        sel = self.current_selection
+        key = (b.version, b.scroll, None if sel is None else sel.tokens[:2], self.dictating)
+        cached = self._board_cache
+        if cached is not None and cached[0] == key:
+            img[a.y:a.bottom, a.x:a.right] = cached[1]
+        else:
+            b.draw(img, writing=self.dictating, selection=sel,
+                   hint="Press Voice and speak, or choose Pen and write here.")
+            self._board_cache = (key, img[a.y:a.bottom, a.x:a.right].copy())
+        ink = self.inking
+        if ink is not None and ink["where"] == "board" and "stroke" in ink:
+            clip = img[a.y:a.bottom, a.x:a.right]
+            draw_stroke(clip, ink["stroke"], view=B._Shift(), shift=(0, b.first_line() * b.layout.line_height))
+
+    def _board_bar(self, img: np.ndarray) -> None:
+        parts = board_bar()
+        b = bar_box(parts)
+        kind, label, detail = (("off", "Voice not available", "Voice is switched off in the settings.")
+                               if self.voice is None else self.voice.display(self.now))
+        on, paused = self.dictating, self.dictating and self.voice.paused
+        enabled = {"dict:toggle": self.voice is not None, "dict:pause": on, "board:undo": self.board.can_undo,
+                   "board:redo": self.board.can_redo, "board:clear": self.board.has_content}
+        key = (kind, label, detail, on, paused, tuple(enabled.values()))
+        self._cached(img, "board_bar", key, (b.x, b.y, b.right, b.bottom), 14,
+                     lambda im: self._draw_board_bar(im, parts, b, kind, label, detail, on, paused, enabled))
+        r = parts[0][1]
+        if on and kind in ("listening", "hearing", "done"):     # how loud the microphone hears: a thin moving bar
+            x0, y, x1 = r.x + 12, r.bottom - 3, r.right - 10
+            amount = min(max((self.voice.level + 60.0) / 45.0, 0.0), 1.0)
+            cv2.line(img, (x0, y), (x1, y), T.SURFACE_2, 3)
+            if amount > 0.02:
+                cv2.line(img, (x0, y), (x0 + int((x1 - x0) * amount), y), T.GOOD_DOT, 3)
+
+    def _draw_board_bar(self, img, parts, b, kind, label, detail, on, paused, enabled) -> None:
+        f = typeset.font
+        ops = [("rrect", (b.x, b.y, b.right - 1, b.bottom - 1), 14, T.SURFACE, T.EDGE)]
+        for name, r, text in parts:
+            if name == "gap":
+                ops.append(("rrect", (r.x + r.w // 2, r.y + 10, r.x + r.w // 2, r.bottom - 11), 0, T.EDGE, None))
+                continue
+            if name == "state":
+                dot = {"listening": T.GOOD_DOT, "hearing": T.GOOD_DOT, "done": T.GOOD_DOT, "busy": T.WAIT_DOT,
+                       "paused": T.WAIT_DOT, "bad": T.BAD_DOT}.get(kind, T.OFF)
+                if kind == "done":
+                    ops.append(("text", (r.x + 18, r.y + 12), T.GLYPH["check"], f(T.ICON, 15), T.GOOD_DOT, "mm"))
+                elif kind == "bad":
+                    ops.append(("text", (r.x + 18, r.y + 12), T.GLYPH["error"], f(T.ICON, 15), T.BAD_DOT, "mm"))
+                else:
+                    ops.append(("rrect", (r.x + 12, r.y + 6, r.x + 24, r.y + 18), 6, dot, None))
+                ops += [("text", (r.x + 34, r.y + 12), typeset.fit(label, f(T.SEMI, 15), r.w - 40), f(T.SEMI, 15),
+                         T.BAD_DOT if kind == "bad" else T.TEXT, "lm"),
+                        ("text", (r.x + 12, r.y + 30), typeset.fit(detail, f(T.UI, 13), r.w - 20), f(T.UI, 13),
+                         T.MUTED, "lm")]
+                continue
+            ink = T.TEXT if enabled.get(name, True) else T.OFF
+            if name == "dict:toggle":
+                glyph, text = (T.GLYPH["stop"], "Stop") if on else (T.GLYPH["voice"], "Start")
+                if on:
+                    ops.append(("rrect", (r.x + 3, r.y + 4, r.right - 4, r.bottom - 5), 10, T.ACCENT_TINT, None))
+                    ink = T.ACCENT
+            elif name == "dict:pause":
+                glyph, text = (T.GLYPH["play"], "Resume") if paused else (T.GLYPH["pause"], "Pause")
+            elif name == "board:clear":
+                glyph = T.GLYPH["delete"]
+            else:
+                glyph = T.GLYPH["undo" if name == "board:undo" else "redo"]
+            if text:
+                ops += [("text", (r.x + 22, r.y + r.h // 2), glyph, f(T.ICON, 16), ink, "mm"),
+                        ("text", (r.x + 40, r.y + r.h // 2), text, f(T.SEMI, 15), ink, "lm")]
+            else:
+                ops.append(("text", (r.x + r.w // 2, r.y + r.h // 2), glyph, f(T.ICON, 18), ink, "mm"))
+        typeset.draw(img, ops)
 
     def _page_bar(self, img: np.ndarray) -> None:
-        f = typeset.font
         view = self.view
         b = page_bar_rect()
-        ops = [("rrect", (b.x, b.y, b.right - 1, b.bottom - 1), 14, T.SURFACE, T.EDGE)]
         current, count = view.current, view.document.count
         enabled = {"page:prev": current > 0, "page:next": current < count - 1, "zoom:out": view.zoom > ZOOMS[0],
-                   "zoom:in": view.zoom < ZOOMS[-1], "zoom:fit": view.zoom != 1.0 or view.pan > 0, "docs": True}
+                   "zoom:in": view.zoom < ZOOMS[-1], "zoom:fit": view.zoom != 1.0 or view.pan > 0, "docs": True,
+                   "notes:undo": bool(self.notes_undo.get(id(self.document)))}
+        key = (current, count, view.zoom, tuple(enabled.values()), self.docs_open)
+        self._cached(img, "page_bar", key, (b.x, b.y, b.right, b.bottom), 14,
+                     lambda im: self._draw_page_bar(im, b, current, count, enabled))
+
+    def _draw_page_bar(self, img, b, current, count, enabled) -> None:
+        f = typeset.font
+        view = self.view
+        ops = [("rrect", (b.x, b.y, b.right - 1, b.bottom - 1), 14, T.SURFACE, T.EDGE)]
         for name, r, label in page_bar():
             if name == "gap":
                 ops.append(("rrect", (r.x + r.w // 2, r.y + 10, r.x + r.w // 2, r.bottom - 11), 0, T.EDGE, None))
@@ -1065,25 +1638,39 @@ class DocumentStudio:
         heading, line = self.text_status()
         if not heading:
             return
+        self._foot(img, heading, line)
+
+    def _foot(self, img: np.ndarray, heading: str, line: str) -> None:
         f = typeset.font
         y = USE_SELECTION.bottom + 26
-        typeset.draw(img, [("text", (LEFT.x + 22, y), heading, f(T.SEMI, 14), T.MUTED, "lm"),
-                           ("text", (LEFT.x + 22, y + 22), typeset.fit(line, f(T.UI, 14), LEFT.w - 40), f(T.UI, 14),
-                            T.TEXT, "lm")])
+        self._cached(img, "foot", (heading, line), (LEFT.x + 12, y - 14, LEFT.right - 12, y + 36), 0,
+                     lambda im: typeset.draw(im, [
+                         ("text", (LEFT.x + 22, y), heading, f(T.SEMI, 14), T.MUTED, "lm"),
+                         ("text", (LEFT.x + 22, y + 22), typeset.fit(line, f(T.UI, 14), LEFT.w - 40), f(T.UI, 14),
+                          T.TEXT, "lm")]))
+
+    def _board_status(self, img: np.ndarray) -> None:
+        """The sidebar's foot on the board: what is on it."""
+        words, strokes = self.board.word_count(), len(self.board.ink.strokes)
+        line = f"{words} word{'s' if words != 1 else ''} dictated · {strokes} handwritten"
+        self._foot(img, "On the board", line)
 
     def _notice(self, img: np.ndarray) -> None:
         from ..learning.sheet import wrap
         if not self.notice or self.now > self.notice_until:
             return
         f = typeset.font(T.SEMI, 16)
-        lines = wrap(self.notice, f, CENTRE.w - 120)[:2]
-        width = max(int(typeset.width(line, f)) for line in lines) + 40
+        laid = self.__dict__.get("_notice_laid")
+        if laid is None or laid[0] != self.notice:
+            lines = wrap(self.notice, f, CENTRE.w - 120)[:2]
+            laid = self._notice_laid = (self.notice, lines, max(int(typeset.width(line, f)) for line in lines) + 40)
+        lines, width = laid[1], laid[2]
         x0 = CENTRE.x + (CENTRE.w - width) // 2
         y1 = bar_rect().y - 14
         y0 = y1 - 22 - 24 * len(lines)
-        typeset.draw(img, [("rrect", (x0, y0, x0 + width, y1), 16, T.TOAST, None)]
-                     + [("text", (x0 + 20, y0 + 23 + 24 * i), line, f, T.ON_ACCENT, "lm")
-                        for i, line in enumerate(lines)])
+        ops = ([("rrect", (x0, y0, x0 + width, y1), 16, T.TOAST, None)]
+               + [("text", (x0 + 20, y0 + 23 + 24 * i), line, f, T.ON_ACCENT, "lm") for i, line in enumerate(lines)])
+        self._cached(img, "notice", self.notice, (x0, y0, x0 + width + 1, y1 + 1), 16, lambda im: typeset.draw(im, ops))
 
     def frame(self, cursor=None, light=None) -> np.ndarray:
         self._poll_loader()
@@ -1101,6 +1688,11 @@ class DocumentStudio:
                 if self.docs_open:
                     self._doc_list(img)
             self._text_status(img)
+        else:
+            self._board(img)
+            self._board_bar(img)
+            self._ctx_bar(img)
+            self._board_status(img)
         if self.result is not None:
             self._results_panel(img)
         held = next((t for t in self.targets() if self.held is not None and t.name == self.held[0]
@@ -1115,6 +1707,11 @@ class DocumentStudio:
             paint(img, light)
         if cursor is not None:
             c = (int(round(cursor[0])), int(round(cursor[1])))
+            writes = self.tool in ("pen", "eraser") and self._ink_place(cursor) is not None
+            if writes and self.tool == "eraser":         # the eraser's reach
+                cv2.circle(img, c, int(ERASER_PX), T.MUTED, 2, cv2.LINE_AA)
+            elif writes:                                 # where the pen writes: the fingertip
+                cv2.circle(img, c, 5, T.RED_PEN if self.mode == "document" else B.PEN, -1, cv2.LINE_AA)
             cv2.circle(img, c, CURSOR_RADIUS, T.TEXT, 5, cv2.LINE_AA)
             cv2.circle(img, c, CURSOR_RADIUS, (255, 255, 255), 3, cv2.LINE_AA)
             if self.select_progress > 0.05:              # holding still to select: the ring fills
@@ -1158,7 +1755,9 @@ class DocumentStudio:
         for t in targets:
             r = t.rect
             ops.append(("text", (r.x + r.w // 2, r.y + r.h // 2), t.label, f(T.SEMI, 15), T.ON_ACCENT, "mm"))
-        typeset.draw(img, ops)
+        key = tuple((t.name, t.rect.x, t.rect.y) for t in targets)
+        self._cached(img, "ctx", key, (a.x - 5, a.y - 5, b.right + 5, b.bottom + 5), 14,
+                     lambda im: typeset.draw(im, ops))
 
     def _results_panel(self, img: np.ndarray) -> None:
         f = typeset.font
@@ -1221,6 +1820,23 @@ class DocumentStudio:
         self._panel_cache = (key, canvas)
         img[v.y:v.bottom, v.x:v.right] = canvas
         self._panel_extras(img, height)
+
+    def _cached(self, img: np.ndarray, name: str, key, box, radius: int, draw) -> None:
+        """Phase 4 (a frame cost 26 ms on the board, mostly text set again every frame): `draw(img)` paints only
+        inside `box` (x0, y0, x1, y1), a rounded box of `radius`; it runs once for each `key`, and later frames paste
+        what it painted (inside the rounded shape: what lies under its corners shows through)."""
+        x0, y0, x1, y1 = (int(v) for v in box)
+        x0, y0, x1, y1 = max(x0, 0), max(y0, 0), min(x1, img.shape[1]), min(y1, img.shape[0])
+        if x1 <= x0 or y1 <= y0:
+            return
+        cache = self.__dict__.setdefault("_patches", {})
+        hit = cache.get(name)
+        if hit is not None and hit[0] == (key, (x0, y0, x1, y1)):
+            np.copyto(img[y0:y1, x0:x1], hit[1], where=hit[2])
+            return
+        draw(img)
+        mask = _rounded_mask((y1 - y0, x1 - x0), (0, 0, x1 - x0 - 1, y1 - y0 - 1), radius)[..., None] > 0
+        cache[name] = ((key, (x0, y0, x1, y1)), img[y0:y1, x0:x1].copy(), mask)
 
     def _panel_extras(self, img: np.ndarray, height: int) -> None:
         """The scroll bar and, while the AI writes, the moving bar (drawn every frame)."""

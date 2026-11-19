@@ -158,15 +158,18 @@ class HandCursor:
         self.frame = None                                # the last camera frame (the laptop's view)
         self.landmarks = None
         self.shape = None                                # D101: the hand's shape (a V scrolls the browser)
+        self.input = None                                # D107 phase 4: the hand for the interaction engine (writing)
 
     def read(self):
         frame = self.s.camera.wait_frame(self.seq, 0.1)
         if frame is None:
+            self.input = None
             return None, None
         self.seq, self.frame = frame.seq, frame
         obs = self.tracker.process(frame.image, frame.timestamp)
         self.landmarks = None if obs is None else obs.landmarks
         self.shape, hand = self.points(frame.timestamp, obs)
+        self.input = hand
         light = None if self.light is None else self.light.update(frame.timestamp,
                                                                   projector_landmarks(self.mapper, obs))
         return (None if hand is None else hand.pointer), light
@@ -371,7 +374,8 @@ def run(config: Config, args) -> int:
                 opened += 1
                 print(f"home: opening {STUDIO_NAME} ({'held' if progress >= 1.0 else 'key / click'})")
                 studio_tool.run_in_home(s, hand, clicks, DocumentStudio(size, config.root,
-                                                                        ai=studio_tool.make_ai(config)))
+                                                                        ai=studio_tool.make_ai(config),
+                                                                        voice=studio_tool.make_voice(config)))
                 held_app, held_since, message = None, None, ""
                 print("home: back on the home screen")
                 continue

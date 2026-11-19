@@ -1,7 +1,7 @@
 """D107 Document Studio, phase 1 (the application and its interface): the home screen's sixth app and key 6, the
 layout (every control inside the screen, none overlapping, large enough for the hand), holding a button, SWITCH
-keeping both workspaces, the tools' active state, honest notices for what later phases bring, the laptop's keys and
-clicks, the dark look (no darker than the navies measured on this wall)."""
+keeping both workspaces, the tools' active state, honest notices (phase 4: what each tool does; no voice: said), the
+laptop's keys and clicks, the light look."""
 
 from datetime import datetime
 from pathlib import Path
@@ -93,23 +93,26 @@ def test_holding_a_button_presses_it_once_and_home_closes_the_app():
 
 def test_switch_keeps_both_workspaces_and_never_clears_them():
     s = _studio()
-    doc, board = s.workspaces["document"], s.workspaces["board"]
-    doc["page"], board["text"] = 7, "Photosynthesis makes glucose."
+    doc = s.workspaces["document"]
+    doc["page"] = 7
+    s.board.write("Photosynthesis makes glucose.")                               # phase 4: the board's own text
     s.press("switch")
     assert s.mode == "board" and "kept" in s.notice
     s.press("switch")
     assert s.mode == "document" and s.workspaces["document"] is doc and doc["page"] == 7
-    assert s.workspaces["board"]["text"] == "Photosynthesis makes glucose."
+    assert s.workspaces["board"]["board"] is s.board and s.board.plain_text() == "Photosynthesis makes glucose."
 
 
-def test_one_tool_is_active_and_what_later_phases_bring_is_said_not_pretended():
+def test_one_tool_is_active_and_each_says_what_it_does_and_no_voice_is_said_not_pretended():
     s = _studio()
     assert s.tool == "select"
     s.press("pen")
-    assert s.tool == "pen" and "phase 4" in s.notice
-    for name, phase in (("voice", "phase 4"), ("eraser", "phase 4")):
-        s.press(name)
-        assert phase in s.notice, name
+    assert s.tool == "pen" and "kept apart from the file" in s.notice                # phase 4: notes on the page
+    s.press("eraser")
+    assert s.tool == "eraser" and "never touched" in s.notice
+    s.press("voice")                                                                 # no voice given: said
+    assert s.mode == "board" and "not available" in s.notice and not s.dictating
+    s.press("switch")
     s.press("select")
     assert s.tool == "select" and "Hold one finger still on a word" in s.notice      # phase 3: how to select
     s.press("ai:analyse")
@@ -157,10 +160,14 @@ def test_the_screen_is_light_a_white_page_on_a_grey_desk_and_drawn_once_per_stat
     board = s.frame()
     assert s.redraws == redraws + 1                                               # a new state: drawn once
     n = studio_app.NOTEBOOK
-    margin = board[n.y + 300, n.x + 76].astype(int)
+    margin = board[n.y + 300, studio_app.MARGIN_X].astype(int)
     assert margin[2] > margin[1] + 50                                             # the exercise book's red margin
-    paper = board[n.y + 96 + 34 * 6 + 17, n.x + 200].astype(int)                 # between two ruled lines
+    from invisible_canvas.studio.board import LINE_H, PAD
+    top = studio_app.TEXT_AREA.y + PAD
+    paper = board[top + 6 * LINE_H + LINE_H // 2 - 8, n.x + 200].astype(int)    # between two ruled lines
     assert paper[2] >= paper[0] and paper.min() > 235                             # cream paper
+    rule = board[top + 6 * LINE_H - 8, n.x + 200].astype(int)                     # a ruled line: under a text line
+    assert rule[0] > rule[2] + 20
 
 
 def test_open_file_is_on_the_bar_and_on_the_empty_page_and_each_is_held_on_its_own():

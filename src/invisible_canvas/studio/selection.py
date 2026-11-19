@@ -110,10 +110,12 @@ class Selection:
     area: tuple | None = None                     # x0, y0, x1, y1 in page units (an area)
     text: str = ""
     png: bytes | None = None                      # the area's picture (for an AI that reads pictures)
+    where: str = ""                               # phase 4: said instead of the file and page (the dictation board)
+    tokens: tuple | None = None                   # phase 4: the board's first and last token and the tokens then
 
     @property
     def source(self) -> str:
-        return f"{self.document}, page {self.page + 1}"
+        return self.where or f"{self.document}, page {self.page + 1}"
 
 
 def select_unit(lay: Layout, document: str, page: int, i: int, unit: str = "sentence") -> Selection:

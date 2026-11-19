@@ -263,8 +263,24 @@ and light on the hand; nothing of the other apps is changed.
   laptop's clipboard. **Cloud AI** (off at first, the user's choice): off, everything stays on the laptop (the local
   AI, Ollama); on, Gemini then Groq may read what you send (then the local AI if they fail); every answer says which
   AI wrote it and whether the content left the laptop.
-- What a later phase brings says so when pressed: phase 4 the dictation board (voice, pen, eraser), phase 5 questions,
-  follow-ups, search, recent documents.
+- **Phase 4 (built): the dictation board, the pen and the eraser.** **Voice** opens the dictation board (the
+  document stays as it was) and listens: say a sentence, pause, and it is written on the notebook's lines (voice
+  writing's own offline recognizer, faster-whisper on the laptop: nothing is sent anywhere; the AI never touches what
+  you dictate until you ask it to). The bar above the notebook says what is happening (Getting ready, Listening,
+  Processing, Transcription complete, Paused, Microphone unavailable, Recognition error) with the microphone's level,
+  and has **Start / Stop**, **Pause / Resume**, **Undo**, **Redo** and **Clear** (press it twice; Undo brings it all
+  back). Voice writing's commands, said alone between pauses: "new line", "new paragraph", "full stop", "comma",
+  "delete last word", "delete last sentence", "clear current line" (twice), "scratch that", "I mean ..." (replaces
+  what was just said), "undo", "redo", "stop listening" / "resume listening", "delete selection". The microphone is
+  `[voice] device` in the config, else Windows' default one. **Pen** writes with the pointing finger (as in Invisible
+  Canvas) on the board (a blue ballpoint) and on a document's pages (a red pen: notes kept apart from the file, on the
+  same words at any zoom; Undo on the page bar); **Eraser** rubs out only that writing, never the document or the
+  dictated text. **Select** on the board: hold on a dictated word for its sentence, again for the paragraph; the bar
+  beside it: Analyse, Summarise, **Delete**, Clear. The AI tools read the selected words, or the whole board (with a
+  picture of it when there is handwriting). **Switch** keeps both: the document's page, zoom, selection and notes; the
+  board's text, writing and selection (dictation stops when the board is left). Keys: z / y undo / redo, v Voice.
+  Kept for this session only (saving sessions is phase 5).
+- Phase 5 brings questions and follow-ups, search, recent documents and sessions.
 - The AI (phase 3, the user's choice): the laptop's local AI first; a visible **Cloud AI** switch lets Gemini, then
   Groq, read the content, and every result says which AI answered and whether anything left the laptop.
 - First drawn dark, as the prompt asked: on the wall in room light the dark panels and grey text nearly vanished, and
