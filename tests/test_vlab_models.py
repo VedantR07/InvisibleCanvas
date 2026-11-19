@@ -185,11 +185,14 @@ def test_the_subjects_are_tabs_and_their_models_come_six_to_a_page(tmp_path):
     assert tabs == [f"subject:{s.id}" for s in catalog.SUBJECTS]
     lab.press("subject:physics")
     physics = catalog.of_subject(lab.models, "physics")
-    assert len(physics) == 7 and lab.pages() == 2
+    assert len(physics) == 16 and lab.pages() == 3                          # D106: 7 + 6 motion + 3 waves, light
     cards = [t.name for t in lab.targets() if t.name.startswith("open:")]
     assert cards == [f"open:{m.id}" for m in physics[:6]] and "page:next" in [t.name for t in lab.targets()]
     lab.press("page:next")
-    assert [t.name for t in lab.targets() if t.name.startswith("open:")] == [f"open:{physics[6].id}"]
+    lab.press("page:next")
+    assert [t.name for t in lab.targets() if t.name.startswith("open:")] == [f"open:{m.id}" for m in physics[12:]]
+    lab.press("page:next")                                                     # no page after the last
+    assert lab.page == 2
     lab.key(9)                                                                 # Tab: the next subject, its first page
     assert lab.subject == "chemistry" and lab.page == 0
     lab.frame()

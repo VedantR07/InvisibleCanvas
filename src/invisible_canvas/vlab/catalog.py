@@ -153,7 +153,7 @@ def all_models() -> list[LabModel]:
     """Every model, subject by subject (the made-in-code ones from their subject's module; a module's model with an id
     already listed takes its place: biology's beating heart replaces the still one)."""
     out = {HEART.id: HEART}
-    for module in ("physics", "chemistry", "maths", "biology"):
+    for module in ("physics", "motion", "waves_light", "chemistry", "maths", "biology"):
         try:
             mod = __import__(f"invisible_canvas.vlab.subjects.{module}", fromlist=["MODELS"])
         except ImportError:

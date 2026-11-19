@@ -1,7 +1,8 @@
 """Meshes for Virtual Lab's models made in code (brain.md D105): points, normals and triangles (the renderer's part
 format), each shape centred where it is asked, in the model's unit-box space (x right, y up, z towards the viewer).
 
-`sphere`, `cylinder` (a tube with caps, between two points), `cone`, `torus`, `box`, `tube` (round, along a path),
+`sphere`, `cylinder` (a tube with caps, between two points), `cone`, `arrow` (D106), `torus`, `box`, `tube` (round,
+along a path),
 `ring` (a flat annulus, for orbits), `gear` (a spur gear: its teeth extruded), `polygon` (a flat face, both sides),
 `merge` (one part of several meshes), `transform` (a 4x4 matrix on a mesh). Smooth normals where a surface is smooth,
 flat ones on caps and faces."""
@@ -147,6 +148,20 @@ def cylinder(a, b, r: float, segments: int = 32, caps: bool = True, r2: float | 
 
 def cone(base, tip, r: float, segments: int = 36) -> Mesh:
     return cylinder(base, tip, r, segments, caps=True, r2=0.0)
+
+
+def arrow(start, end, r: float = 0.007, head: float | None = None, segments: int = 16) -> Mesh:
+    """A shaft and a cone head from `start` to `end` (D106: forces and velocities); the head at most 40 % of a short
+    arrow; nothing to see (a speck at `start`) for a zero-length one."""
+    a, b = np.asarray(start, np.float64), np.asarray(end, np.float64)
+    length = float(np.linalg.norm(b - a))
+    if length < 1e-6:
+        return sphere(a, r * 0.5, 6, 8)
+    head = min(head if head is not None else r * 5.5, 0.4 * length)
+    d = (b - a) / length
+    neck = b - d * head
+    shaft = cylinder(a, neck, r, segments) if length - head > 1e-6 else sphere(a, r * 0.5, 6, 8)
+    return merge(shaft, cone(neck, b, r * 2.6, segments))
 
 
 def torus(centre=(0, 0, 0), axis=(0, 1, 0), r_big: float = 0.3, r_small: float = 0.02, segments: int = 72,
