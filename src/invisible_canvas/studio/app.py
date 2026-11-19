@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import math
 import os
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -62,12 +64,13 @@ CURSOR_RADIUS = 38
 MODES = {"document": "Document", "board": "Dictation board"}
 LATER = {   # what a later phase brings, said when it is asked for now
     "voice": "Voice dictation comes in phase 4.",
-    "select": "Selecting text comes in phase 3.",
     "pen": "Writing with the pen comes in phase 4.",
     "eraser": "The eraser comes in phase 4.",
-    "ai": "The AI tools work on what you select: selecting comes in phase 3.",
-    "use_selection": "Nothing is selected yet.",
 }
+SELECT_TIP = "Hold one finger still on a word to select its sentence; hold again to take the whole paragraph."
+SELECT_HOLD_S, SELECT_RADIUS, REARM_PX = 0.8, 16.0, 40.0     # as Virtual Lab's (D104)
+HIGHLIGHT = (90, 225, 255)                                     # BGR: a highlighter's yellow
+HIGHLIGHT_ALPHA = 0.8
 
 
 class Target:
@@ -102,7 +105,13 @@ def ai_rects() -> list[tuple[str, Rect]]:
 
 
 SELECTION_BOX = Rect(LEFT.x + 12, ai_rects()[-1][1].bottom + 46, LEFT.w - 24, 128)
-USE_SELECTION = Rect(LEFT.x + 12, SELECTION_BOX.bottom + 12, LEFT.w - 24, 44)
+USE_SELECTION = Rect(LEFT.x + 12, SELECTION_BOX.bottom + 12, (LEFT.w - 32) // 2, 44)
+WHOLE_DOC = Rect(USE_SELECTION.right + 8, USE_SELECTION.y, USE_SELECTION.w, 44)
+# phase 3: the results panel: the Cloud AI switch, the earlier / later result, scroll, Copy; the answer under them
+CLOUD = Rect(W - 132, TOP + 7, 120, 42)                        # the switch's touch area (the hand: at least 42 px)
+RES_NAV_Y, RES_BTN = TOP + 54, 44
+RESULTS_VIEW = Rect(RIGHT.x + 16, TOP + 106, RIGHT.w - 30, H - 12 - (TOP + 106))
+CTX_W, CTX_H = 112, 42
 SHEET_H = 500                                            # the empty document: an A4 sheet on the desk
 SHEET = Rect(PAGE_AREA.x + (PAGE_AREA.w - int(SHEET_H / 1.414)) // 2, PAGE_AREA.y + 8, int(SHEET_H / 1.414), SHEET_H)
 OPEN_BUTTON = Rect(SHEET.x + (SHEET.w - 170) // 2, SHEET.y + 318, 170, 48)
@@ -169,7 +178,7 @@ def soft_shadow(img: np.ndarray, box, radius: int = 8, drop: int = 6, blur: floa
 
 
 class DocumentStudio:
-    def __init__(self, size, root, chooser=None, opener=docs.open_document):
+    def __init__(self, size, root, chooser=None, opener=docs.open_document, ai=None, clipboard=None):
         self.size = (int(size[0]), int(size[1]))
         self.root = root
         self.data_dir = Path(root) / "data" / "studio"
@@ -185,8 +194,20 @@ class DocumentStudio:
         self._v = None                                  # the V on the pages: where it was
         self.mode = "document"
         self.tool = "select"
-        self.selection = None                           # phase 3: {text, document, page, region}
-        self.results: list = []                         # phase 3: the AI's answers this session
+        self.selection = None                           # phase 3: a selection.Selection
+        self.results: list = []                         # phase 3: the AI's answers this session (results.Result)
+        self.ai = ai                                    # phase 3: a studio.ai.StudioAI (the runner's; tests: a stand-in)
+        self.clipboard = clipboard                      # (text) -> None: Copy (the runner's: the laptop's clipboard)
+        self.cloud = False                              # the Cloud AI switch (the user's choice: off, local AI first)
+        self.whole = False                              # the AI tools on the whole document
+        self.shown_result = -1                          # which result the panel shows
+        self.result_scroll = 0.0
+        self._result_cache: tuple | None = None
+        self._layouts: dict = {}                        # (document, page) -> selection.Layout
+        self.area_start = None                          # (page, x, y): an area's first corner
+        self._hold = {"anchor": None, "since": 0.0, "fired": None}
+        self.select_progress = 0.0
+        self._rv = None                                 # the V on the results: where it was
         # each workspace's own state, never cleared by SWITCH (phase 2: the document's page and scroll; phase 4: the
         # board's text and ink)
         self.workspaces = {"document": {"document": None, "page": 0, "scroll": 0.0},
@@ -205,11 +226,14 @@ class DocumentStudio:
         out = [Target("home", HOME, "Home", T.GLYPH["home"]), Target("upload", UPLOAD, "Open file", T.GLYPH["upload"])]
         out += [Target(f"ai:{cid}", r, next(t for c, t, _ in AI_TOOLS if c == cid), T.GLYPH[cid])
                 for cid, r in ai_rects()]
-        out.append(Target("use_selection", USE_SELECTION, "Use selection"))
+        out += [Target("use_selection", USE_SELECTION, "Use selection"), Target("whole", WHOLE_DOC, "Whole document"),
+                Target("cloud", CLOUD, "Cloud AI")]
         labels = dict(TOOLS) | {"switch": "Switch", "voice": "Voice"}
         out += [Target(name, r, labels[name], T.GLYPH[name]) for name, r in toolbar_rects()]
+        out = self.result_targets() + out
         if self.mode != "document":
             return out
+        out = self.ctx_targets() + out
         if self.document is not None and self.loading is None and not self.error:
             if self.docs_open:
                 out = self.doc_rows() + out                # the list over everything under it
@@ -222,6 +246,78 @@ class DocumentStudio:
         elif self.loading is None:
             out.append(Target("upload", OPEN_BUTTON, "Open file", T.GLYPH["upload"]))   # on the empty page too
         return out
+
+    # -- phase 3: the results panel's and the selection's buttons ----------------------------------------------------
+
+    @property
+    def result(self):
+        return self.results[self.shown_result] if 0 <= self.shown_result < len(self.results) else None
+
+    def nav_rects(self) -> list[tuple[str, Rect, str]]:
+        x, out = RIGHT.x + 16, []
+        for name, glyph in (("res:prev", EXTRA_GLYPH["prev"]), ("res:next", EXTRA_GLYPH["next"]),
+                            ("res:up", ""), ("res:down", "")):
+            out.append((name, Rect(x, RES_NAV_Y, RES_BTN, 42), glyph))
+            x += RES_BTN + 4
+        out.append(("res:copy", Rect(RIGHT.right - 12 - 66, RES_NAV_Y, 66, 42), ""))
+        return out
+
+    def _result_items(self):
+        """The shown result laid out (cached until it changes)."""
+        from .results import layout
+        r = self.result
+        key = (id(r), r.version, r.status, int(self.now - r.started) if r.status == "working" else 0)
+        if self._result_cache is None or self._result_cache[0] != key:
+            self._result_cache = (key, *layout(r, RESULTS_VIEW.w))
+        return self._result_cache[1], self._result_cache[2]
+
+    def result_targets(self) -> list[Target]:
+        r = self.result
+        if r is None:
+            return []
+        out = [Target(name, rect, "", glyph) for name, rect, glyph in self.nav_rects()]
+        items, _ = self._result_items()
+        for it in items:
+            if it[0] != "target":
+                continue
+            _, name, x0, y0, x1, y1, label, _ = it
+            top = RESULTS_VIEW.y + y0 - self.result_scroll
+            bottom = RESULTS_VIEW.y + y1 - self.result_scroll
+            if top >= RESULTS_VIEW.y - 2 and bottom <= RESULTS_VIEW.bottom + 2:   # wholly in view only
+                out.append(Target(name, Rect(RESULTS_VIEW.x + x0, int(top), x1 - x0, y1 - y0), label))
+        return out
+
+    def ctx_targets(self) -> list[Target]:
+        """Beside a selection in view: Analyse, Summarise, Clear (the prompt's contextual toolbar)."""
+        r = self._selection_box_on_screen()
+        if r is None:
+            return []
+        x0, y0, x1, y1 = r
+        y = y1 + 8 if y1 + 8 + CTX_H <= VIEWPORT.bottom else y0 - 8 - CTX_H
+        if y < VIEWPORT.y:
+            return []
+        x = int(min(max(x0, VIEWPORT.x + 8), VIEWPORT.right - 8 - 3 * CTX_W - 8))
+        return [Target(name, Rect(x + k * (CTX_W + 4), int(y), CTX_W, CTX_H), label)
+                for k, (name, label) in enumerate((("ctx:analyse", "Analyse"), ("ctx:summarise", "Summarise"),
+                                                   ("ctx:clear", "Clear")))]
+
+    def _selection_box_on_screen(self):
+        sel, view = self.selection, self.view
+        if sel is None or view is None or self.loading is not None or self.error or self.docs_open:
+            return None
+        if self.document is None or sel.document != self.document.name:
+            return None
+        from .selection import boxes
+        rects = [view.to_viewport(sel.page, b) for b in boxes(sel, self.page_layout(sel.page))]
+        if not rects:
+            return None
+        x0 = min(r[0] for r in rects) + VIEWPORT.x
+        y0 = min(r[1] for r in rects) + VIEWPORT.y
+        x1 = max(r[2] for r in rects) + VIEWPORT.x
+        y1 = max(r[3] for r in rects) + VIEWPORT.y
+        if y1 < VIEWPORT.y or y0 > VIEWPORT.bottom:
+            return None
+        return x0, max(y0, VIEWPORT.y), x1, min(y1, VIEWPORT.bottom)
 
     def error_buttons(self):
         """Open another file, and (a document already open) Back to it, side by side under the error."""
@@ -303,6 +399,213 @@ class DocumentStudio:
             return
         self.open_path(path)
 
+    # -- phase 3: selecting ---------------------------------------------------------------------------------------
+
+    def page_layout(self, page: int):
+        from .selection import layout
+        key = (id(self.document), page)
+        if key not in self._layouts:
+            self._layouts[key] = layout(self.document.text(page).words)
+        return self._layouts[key]
+
+    def select_at(self, vx: float, vy: float) -> None:
+        """A hold on the pages (viewport px): a sentence, a paragraph, a longer range, or an area's corner."""
+        from . import selection as S
+        view, d = self.view, self.document
+        hit = view.page_at(vx, vy)
+        if hit is None:
+            return
+        page, px, py = hit
+        lay = self.page_layout(page)
+        if self.area_start is not None:
+            p0, ax, ay = self.area_start
+            self.area_start = None
+            if p0 == page and abs(px - ax) > 4 and abs(py - ay) > 4:
+                sel = S.area_selection(lay, d.name, page, (ax, ay, px, py))
+                sel.png = self._area_png(page, sel.area)
+                self.selection, self.whole = sel, False
+                self.log.append("select:area")
+                self.say("Area selected" + (": its words and its picture." if sel.text else ": its picture."))
+                return
+        units_per_px = d.size(page)[0] / view.page_width
+        i = lay.word_at(px, py, slack=10 * units_per_px)
+        if i is None:
+            self.area_start = (page, px, py)
+            self.say("One corner of an area: now hold still on the opposite corner.")
+            return
+        sel = self.selection
+        if sel is not None and sel.unit != "area" and sel.document == d.name and sel.page == page:
+            self.selection = S.grow(sel, lay, i)
+        else:
+            self.selection = S.select_unit(lay, d.name, page, i)
+        self.whole = False
+        self.log.append(f"select:{self.selection.unit}")
+
+    def _area_png(self, page: int, area) -> bytes | None:
+        d = self.document
+        width = 1600
+        img = d.render(page, width)
+        s = width / d.size(page)[0]
+        x0, y0, x1, y1 = (int(round(v * s)) for v in area)
+        crop = img[max(0, y0):max(0, y1), max(0, x0):max(0, x1)]
+        if crop.size == 0:
+            return None
+        ok, buf = cv2.imencode(".png", crop)
+        return buf.tobytes() if ok else None
+
+    def _hold_on_pages(self, t: float, p) -> None:
+        """One finger held still on the pages with SELECT (`SELECT_HOLD_S` within `SELECT_RADIUS`)."""
+        h = self._hold
+        self.select_progress = 0.0
+        if p is None:
+            h["anchor"], h["fired"] = None, None
+            return
+        if h["fired"] is not None:
+            if math.dist(p, h["fired"]) <= REARM_PX:
+                return
+            h["fired"] = None
+        if h["anchor"] is None or math.dist(p, h["anchor"]) > SELECT_RADIUS:
+            h["anchor"], h["since"] = p, t
+        self.select_progress = (t - h["since"]) / SELECT_HOLD_S
+        if self.select_progress >= 1.0:
+            h["fired"], h["anchor"], self.select_progress = p, None, 0.0
+            self.select_at(p[0] - VIEWPORT.x, p[1] - VIEWPORT.y)
+
+    # -- phase 3: the AI ---------------------------------------------------------------------------------------------
+
+    def content_for_ai(self):
+        """(text, picture, source) the AI tools read: the whole document, the selection, else the page shown."""
+        d = self.document
+        if self.mode != "document" or d is None or self.view is None:
+            return None
+        if self.whole:
+            loader = self.loaders.get(id(d))
+            done = loader.text_done if loader is not None else d.count
+            text = "\n\n".join(self.page_layout(i).text(0, len(self.page_layout(i).words) - 1)
+                               for i in range(done) if self.page_layout(i).words)
+            more = "" if done == d.count else f", pages 1-{done} read so far"
+            return text, None, f"{d.name} (the whole document{more})"
+        sel = self.selection
+        if sel is not None and sel.document == d.name:
+            return sel.text, sel.png, f"{sel.source} ({'an area' if sel.unit == 'area' else 'the selection'})"
+        page = self.view.current
+        lay = self.page_layout(page)
+        text = lay.text(0, len(lay.words) - 1) if lay.words else ""
+        png = None if text.strip() else self._area_png(page, (0, 0, *d.size(page)))
+        return text, png, f"{d.name}, page {page + 1} (the whole page)"
+
+    def run_tool(self, tool: str, detailed: bool = False, level: str = "medium", like=None) -> None:
+        from .results import Result
+        if self.ai is None:
+            self.say("The AI is not available here.")
+            return
+        if like is not None:                            # the same content again (a length, a level, Try again)
+            text, png, source = like.content, like.png, like.source
+        else:
+            got = self.content_for_ai()
+            if got is None:
+                self.say("Open a document first (or, from phase 4, dictate on the board).")
+                return
+            text, png, source = got
+        if not text.strip() and png is None:
+            self.say("There is nothing to read here yet.")
+            return
+        r = Result(tool, source, text, png, self.cloud, detailed, level)
+        self.results.append(r)
+        self.shown_result, self.result_scroll = len(self.results) - 1, 0.0
+        self.log.append(f"ask:{tool}")
+        self._start(r)
+
+    def _start(self, r) -> None:
+        r.status, r.started, r.error = "working", time.perf_counter(), ""
+        r.touch()
+
+        def work():
+            ai = self.ai
+            try:
+                if r.tool == "analyse":
+                    out = ai.analyse(r.content, r.source, png=r.png, cloud=r.cloud)
+                elif r.tool == "summarise":
+                    out = ai.summarise(r.content, r.source, detailed=r.detailed, png=r.png, cloud=r.cloud)
+                elif r.tool == "deep":
+                    out = ai.deep(r.content, r.source, png=r.png, cloud=r.cloud)
+                else:
+                    out = ai.practice(r.content, r.source, level=r.level, png=r.png, cloud=r.cloud)
+            except Exception as e:                          # never a crash: said in the panel
+                out = {"ok": False, "error": f"The AI request failed ({type(e).__name__})."}
+            r.seconds = time.perf_counter() - r.started
+            r.provider = out.get("provider", "") or ""
+            if out.get("ok"):
+                r.data, r.cut, r.status = out["data"], bool(out.get("cut")), "done"
+                r.answers, r.shown = {}, set()
+            else:
+                r.error, r.status = out.get("error") or "The AI could not answer.", "failed"
+            r.touch()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _evaluate(self, r, n: int, answer: str) -> None:
+        q = r.data["questions"][n]
+        r.marking.add(n)
+        r.typing, r.draft = None, ""
+        r.touch()
+
+        def work():
+            try:
+                out = self.ai.evaluate(q, answer, r.content, r.source, cloud=r.cloud)
+            except Exception as e:
+                out = {"ok": False, "error": f"The AI request failed ({type(e).__name__})."}
+            mark = (out["data"] if out.get("ok") else {"verdict": "not marked", "feedback": out.get("error", "")})
+            r.answers[n] = dict(mark, typed=answer)
+            r.marking.discard(n)
+            r.touch()
+        threading.Thread(target=work, daemon=True).start()
+
+    def _press_result(self, name: str) -> None:
+        from .ai import mark_choice
+        r = self.result
+        if r is None:
+            return
+        if name == "res:prev":
+            self.shown_result, self.result_scroll = max(0, self.shown_result - 1), 0.0
+        elif name == "res:next":
+            self.shown_result, self.result_scroll = min(len(self.results) - 1, self.shown_result + 1), 0.0
+        elif name in ("res:up", "res:down"):
+            self.result_scroll += (-1 if name == "res:up" else 1) * RESULTS_VIEW.h * 0.8
+            self._clamp_results()
+        elif name == "res:copy":
+            from .results import plain
+            if r.status != "done":
+                self.say("Nothing to copy yet.")
+            elif self.clipboard is None:
+                self.say("Copy works from the laptop's Document Studio.")
+            else:
+                self.clipboard(plain(r))
+                self.say("Copied: paste it on the laptop (Ctrl+V).")
+        elif name.startswith("length:"):
+            self.run_tool("summarise", detailed=name.endswith("detailed"), like=r)
+        elif name.startswith("level:"):
+            self.run_tool("practice", level=name.split(":")[1], like=r)
+        elif name == "retry":
+            self._start(r)
+        elif name.startswith("q:") and r.status == "done":
+            _, n, action, *rest = name.split(":")
+            n = int(n)
+            if action == "opt" and n not in r.answers:
+                r.answers[n] = mark_choice(r.data["questions"][n], int(rest[0]))
+            elif action == "type":
+                r.typing, r.draft = n, ""
+                self.say("Type the answer on the laptop's keyboard, then Enter.")
+            elif action == "show":
+                r.shown ^= {n}
+            r.touch()
+
+    def _clamp_results(self) -> None:
+        if self.result is None:
+            self.result_scroll = 0.0
+            return
+        _, height = self._result_items()
+        self.result_scroll = min(max(self.result_scroll, 0.0), max(0.0, height - RESULTS_VIEW.h))
+
     def text_status(self) -> tuple[str, str]:
         """(a heading, a line) about the current document's words."""
         d = self.document
@@ -365,15 +668,44 @@ class DocumentStudio:
             self.say(f"{MODES[self.mode]}: the other workspace is kept as it was.")
         elif name in dict(TOOLS):
             self.tool = name
-            self.say(LATER[name])
-        elif name.startswith("ai:"):
-            self.say(LATER["ai"])                       # phase 3: the tool on the selection
+            self.say(SELECT_TIP if name == "select" else LATER[name])
+        elif name.startswith("ai:") or name in ("ctx:analyse", "ctx:summarise"):
+            self.run_tool(name.split(":")[1])
+        elif name == "ctx:clear":
+            self.selection = self.area_start = None
+        elif name == "use_selection":
+            self.whole = False
+            self.say("The AI tools read the selection." if self.selection is not None else
+                     "Nothing is selected: the AI tools read the page shown. " + SELECT_TIP)
+        elif name == "whole":
+            self.whole = not self.whole
+            self.say("The AI tools read the whole document." if self.whole else "The AI tools read the selection "
+                     "(or the page shown).")
+        elif name == "cloud":
+            self.cloud = not self.cloud
+            self.say("Cloud AI on: the content you send may go to Gemini (Google), then Groq." if self.cloud else
+                     "Cloud AI off: the content stays on this laptop (the local AI).")
+        elif name.startswith(("res:", "length:", "level:", "q:")) or name == "retry":
+            self._press_result(name)
         elif name in LATER:
             self.say(LATER[name])
         return None
 
     def key(self, code: int) -> str | None:
         """The laptop: Esc HOME, Tab SWITCH, s / p / e the tools, v VOICE, u OPEN FILE, 1-4 the AI tools."""
+        r = self.result
+        if r is not None and r.typing is not None:      # a practice answer being typed: the keys are its letters
+            if code == 27:
+                r.typing, r.draft = None, ""
+            elif code in (13, 10):
+                if r.draft.strip():
+                    self._evaluate(r, r.typing, r.draft)
+            elif code == 8:
+                r.draft = r.draft[:-1]
+            elif 32 <= code < 0x10000 and chr(code).isprintable():
+                r.draft += chr(code)
+            r.touch()
+            return None
         if code == 27:
             if self.docs_open:                          # Esc closes the Documents list first
                 self.docs_open = False
@@ -419,6 +751,20 @@ class DocumentStudio:
                     self._v.update(x=p[0], y=p[1], moving=True)
         else:
             self._v = None
+        if self.result is not None and two and name is None and RESULTS_VIEW.contains(p):   # a V over the results
+            if self._rv is None:
+                self._rv = {"y": p[1], "moving": False}
+            else:
+                dy = p[1] - self._rv["y"]
+                if self._rv["moving"] or abs(dy) >= DEAD_PX:
+                    self.result_scroll -= dy * SCROLL_GAIN
+                    self._clamp_results()
+                    self._rv.update(y=p[1], moving=True)
+        else:
+            self._rv = None
+        on_pages = (view is not None and self.tool == "select" and not two and name is None and p is not None
+                    and VIEWPORT.contains(p) and not self.docs_open)
+        self._hold_on_pages(t, p if on_pages else None)
         if name != self.held:
             self.held, self.held_since = name, (t if name is not None else None)
             if name != self.done:
@@ -427,6 +773,7 @@ class DocumentStudio:
             (t - self.held_since) / toolbar.DWELL_S)
         if self.held is not None and self.progress >= 1.0:
             self.done, self.progress = self.held, 0.0
+            self._hold["fired"] = p                     # what was pressed may go: nothing selected under it next
             return self.press(self.held[0])
         return None
 
@@ -472,16 +819,32 @@ class DocumentStudio:
                 ("text", (LEFT.x + 22, box.y - 12), "Selection", f(T.SEMI, 15), T.MUTED, "lm"),
                 ("rrect", (box.x, box.y, box.right - 1, box.bottom - 1), 10, T.SURFACE_2, None),
                 ("rrect", (box.x, box.y + 10, box.x + 3, box.bottom - 11), 0, T.ACCENT, None)]
-        if self.selection is None:
+        sel = self.selection
+        if self.whole and self.document is not None:
+            ops.append(("text", (box.x + 16, box.y + 22), "The whole document", f(T.SEMI, 15), T.TEXT, "lm"))
+            for i, line in enumerate(wrap(self.document.name, f(T.UI, 14), box.w - 30)[:2]):
+                ops.append(("text", (box.x + 16, box.y + 46 + 20 * i), line, f(T.UI, 14), T.MUTED, "lm"))
+        elif sel is None:
             ops.append(("text", (box.x + 16, box.y + 22), "Nothing selected yet", f(T.SEMI, 15), T.TEXT, "lm"))
-            for i, line in enumerate(wrap("Choose Select below the page, then drag across the text you want.",
+            for i, line in enumerate(wrap("Choose Select, then hold one finger still on a word of the page.",
                                           f(T.UI, 14), box.w - 30)[:4]):
                 ops.append(("text", (box.x + 16, box.y + 48 + 20 * i), line, f(T.UI, 14), T.MUTED, "lm"))
-        r, on = USE_SELECTION, self.selection is not None
-        ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 10, T.ACCENT if on else T.SURFACE,
-                 None if on else T.EDGE),
-                ("text", (r.x + r.w // 2, r.y + r.h // 2), "Use selection", f(T.SEMI, 16),
-                 T.ON_ACCENT if on else T.OFF, "mm")]
+        else:
+            ops.append(("text", (box.x + 16, box.y + 18), typeset.fit(sel.source, f(T.SEMI, 13), box.w - 30),
+                        f(T.SEMI, 13), T.ACCENT, "lm"))
+            quote = sel.text.replace("\n", " ") or ("A picture (an area of the page)" if sel.png else "")
+            lines = wrap(f"“{quote}”", f(T.ITALIC, 14), box.w - 30)
+            for i, line in enumerate(lines[:5]):
+                ops.append(("text", (box.x + 16, box.y + 40 + 19 * i),
+                            line if i < 4 or len(lines) <= 5 else typeset.fit(line + " ...", f(T.ITALIC, 14),
+                                                                               box.w - 30),
+                            f(T.ITALIC, 14), T.TEXT, "lm"))
+        for r, label, on in ((USE_SELECTION, "Use selection", not self.whole and sel is not None),
+                             (WHOLE_DOC, "Whole document", self.whole)):
+            ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 10, T.ACCENT if on else T.SURFACE,
+                     None if on else T.EDGE),
+                    ("text", (r.x + r.w // 2, r.y + r.h // 2), label, f(T.SEMI, 14),
+                     T.ON_ACCENT if on else T.TEXT, "mm")]
 
     def _desk(self, img: np.ndarray) -> None:
         """The desk and what lies on it: the empty sheet, or the exercise book."""
@@ -534,6 +897,13 @@ class DocumentStudio:
         ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 0, T.SURFACE, None),
                 ("rrect", (r.x, r.y, r.x, r.bottom - 1), 0, T.EDGE, None),
                 ("text", (r.x + 22, TOP + 28), "Results", f(T.SEMI, 15), T.MUTED, "lm")]
+        c = CLOUD                                       # the Cloud AI switch (off: the content stays on the laptop)
+        knob_x = c.right - 22 if self.cloud else c.right - 46
+        ops += [("text", (c.right - 66, c.y + c.h // 2), "Cloud AI", f(T.SEMI, 14), T.ACCENT if self.cloud else
+                 T.MUTED, "rm"),
+                ("rrect", (c.right - 58, c.y + 6, c.right - 10, c.bottom - 7), 12, T.ACCENT if self.cloud else
+                 T.SURFACE_2, None if self.cloud else T.EDGE),
+                ("rrect", (knob_x - 9, c.y + 9, knob_x + 9, c.bottom - 10), 9, T.SURFACE, T.EDGE)]
         if self.results:
             return
         ops.append(("text", (r.x + 22, TOP + 70), "Nothing here yet", f(T.SERIF, 22), T.TEXT, "lm"))
@@ -571,7 +941,7 @@ class DocumentStudio:
         typeset.draw(img, ops)
 
     def static(self) -> np.ndarray:
-        key = (self.mode, self.tool, self.selection is None, len(self.results),
+        key = (self.mode, self.tool, id(self.selection), bool(self.results), self.whole, self.cloud,
                datetime.now().date() if self.mode == "board" else None, id(self.document) if self.document else None,
                self.loader is not None, self.error)
         if self._static is not None and self._static[0] == key:
@@ -725,10 +1095,14 @@ class DocumentStudio:
                 self._card_error(img)
             elif self.view is not None:
                 self._pages(img)
+                self._highlights(img)
                 self._page_bar(img)
+                self._ctx_bar(img)
                 if self.docs_open:
                     self._doc_list(img)
             self._text_status(img)
+        if self.result is not None:
+            self._results_panel(img)
         held = next((t for t in self.targets() if self.held is not None and t.name == self.held[0]
                      and (t.rect.x, t.rect.y) == self.held[1:]), None)
         if held is not None and self.progress > 0.02:
@@ -743,4 +1117,121 @@ class DocumentStudio:
             c = (int(round(cursor[0])), int(round(cursor[1])))
             cv2.circle(img, c, CURSOR_RADIUS, T.TEXT, 5, cv2.LINE_AA)
             cv2.circle(img, c, CURSOR_RADIUS, (255, 255, 255), 3, cv2.LINE_AA)
+            if self.select_progress > 0.05:              # holding still to select: the ring fills
+                cv2.ellipse(img, c, (CURSOR_RADIUS, CURSOR_RADIUS), -90, 0, 360 * min(self.select_progress, 1.0),
+                            T.ACCENT, 6, cv2.LINE_AA)
         return img
+
+    # -- phase 3: drawing the selection and the results ---------------------------------------------------------
+
+    def _highlights(self, img: np.ndarray) -> None:
+        from .selection import boxes
+        view, sel = self.view, self.selection
+        vp = img[VIEWPORT.y:VIEWPORT.bottom, VIEWPORT.x:VIEWPORT.right]
+        if sel is not None and sel.document == self.document.name:
+            for b in boxes(sel, self.page_layout(sel.page)):
+                x0, y0, x1, y1 = (int(round(v)) for v in view.to_viewport(sel.page, b))
+                x0, y0 = max(0, x0 - 2), max(0, y0 - 2)
+                x1, y1 = min(vp.shape[1], x1 + 2), min(vp.shape[0], y1 + 2)
+                if x1 <= x0 or y1 <= y0:
+                    continue
+                if sel.unit != "area":                    # a highlighter: white paper yellow, the black text black
+                    region = vp[y0:y1, x0:x1].astype(np.float32)
+                    marked = region * (np.array(HIGHLIGHT, np.float32) / 255.0)
+                    vp[y0:y1, x0:x1] = (region * (1 - HIGHLIGHT_ALPHA) + marked * HIGHLIGHT_ALPHA).astype(np.uint8)
+                else:
+                    cv2.rectangle(vp, (x0, y0), (x1 - 1, y1 - 1), T.ACCENT, 3, cv2.LINE_AA)
+        if self.area_start is not None:
+            page, ax, ay = self.area_start
+            x, y, _, _ = view.to_viewport(page, (ax, ay, ax, ay))
+            c = (int(x), int(y))
+            cv2.drawMarker(vp, c, T.ACCENT, cv2.MARKER_CROSS, 26, 3, cv2.LINE_AA)
+            cv2.circle(vp, c, 7, T.ACCENT, 2, cv2.LINE_AA)
+
+    def _ctx_bar(self, img: np.ndarray) -> None:
+        f = typeset.font
+        targets = self.ctx_targets()
+        if not targets:
+            return
+        a, b = targets[0].rect, targets[-1].rect
+        ops = [("rrect", (a.x - 5, a.y - 5, b.right + 4, b.bottom + 4), 14, T.TEXT, None)]
+        for t in targets:
+            r = t.rect
+            ops.append(("text", (r.x + r.w // 2, r.y + r.h // 2), t.label, f(T.SEMI, 15), T.ON_ACCENT, "mm"))
+        typeset.draw(img, ops)
+
+    def _results_panel(self, img: np.ndarray) -> None:
+        f = typeset.font
+        ops = []
+        for name, r, glyph in self.nav_rects():
+            enabled = {"res:prev": self.shown_result > 0, "res:next": self.shown_result < len(self.results) - 1,
+                       "res:copy": self.result.status == "done"}.get(name, True)
+            ink = T.TEXT if enabled else T.OFF
+            ops.append(("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 10, T.SURFACE, T.EDGE))
+            if name == "res:copy":
+                ops += [("text", (r.x + 16, r.y + r.h // 2), glyph, f(T.ICON, 14), ink, "mm"),
+                        ("text", (r.x + 29, r.y + r.h // 2), "Copy", f(T.SEMI, 14), ink, "lm")]
+            else:
+                ops.append(("text", (r.x + r.w // 2, r.y + r.h // 2), glyph, f(T.ICON, 16), ink, "mm"))
+        label_x = int(RIGHT.x + 22 + typeset.width("Results", f(T.SEMI, 15)) + 8)
+        ops.append(("text", (label_x, TOP + 28), f"{self.shown_result + 1} of {len(self.results)}", f(T.UI, 13),
+                    T.MUTED, "lm"))
+        typeset.draw(img, ops)
+        items, height = self._result_items()
+        self._clamp_results()
+        v = RESULTS_VIEW
+        key = (self._result_cache[0], int(round(self.result_scroll)))
+        cached = getattr(self, "_panel_cache", None)
+        if cached is not None and cached[0] == key:     # typeset once per answer and scroll (live: ~5 ms a frame)
+            img[v.y:v.bottom, v.x:v.right] = cached[1]
+            self._panel_extras(img, height)
+            return
+        canvas = np.full((v.h, v.w, 3), T.SURFACE, np.uint8)
+        ops = []
+        dy = -int(round(self.result_scroll))
+        for it in items:
+            if it[0] == "box":
+                _, x0, y0, x1, y1, fill, edge = it
+                if y1 + dy < 0 or y0 + dy > v.h:
+                    continue
+                ops.append(("rrect", (x0, y0 + dy, x1 - 1, y1 + dy - 1), 6, fill, edge))
+            elif it[0] == "text":
+                _, x, y, text, font, colour = it
+                if -30 < y + dy < v.h + 30:
+                    ops.append(("text", (x, y + dy), text, font, colour, "lm"))
+            elif it[0] == "target":
+                _, name, x0, y0, x1, y1, label, state = it
+                if y1 + dy < 0 or y0 + dy > v.h:
+                    continue
+                fill, ink, edge = T.SURFACE, T.TEXT, T.EDGE
+                if state == "on":
+                    fill, ink, edge = T.ACCENT_TINT, T.ACCENT, T.ACCENT
+                elif state == "primary":
+                    fill, ink, edge = T.ACCENT, T.ON_ACCENT, None
+                elif state == "good":
+                    from .results import GOOD, TINT_GOOD
+                    fill, ink, edge = TINT_GOOD, GOOD, GOOD
+                elif state == "bad":
+                    from .results import BAD, TINT_BAD
+                    fill, ink, edge = TINT_BAD, BAD, BAD
+                ops += [("rrect", (x0, y0 + dy, x1 - 1, y1 + dy - 1), 10, fill, edge),
+                        ("text", (x0 + 12, (y0 + y1) // 2 + dy), typeset.fit(label, f(T.SEMI, 14), x1 - x0 - 20),
+                         f(T.SEMI, 14), ink, "lm")]
+        typeset.draw(canvas, ops)
+        self._panel_cache = (key, canvas)
+        img[v.y:v.bottom, v.x:v.right] = canvas
+        self._panel_extras(img, height)
+
+    def _panel_extras(self, img: np.ndarray, height: int) -> None:
+        """The scroll bar and, while the AI writes, the moving bar (drawn every frame)."""
+        v = RESULTS_VIEW
+        if height > v.h:                                  # where in the answer: a thin bar at the panel's edge
+            top = int(v.y + v.h * self.result_scroll / height)
+            size = max(24, int(v.h * v.h / height))
+            cv2.line(img, (RIGHT.right - 6, top), (RIGHT.right - 6, min(v.bottom, top + size)), T.EDGE, 4, cv2.LINE_AA)
+        if self.result.status == "working":
+            x0, x1, y = v.x, v.right, v.y + 92
+            width = int((x1 - x0) * 0.3)
+            at = x0 + int((((time.perf_counter() - self.result.started) * 0.45) % 1.0) * (x1 - x0 - width))
+            typeset.draw(img, [("rrect", (x0, y, x1, y + 6), 3, T.SURFACE_2, None),
+                               ("rrect", (at, y, at + width, y + 6), 3, T.ACCENT, None)])

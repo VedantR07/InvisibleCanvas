@@ -251,8 +251,20 @@ and light on the hand; nothing of the other apps is changed.
   page number, zoom out / in, Fit width, **Documents** (the files opened this session: switch between them, each
   keeps its page and zoom). Keys: PgUp / PgDn, the arrows, Home / End, + / -, f, d. Drag-and-drop is not possible on
   the projector's windows.
-- What a later phase brings says so when pressed: phase 3 selecting and the four AI tools, phase 4 the dictation
-  board (voice, pen, eraser), phase 5 questions, follow-ups, search, recent documents.
+- **Phase 3 (built): selecting and the AI.** With **Select**, hold one finger still on a word: its sentence is
+  highlighted; hold again inside it: the whole paragraph; hold on another sentence of the page: the selection grows to
+  it; hold on an empty place, then on the opposite corner: an area (a diagram), sent as a picture to an AI that reads
+  pictures. The selection shows at the left as a quote with its file and page, and a small bar beside it: Analyse,
+  Summarise, Clear. **Analyse**, **Summarise** (Concise or Detailed), **Deep learning** and **Practice** (Easy,
+  Medium, Hard; hold an option to answer a multiple-choice question, or Type answer on the laptop's keyboard and
+  Enter: the AI marks it, says what was missing and what to revise; never "mastered" on one answer) read the
+  selection, else the page shown, or **Whole document**. The answers appear at the right with headings and points;
+  what the AI adds beyond the document is labelled so; earlier answers stay (the arrows), Copy puts one on the
+  laptop's clipboard. **Cloud AI** (off at first, the user's choice): off, everything stays on the laptop (the local
+  AI, Ollama); on, Gemini then Groq may read what you send (then the local AI if they fail); every answer says which
+  AI wrote it and whether the content left the laptop.
+- What a later phase brings says so when pressed: phase 4 the dictation board (voice, pen, eraser), phase 5 questions,
+  follow-ups, search, recent documents.
 - The AI (phase 3, the user's choice): the laptop's local AI first; a visible **Cloud AI** switch lets Gemini, then
   Groq, read the content, and every result says which AI answered and whether anything left the laptop.
 - First drawn dark, as the prompt asked: on the wall in room light the dark panels and grey text nearly vanished, and

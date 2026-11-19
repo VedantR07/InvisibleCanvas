@@ -28,6 +28,38 @@ def add_parser(subparsers) -> None:
     p.set_defaults(func=run)
 
 
+def make_ai(config):
+    """Document Studio's AI over the project's one AI chain (D93/D94; the local AI unless the Cloud AI switch is on)."""
+    from ..ai.provider import shared_provider
+    from ..studio.ai import StudioAI
+    return StudioAI(shared_provider(config.ai, config.root))
+
+
+def copy_to_clipboard(text: str) -> None:
+    """The laptop's clipboard (Win32: Unicode text), for a result's Copy."""
+    import ctypes
+    from ctypes import wintypes
+    k32, u32 = ctypes.windll.kernel32, ctypes.windll.user32
+    k32.GlobalAlloc.restype = wintypes.HGLOBAL
+    k32.GlobalAlloc.argtypes = (wintypes.UINT, ctypes.c_size_t)
+    k32.GlobalLock.restype = wintypes.LPVOID
+    k32.GlobalLock.argtypes = (wintypes.HGLOBAL,)
+    k32.GlobalUnlock.argtypes = (wintypes.HGLOBAL,)
+    u32.SetClipboardData.argtypes = (wintypes.UINT, wintypes.HANDLE)
+    data = text.encode("utf-16-le") + b"\x00\x00"
+    if not u32.OpenClipboard(None):
+        return
+    try:
+        u32.EmptyClipboard()
+        handle = k32.GlobalAlloc(0x0002, len(data))          # GMEM_MOVEABLE
+        ptr = k32.GlobalLock(handle)
+        ctypes.memmove(ptr, data, len(data))
+        k32.GlobalUnlock(handle)
+        u32.SetClipboardData(13, handle)                     # CF_UNICODETEXT: the clipboard owns it now
+    finally:
+        u32.CloseClipboard()
+
+
 def laptop_chooser():
     """The Windows Open dialog on the laptop, with Document Studio's file types (phase 2)."""
     from ..display.file_dialog import choose_file
@@ -40,6 +72,8 @@ def run_in_home(s, hand, clicks: list, studio: DocumentStudio, seconds: float = 
     from ..learning.controller import two_fingers
     if studio.chooser is None:
         studio.chooser = laptop_chooser
+    if studio.clipboard is None:
+        studio.clipboard = copy_to_clipboard
     last_operator, start = 0.0, time.perf_counter()
     print("document-studio: " + HELP)
     first = True
@@ -103,5 +137,5 @@ def run(config, args) -> int:
         if prepared is None:
             print(f"document-studio: {message} (the mouse and the keys still work)")
         hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, not args.no_light)
-        run_in_home(s, hand, clicks, DocumentStudio(s.canvas_size, config.root), args.seconds)
+        run_in_home(s, hand, clicks, DocumentStudio(s.canvas_size, config.root, ai=make_ai(config)), args.seconds)
     return 0

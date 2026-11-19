@@ -72,7 +72,7 @@ def test_every_control_is_inside_the_screen_large_and_apart():
     assert [n for n in names if n.startswith("ai:")] == ["ai:analyse", "ai:summarise", "ai:deep", "ai:practice"]
     for r in rects:
         assert 0 <= r.x and r.right <= 1280 and 0 <= r.y and r.bottom <= 720
-        assert r.h >= 42 and r.w >= 120                                           # big enough for a hand
+        assert r.h >= 42 and r.w >= 100                                           # big enough for a hand
     for i, a in enumerate(rects):
         for b in rects[i + 1:]:
             assert a.right <= b.x or b.right <= a.x or a.bottom <= b.y or b.bottom <= a.y   # no overlap
@@ -107,12 +107,13 @@ def test_one_tool_is_active_and_what_later_phases_bring_is_said_not_pretended():
     assert s.tool == "select"
     s.press("pen")
     assert s.tool == "pen" and "phase 4" in s.notice
-    for name, phase in (("voice", "phase 4"), ("ai:analyse", "phase 3"), ("eraser", "phase 4"),
-                        ("select", "phase 3")):
+    for name, phase in (("voice", "phase 4"), ("eraser", "phase 4")):
         s.press(name)
         assert phase in s.notice, name
-    s.press("use_selection")
-    assert s.notice == "Nothing is selected yet." and s.selection is None and s.results == []
+    s.press("select")
+    assert s.tool == "select" and "Hold one finger still on a word" in s.notice      # phase 3: how to select
+    s.press("ai:analyse")
+    assert s.notice == "The AI is not available here." and s.results == []          # no AI given: said
 
 
 def test_the_laptop_keys_and_a_click_do_what_the_hand_does():
