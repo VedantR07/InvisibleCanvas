@@ -43,7 +43,8 @@ def _longitudinal_points(t):
 
 
 def _dots(points, r=DOT_R):
-    return sh.merge(*(sh.sphere(p, r, 8, 12) for p in points))
+    from .chemistry import atoms_mesh                    # one array operation for all of them (each frame)
+    return atoms_mesh(points, [r] * len(points))
 
 
 def _wavelength_bracket(t):

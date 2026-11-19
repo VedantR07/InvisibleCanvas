@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from invisible_canvas.vlab import shapes as sh
+from invisible_canvas.vlab.subjects import cells, graphs, matter
 from invisible_canvas.vlab.subjects import motion as mo
 from invisible_canvas.vlab.subjects import waves_light as wl
 
@@ -187,3 +188,93 @@ def test_electrons_flow_and_the_bulb_lights_only_with_the_switch_closed():
     assert np.allclose(np.asarray(on.poses["lever"])[:3, :3], np.eye(3))               # closed: lever down
     assert np.asarray(off.poses["lever"])[1, 0] > 0.5                                   # open: lifted
     assert np.allclose(electrons(0.5), electrons(wl.CIRCUIT_CYCLE_S + 0.5))             # no jump at the restart
+
+
+# -- the states of matter ------------------------------------------------------------------------------------------------
+
+def _centres(mesh, per: int):
+    v = mesh[0]
+    return v.reshape(-1, per, 3).mean(axis=1)
+
+
+SPHERE_POINTS = len(sh.sphere((0, 0, 0), 1.0, 14, 22)[0])          # atoms_mesh's unit sphere
+
+
+def test_solid_particles_only_vibrate_liquid_ones_stay_low_and_gas_ones_fill_the_box():
+    for t in (0.0, 3.3, 7.9, 15.2):
+        scene = matter.STATES.scene(t)
+        solid = _centres(scene.geometry["solid"], SPHERE_POINTS) - (matter.CENTRE_X["solid"], 0, 0)
+        assert np.abs(solid - matter.SOLID_HOME).max() <= 0.009        # about fixed places (spacing 0.053)
+        liquid = _centres(scene.geometry["liquid"], SPHERE_POINTS)
+        assert liquid[:, 1].max() < matter.BOX_Y + 0.05                                # the lower part of the box
+        gas = _centres(scene.geometry["gas"], SPHERE_POINTS) - (matter.CENTRE_X["gas"], 0, 0)
+        half = np.array([matter.BOX_W, matter.BOX_H, matter.BOX_D]) / 2 - matter.P_R + 1e-6
+        assert np.all(np.abs(gas - (0, matter.BOX_Y, 0)) <= half)                     # inside its box
+    a, b = (_centres(matter.STATES.scene(t).geometry["gas"], SPHERE_POINTS) for t in (1.0, 1.5))
+    assert np.linalg.norm(b - a, axis=1).mean() > 0.05                                  # and moving fast
+    assert {"solid_box", "liquid_box", "gas_box"} <= matter.STATES.scene(0.0).glass
+
+
+# -- methane burning -----------------------------------------------------------------------------------------------------
+
+def test_burning_methane_keeps_every_atom_and_ends_as_carbon_dioxide_and_water():
+    for t in np.linspace(0, 12, 25):
+        scene = matter.BURNING.scene(float(t))
+        counts = {e: len(scene.geometry[name][0]) // SPHERE_POINTS
+                  for e, name in (("C", "carbon"), ("H", "hydrogen"), ("O", "oxygen"))}
+        assert counts == {"C": 1, "H": 4, "O": 4}                                       # none made, none lost
+    p = matter.PRODUCTS
+    assert np.linalg.norm(p[5] - p[0]) == pytest.approx(np.linalg.norm(p[6] - p[0]))     # O=C=O, straight
+    assert np.dot(p[5] - p[0], p[6] - p[0]) < 0
+    for o, hs in ((7, [b[1] for b in matter.BONDS_AFTER if b[0] == 7]), (8, [b[1] for b in matter.BONDS_AFTER if b[0] == 8])):
+        a, b = (p[h] - p[o] for h in hs)
+        assert math.degrees(math.acos(np.dot(a, b) / np.linalg.norm(a) / np.linalg.norm(b))) == pytest.approx(104.5)
+    breaking, forming = matter.BURNING.scene(3.0), matter.BURNING.scene(7.0)
+    assert breaking.poses["energy"][0, 0] < 0.01 and forming.poses["energy"][0, 0] > 0.2    # energy out as bonds form
+    assert "CO2 + 2H2O" in matter.BURNING.scene(10.0).caption
+
+
+# -- mitosis -------------------------------------------------------------------------------------------------------------
+
+def test_mitosis_goes_through_its_phases_and_shares_the_chromatids_out_equally():
+    names = [cells.PHASES[cells._phase(t)[0]][0] for t in (1, 4, 7, 10, 14, 17)]
+    assert names == ["Interphase", "Prophase", "Metaphase", "Anaphase", "Telophase", "Daughter cells"]
+    plate = cells._chromatids(2, 1.0)
+    assert all(abs(c[0]) == pytest.approx(0.013) for c, *_ in plate)                    # lined up in the middle
+    apart = cells._chromatids(3, 1.0)
+    left = [side for *_, side in apart if side < 0]
+    assert len(left) == len(apart) / 2 == len(cells.CHROMOSOMES)                         # one copy of each, each end
+    assert all(np.sign(c[0]) == side for c, *_, side in apart)
+    two = cells._cell(5, 1.0)[0]
+    assert (two[:, 0] < -0.4).any() and (two[:, 0] > 0.4).any()                          # two cells
+    assert "Prophase" in cells.MITOSIS.scene(4.0).caption and "membrane" in cells.MITOSIS.scene(4.0).glass
+
+
+# -- the sine wave and the conic sections -------------------------------------------------------------------------------
+
+def test_the_point_on_the_circle_and_the_graph_share_the_height_sin_theta():
+    for t in (1.0, 3.0, 6.5):
+        theta = graphs._angle(t)
+        scene = graphs.SINE.scene(t)
+        point = np.asarray(scene.poses["point"]) @ np.array([graphs.CX + graphs.R, graphs.CY, 0.006, 1.0])
+        assert point[0] == pytest.approx(graphs.CX + graphs.R * math.cos(theta), abs=1e-6)
+        assert point[1] == pytest.approx(graphs.CY + graphs.R * math.sin(theta), abs=1e-6)
+        assert graphs._graph_point(theta)[1] == pytest.approx(point[1], abs=1e-6)
+
+
+@pytest.mark.parametrize("tilt, pieces, closed", [(0.0, 1, True), (30.0, 1, True), (60.0, 1, False), (90.0, 2, False)],
+                         ids=["circle", "ellipse", "parabola", "hyperbola"])
+def test_each_tilt_of_the_plane_cuts_its_own_conic(tilt, pieces, closed):
+    runs = graphs.conic_points(tilt)
+    assert len(runs) == pieces
+    pts = np.vstack(runs)
+    n = graphs._plane_normal(tilt)
+    assert np.allclose(pts @ n, graphs.OFFSET, atol=1e-9)                                  # on the plane
+    across = np.hypot(pts[:, 0], pts[:, 2])
+    assert np.allclose(across, np.abs(pts[:, 1]) * math.tan(graphs.ALPHA), atol=1e-9)    # and on the cone
+    if tilt == 0.0:
+        assert np.ptp(across) < 1e-9                                                      # a circle: one radius
+    if tilt == 90.0:
+        assert {int(np.sign(r[:, 1].mean())) for r in runs} == {-1, 1}                    # both halves of the cone
+    assert (len(runs[0]) == 720) is closed
+    assert "Hyperbola" in graphs.CONICS.scene(3 * (graphs.HOLD_S + graphs.MOVE_S) + 1.0).caption

@@ -88,13 +88,18 @@ def sphere(centre=(0, 0, 0), r: float = 0.1, rings: int = 24, segments: int = 36
     t, p = np.meshgrid(th, ph, indexing="ij")
     n = np.stack([np.sin(t) * np.cos(p), np.cos(t), np.sin(t) * np.sin(p)], axis=-1).reshape(-1, 3)
     v = n * r + np.asarray(centre, np.float32)
-    f = []
-    w = segments + 1
-    for i in range(rings):
-        for j in range(segments):
-            a, b, c, d = i * w + j, i * w + j + 1, (i + 1) * w + j, (i + 1) * w + j + 1
-            f += [(a, c, b), (b, c, d)]
-    return _mesh(v, n, f)
+    rows = np.arange(rings)
+    return _mesh(v, n, _grid(rows, rows + 1, segments, segments + 1))
+
+
+def _grid(rows, next_rows, cols: int, width: int) -> np.ndarray:
+    """Two triangles per grid cell, cell by cell (row by row), as the loops before it made them (D106: numpy, the
+    same order: Earth's layers cut the sphere by its triangles' order)."""
+    i, i2 = np.asarray(rows)[:, None], np.asarray(next_rows)[:, None]
+    j = np.arange(cols)[None, :]
+    a, c = i * width + j, i2 * width + j
+    b, e = a + 1, c + 1
+    return np.stack([np.stack([a, c, b], -1), np.stack([b, c, e], -1)], axis=2).reshape(-1, 3)
 
 
 def _frame(direction):
@@ -173,12 +178,8 @@ def torus(centre=(0, 0, 0), axis=(0, 1, 0), r_big: float = 0.3, r_small: float =
     radial = np.cos(T)[..., None] * u + np.sin(T)[..., None] * w
     n = np.cos(Pp)[..., None] * radial + np.sin(Pp)[..., None] * d
     v = np.asarray(centre) + r_big * radial + r_small * n
-    f = []
-    s1 = sides + 1
-    for i in range(segments):
-        for j in range(sides):
-            a, b, c, e = i * s1 + j, i * s1 + j + 1, (i + 1) * s1 + j, (i + 1) * s1 + j + 1
-            f += [(a, b, c), (b, e, c)]
+    rows = np.arange(segments)
+    f = _grid(rows, rows + 1, sides, sides + 1)[:, ::-1]      # (a, b, c), (b, e, c), as the loops made them
     mesh = _mesh(v.reshape(-1, 3), n.reshape(-1, 3), f)
     tri = mesh[0][mesh[2][0]]
     if np.dot(np.cross(tri[1] - tri[0], tri[2] - tri[0]), mesh[1][mesh[2][0][0]]) < 0:
@@ -216,25 +217,21 @@ def tube(path, r: float, sides: int = 12, closed: bool = False) -> Mesh:
         tang = np.roll(p, -1, axis=0) - np.roll(p, 1, axis=0)
     tang /= np.maximum(np.linalg.norm(tang, axis=1, keepdims=True), 1e-12)
     _, u0, _ = _frame(tang[0])
-    us, ws = [], []
-    u = u0
-    for k in range(m):                                    # parallel transport: no twisting
-        u = u - np.dot(u, tang[k]) * tang[k]
-        u /= max(np.linalg.norm(u), 1e-12)
-        us.append(u)
-        ws.append(np.cross(tang[k], u))
+    ux, uy, uz = (float(c) for c in u0)
+    us = []
+    for tx, ty, tz in tang.tolist():                      # parallel transport: no twisting (plain floats: D106,
+        dot = ux * tx + uy * ty + uz * tz                 # a numpy call per point was most of a frame)
+        ux, uy, uz = ux - dot * tx, uy - dot * ty, uz - dot * tz
+        size = max((ux * ux + uy * uy + uz * uz) ** 0.5, 1e-12)
+        ux, uy, uz = ux / size, uy / size, uz / size
+        us.append((ux, uy, uz))
+    us = np.array(us)
+    ws = np.cross(tang, us)
     ang = np.linspace(0, 2 * np.pi, sides + 1)
     n = np.cos(ang)[None, :, None] * np.array(us)[:, None, :] + np.sin(ang)[None, :, None] * np.array(ws)[:, None, :]
     v = p[:, None, :] + r * n
-    f = []
-    s1 = sides + 1
-    rows = m if not closed else m + 1
-    for i in range(rows - 1):
-        i2 = (i + 1) % m
-        for j in range(sides):
-            a, b, c, e = i * s1 + j, i * s1 + j + 1, i2 * s1 + j, i2 * s1 + j + 1
-            f += [(a, c, b), (b, c, e)]
-    mesh = _mesh(v.reshape(-1, 3), n.reshape(-1, 3), f)
+    rows = np.arange((m if not closed else m + 1) - 1)
+    mesh = _mesh(v.reshape(-1, 3), n.reshape(-1, 3), _grid(rows, (rows + 1) % m, sides, sides + 1))
     tri = mesh[0][mesh[2][0]]
     if np.dot(np.cross(tri[1] - tri[0], tri[2] - tri[0]), mesh[1][mesh[2][0][0]]) < 0:
         mesh = (mesh[0], mesh[1], mesh[2][:, ::-1])

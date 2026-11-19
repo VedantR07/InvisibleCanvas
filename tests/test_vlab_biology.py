@@ -56,7 +56,7 @@ def test_the_beating_heart_takes_the_still_hearts_place_with_its_blood_added():
     assert bio.HEART_LIVE.structures[:15] == catalog.HEART.structures
     assert [s.id for s in bio.HEART_LIVE.structures[15:]] == ["blood_poor", "blood_rich"]
     assert bio.HEART_LIVE.file == catalog.HEART.file and bio.HEART_LIVE.inside_at_start
-    assert len(catalog.of_subject(catalog.all_models(), "biology")) == 7
+    assert len(catalog.of_subject(catalog.all_models(), "biology")) == 8        # D106: + mitosis
 
 
 # -- the build ---------------------------------------------------------------------------------------------------------
