@@ -1,5 +1,7 @@
 """Document Studio's AI (brain.md D107, phase 3): ANALYSE, SUMMARISE (short or detailed), DEEP LEARNING and PRACTICE
 (questions, then marking a typed answer) on what the user chose: the selection, the page or the whole document.
+Phase 5: ASK, a question about the content or about an answer on show, with the conversation so far (follow-ups
+without selecting again).
 
 Through the project's one AI chain (`ai.provider.AIProvider`, D93/D94): the user's choice for Document Studio is the
 local AI first; only with the Cloud AI switch on may Gemini, then Groq, read the content (`private` otherwise: the
@@ -18,7 +20,9 @@ from ..ai.client import NO_GUESS
 
 MAX_CHARS = 9000                      # the content sent (the local model's context is 8192 tokens, as AI Learning's)
 OLLAMA_OPTIONS = {"num_ctx": 8192, "repeat_penalty": 1.15}
-MAX_TOKENS = {"analyse": 1400, "summarise": 1100, "deep": 2600, "practice": 2000, "evaluate": 600}
+MAX_TOKENS = {"analyse": 1400, "summarise": 1100, "deep": 2600, "practice": 2000, "evaluate": 600, "ask": 900}
+ASK_HISTORY = 4                       # earlier questions and answers sent with a follow-up
+EXPLANATION_CHARS = 2500              # the answer on show, sent with a question about it
 LEVELS = ("easy", "medium", "hard")
 
 BASE = ("You are a patient teacher helping a student with a document on a classroom smart board. Your text is shown "
@@ -114,6 +118,17 @@ EVAL_SCHEMA = {"type": "object", "properties": {
     "required": ["verdict", "feedback", "correct_answer", "mistakes", "revise"]}
 
 
+ASK_TASK = ("Answer the student's QUESTION about the content{about}. `answer`: a direct answer in 1-4 sentences, "
+            "using what the content says. `from_content`: true when the content (or the explanation on show) answers "
+            "the question, false when it does not. `points`: 0-4 short supporting points from the content. `beyond`: "
+            "0-3 notes from general knowledge, only when they help, never presented as the content's. If the content "
+            "does not answer the question, say so plainly in `answer` and give general knowledge only in `beyond`. A "
+            "follow-up refers to the conversation so far.")
+ASK_SCHEMA = {"type": "object", "properties": {
+    "answer": _s(700), "from_content": {"type": "boolean"}, "points": _list(_s(260), 4), "beyond": _list(_s(300), 3)},
+    "required": ["answer", "from_content", "points", "beyond"]}
+
+
 def content_block(text: str, source: str) -> tuple[str, bool]:
     """The content as the request gives it (cut at `MAX_CHARS`, said), and whether it was cut."""
     text = re.sub(r"[ \t]+", " ", text or "").strip()
@@ -181,6 +196,23 @@ class StudioAI:
                 return {"ok": False, "error": "The AI's questions could not be used; try again.",
                         "provider": out["provider"]}
         return out
+
+    def ask(self, question: str, text, source, history=(), explanation: str = "", png=None, cloud=False) -> dict:
+        """A question about the content (or about the answer on show, `explanation`), with the conversation so far
+        (`history`: (question, answer) pairs, the last `ASK_HISTORY` sent)."""
+        content, cut = content_block(text, source)
+        parts = [ASK_TASK.format(about=" and the explanation on show" if explanation else "")]
+        if explanation:
+            ex = explanation.strip()
+            if len(ex) > EXPLANATION_CHARS:
+                ex = ex[:EXPLANATION_CHARS].rsplit(" ", 1)[0] + " ..."
+            parts.append("THE EXPLANATION ON SHOW (written earlier by the AI about this content):\n" + ex)
+        turns = [(str(q).strip(), str(a).strip()) for q, a in list(history)[-ASK_HISTORY:] if str(q).strip()]
+        if turns:
+            said = "\n".join(f"Student: {q}\nTeacher: {a[:500]}" for q, a in turns)
+            parts.append("THE CONVERSATION SO FAR:\n" + said)
+        parts.append(f"QUESTION: {question.strip()}")
+        return self._ask("ask", "\n\n".join(parts), ASK_SCHEMA, content, png, cloud) | {"cut": cut}
 
     def evaluate(self, question: dict, answer: str, text, source, cloud=False) -> dict:
         content, _ = content_block(text, source)

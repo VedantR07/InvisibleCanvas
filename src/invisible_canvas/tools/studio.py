@@ -54,6 +54,13 @@ def make_voice(config):
     return Dictation(listener, v.device)
 
 
+def make_session(config):
+    """Phase 5: Document Studio's session on this laptop (`data/studio/session.json`, git-ignored)."""
+    from ..studio.session import Session
+    folder = config.root / "data" / "studio"
+    return Session(folder / "session.json", folder / "converted")
+
+
 def copy_to_clipboard(text: str) -> None:
     """The laptop's clipboard (Win32: Unicode text), for a result's Copy."""
     import ctypes
@@ -170,5 +177,6 @@ def run(config, args) -> int:
             print(f"document-studio: {message} (the mouse and the keys still work)")
         hand = None if prepared is None else HandCursor(s, tracker, prepared.mapper, not args.no_light)
         run_in_home(s, hand, clicks, DocumentStudio(s.canvas_size, config.root, ai=make_ai(config),
-                                                    voice=make_voice(config)), args.seconds)
+                                                    voice=make_voice(config), session=make_session(config)),
+                    args.seconds)
     return 0

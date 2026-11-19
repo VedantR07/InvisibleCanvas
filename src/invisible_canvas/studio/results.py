@@ -1,6 +1,7 @@
 """Document Studio's results (brain.md D107, phase 3): one AI answer laid out for the right-hand panel (headings,
 paragraphs, points, terms, tables, code; what is from the document kept apart from what goes beyond it), its
-buttons (summary length, practice level, the answers to the questions), and as plain text (Copy).
+buttons (summary length, practice level, the answers to the questions), and as plain text (Copy). Phase 5: the
+questions asked about it (`turns`), each answer's part from the document kept apart from general knowledge.
 
 `layout(result, width)` -> (items, height): items are ("text", x, y, text, font, colour), ("box", x0, y0, x1, y1,
 fill, edge) and ("target", name, x0, y0, x1, y1, label, state) in the content's own coordinates (y down from 0); the
@@ -15,7 +16,8 @@ from ..canvas import text as typeset
 from ..style import rgb
 from . import theme as T
 
-TITLES = {"analyse": "Analysis", "summarise": "Summary", "deep": "Deep learning", "practice": "Practice"}
+TITLES = {"analyse": "Analysis", "summarise": "Summary", "deep": "Deep learning", "practice": "Practice",
+          "ask": "Questions"}
 WHO = {"ollama": "Local AI, on this laptop", "gemini": "Gemini: the content was sent to Google",
        "groq": "Groq: the content was sent to Groq"}
 KIND_NAMES = {"mcq": "Multiple choice", "short": "Short answer", "conceptual": "Conceptual",
@@ -47,9 +49,28 @@ class Result:
     draft: str = ""
     marking: set = field(default_factory=set)     # practice: typed answers being marked by the AI
     version: int = 0                              # changes when the result changes (the panel redraws it)
+    turns: list = field(default_factory=list)     # phase 5: questions asked about it: Turn, in order
+    follow: bool = False                          # phase 5: a question asked or answered: the panel shows it
 
     def touch(self) -> None:
         self.version += 1
+
+    def history(self) -> list[tuple[str, str]]:
+        """(question, answer) of the questions answered so far, for a follow-up."""
+        return [(t.question, (t.data or {}).get("answer", "")) for t in self.turns if t.status == "done"]
+
+
+@dataclass
+class Turn:
+    """Phase 5: one question asked about a result (or about the content: a "Questions" result) and its answer."""
+    question: str
+    cloud: bool = False
+    status: str = "working"
+    started: float = field(default_factory=time.perf_counter)
+    data: dict | None = None
+    provider: str = ""
+    error: str = ""
+    seconds: float = 0.0
 
 
 class _Lay:
@@ -130,12 +151,16 @@ def _list(v):
     return [x for x in (v or []) if (x if isinstance(x, dict) else str(x).strip())]
 
 
-def layout(r: Result, width: int):
-    """The result's items and its height (content coordinates)."""
+def layout(r: Result, width: int, turns: bool = True):
+    """The result's items and its height (content coordinates); `turns`: with the questions asked about it."""
     L = _Lay(width)
     f = typeset.font
     L.text(TITLES[r.tool], f(T.SERIF, 21), T.TEXT, gap=2, lead=28)
     L.text(r.source, f(T.UI, 13), T.MUTED, gap=0, lead=18)
+    if r.tool == "ask":                                   # phase 5: only questions: their answers are the result
+        L.y += 6
+        _turns(L, r)
+        return L.items, L.y + 12
     if r.status == "working":
         L.text(f"Working... {int(time.perf_counter() - r.started)} s", f(T.SEMI, 15), T.ACCENT, gap=4)
         L.text("The local AI can take a minute; the cloud AI a few seconds." if not r.cloud else
@@ -217,7 +242,47 @@ def layout(r: Result, width: int):
                     L.bullets(items)
     elif r.tool == "practice":
         _practice(L, r, d)
+    if r.turns and turns:
+        L.y += 6
+        L.items.append(("box", 0, L.y, L.w, L.y + 1, T.EDGE, None))
+        L.y += 8
+        _turns(L, r)
     return L.items, L.y + 12
+
+
+def _turns(L: _Lay, r: Result) -> None:
+    """Phase 5: the questions and their answers: what the document says, then (labelled) general knowledge."""
+    f = typeset.font
+    where = "the board" if r.source.startswith("Dictation board") else "the document"
+    for n, t in enumerate(r.turns):
+        top = L.y
+        L.y += 6
+        L.text("You asked", f(T.SEMI, 12), T.ACCENT, indent=10, gap=0, lead=16)
+        L.text(t.question, f(T.SEMI, 15), T.TEXT, indent=10, gap=6)
+        L.items.insert(0, ("box", 0, top, L.w, L.y, T.ACCENT_TINT, None))
+        L.y += 8
+        if t.status == "working":
+            L.text(f"Thinking... {int(time.perf_counter() - t.started)} s", f(T.SEMI, 14), T.ACCENT)
+            continue
+        if t.status == "failed":
+            L.text(t.error, f(T.UI, 14), BAD, gap=6)
+            L.target(f"turn:{n}:retry", "Ask again", 40, "primary", width=140)
+            L.y += 50
+            continue
+        d = t.data or {}
+        grounded = bool(d.get("from_content", True))
+        L.text(f"From {where}" if grounded else f"Not in {where}: general knowledge", f(T.SEMI, 12),
+               GOOD if grounded else PART, gap=0, lead=16)
+        L.text(d.get("answer", ""))
+        if _list(d.get("points")):
+            L.bullets(_list(d.get("points")))
+        if _list(d.get("beyond")):
+            L.text(f"Beyond {where}: general knowledge from the AI", f(T.ITALIC, 13), T.MUTED, gap=2, lead=18)
+            L.bullets(_list(d.get("beyond")), T.MUTED)
+        who = WHO.get(t.provider, t.provider or "")
+        if who:
+            L.text(f"{who} · {t.seconds:.0f} s" if t.seconds else who, f(T.UI, 12),
+                   T.MUTED if t.provider == "ollama" else T.ACCENT, gap=8, lead=16)
 
 
 def _practice(L: _Lay, r: Result, d: dict) -> None:
@@ -276,10 +341,11 @@ def _practice(L: _Lay, r: Result, d: dict) -> None:
                     L.text(q["explanation"], colour=T.MUTED, size=14, lead=20)
 
 
-def plain(r: Result) -> str:
-    """The result as plain text (Copy)."""
+def plain(r: Result, turns: bool = True) -> str:
+    """The result as plain text (Copy; without the questions: what a question about it sends as the answer on
+    show)."""
     lines = [f"{TITLES[r.tool]} ({r.source})", WHO.get(r.provider, ""), ""]
-    for item in layout(r, 600)[0]:
+    for item in sorted((i for i in layout(r, 600, turns)[0] if i[0] == "text"), key=lambda i: i[2]):
         if item[0] == "text" and item[3] not in ("•",):
             lines.append(item[3])
     return "\n".join(x for x in lines if x is not None).strip() + "\n"

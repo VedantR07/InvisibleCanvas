@@ -375,7 +375,8 @@ def run(config: Config, args) -> int:
                 print(f"home: opening {STUDIO_NAME} ({'held' if progress >= 1.0 else 'key / click'})")
                 studio_tool.run_in_home(s, hand, clicks, DocumentStudio(size, config.root,
                                                                         ai=studio_tool.make_ai(config),
-                                                                        voice=studio_tool.make_voice(config)))
+                                                                        voice=studio_tool.make_voice(config),
+                                                                        session=studio_tool.make_session(config)))
                 held_app, held_since, message = None, None, ""
                 print("home: back on the home screen")
                 continue

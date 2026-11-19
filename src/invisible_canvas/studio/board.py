@@ -375,11 +375,9 @@ class Board:
         if self.ink.strokes:
             clip = img[y0:y1, x0:x1]
             shift = first * lay.line_height
-            for st in self.ink.strokes.values():
-                b = st.bounds()
-                if b[3] - shift < 0 or b[1] - shift > y1 - y0:
-                    continue
-                draw_stroke(clip, st, shift=(0, shift), view=_Shift())
+            shown = [st for st in self.ink.strokes.values()
+                     if not (st.bounds()[3] - shift < 0 or st.bounds()[1] - shift > y1 - y0)]
+            draw_ink(clip, shown, view=_Shift(), shift=(0, shift))
         if self.column_shown():
             self.draw_column(img)
 
@@ -403,6 +401,24 @@ class Board:
         typeset.draw(img, ops)
 
 
+def draw_ink(img: np.ndarray, strokes, view=None, shift=(0, 0)) -> None:
+    """Strokes drawn in order; a highlighter's (phase 5) see-through, as a highlighter on paper (the text under it
+    stays dark), the others as ink."""
+    marks = [st for st in strokes if tuple(st.color) == T.HIGHLIGHTER]
+    if marks:
+        mask = np.zeros(img.shape[:2], np.uint8)
+        for st in marks:
+            draw_stroke(mask, st, colour=255, view=view, shift=shift)
+        on = mask > 0
+        if on.any():
+            region = img[on].astype(np.float32)
+            marked = region * (np.array(T.HIGHLIGHTER, np.float32) / 255.0)
+            img[on] = (region * (1 - T.HIGHLIGHTER_ALPHA) + marked * T.HIGHLIGHTER_ALPHA).astype(np.uint8)
+    for st in strokes:
+        if tuple(st.color) != T.HIGHLIGHTER:
+            draw_stroke(img, st, view=view, shift=shift)
+
+
 class _Shift:
     """`draw_stroke`'s view for the board: content coordinates moved up by the lines scrolled past (its `shift`)."""
     scale = 1.0
@@ -412,8 +428,8 @@ class _Shift:
         return a
 
 
-def new_stroke(board: Board, wall_point) -> Stroke:
-    st = Stroke(board.ink.new_id(), PEN, PEN_PX)
+def new_stroke(board: Board, wall_point, colour=PEN, width: float = PEN_PX) -> Stroke:
+    st = Stroke(board.ink.new_id(), tuple(colour), width)
     st.append(board.to_content(wall_point))
     return st
 

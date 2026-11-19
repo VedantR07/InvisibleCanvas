@@ -227,7 +227,7 @@ tracking and light on the hand: nothing of Invisible Canvas or AI Learning is ch
   cards are written in the code, not by an AI.
 - **Not built yet** (next phases): the AI's explanations, Learn mode, voice commands, experiments and the quiz.
 
-## Document Studio (D107, being built phase by phase)
+## Document Studio (D107, built in five phases)
 
 A separate application: **Upload documents, explore concepts and learn with AI.** The sixth app on the home screen
 (a page with a spark, on purple; key **6** on the laptop), or alone: `python -m invisible_canvas document-studio`.
@@ -279,8 +279,23 @@ and light on the hand; nothing of the other apps is changed.
   beside it: Analyse, Summarise, **Delete**, Clear. The AI tools read the selected words, or the whole board (with a
   picture of it when there is handwriting). **Switch** keeps both: the document's page, zoom, selection and notes; the
   board's text, writing and selection (dictation stops when the board is left). Keys: z / y undo / redo, v Voice.
-  Kept for this session only (saving sessions is phase 5).
-- Phase 5 brings questions and follow-ups, search, recent documents and sessions.
+  Kept with the session (phase 5).
+- **Phase 5 (built): questions, sessions, Find, better selecting and notes.**
+  - **Ask** (the box at the foot of Results): type a question on the laptop and Enter, or press the mic and say it.
+    The line above the box says what it is about: the answer on show (a follow-up: no need to select again; the AI
+    is given the answer and the questions so far), or, once you select something else, turn the page or switch, what
+    is selected now. Each answer says whether it comes **from the document** (or the board) or is **general
+    knowledge**, kept apart under "Beyond the document".
+  - **The session** stays on the laptop (`data/studio/session.json`) and comes back when Document Studio opens again:
+    the dictation board, the AI's answers and questions, and the **recent documents** (on the empty page, and in
+    Documents), each reopening at its page and zoom with its notes (only if the file has not changed since). **Clear
+    session** (press it twice) forgets all of it and removes Document Studio's converted copies of Office files; your
+    own files are never touched. Cloud AI always starts off.
+  - **Find** (on the page bar, or / or Ctrl+F on the laptop): type a word or words in a row; every place on every
+    page is marked, the view goes to each in turn (previous / next; Esc closes).
+  - **Select by dragging**: with Select, point and drag across words (on a page or on the board) to select from the
+    first to the last. **Pen again** opens its inks: red, blue, green, black, and a see-through **marker** that
+    highlights like a real one (the words stay readable); each workspace keeps its own.
 - The AI (phase 3, the user's choice): the laptop's local AI first; a visible **Cloud AI** switch lets Gemini, then
   Groq, read the content, and every result says which AI answered and whether anything left the laptop.
 - First drawn dark, as the prompt asked: on the wall in room light the dark panels and grey text nearly vanished, and

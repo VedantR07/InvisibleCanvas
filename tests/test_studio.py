@@ -70,9 +70,10 @@ def test_every_control_is_inside_the_screen_large_and_apart():
     names = [t.name for t in s.targets()]
     assert {"home", "upload", "use_selection", "select", "pen", "eraser", "switch", "voice"} <= set(names)
     assert [n for n in names if n.startswith("ai:")] == ["ai:analyse", "ai:summarise", "ai:deep", "ai:practice"]
-    for r in rects:
+    for t in s.targets():
+        r = t.rect
         assert 0 <= r.x and r.right <= 1280 and 0 <= r.y and r.bottom <= 720
-        assert r.h >= 42 and r.w >= 100                                           # big enough for a hand
+        assert r.h >= 42 and r.w >= (44 if t.name == "ask:voice" else 100)        # big enough for a hand (the mic: an icon)
     for i, a in enumerate(rects):
         for b in rects[i + 1:]:
             assert a.right <= b.x or b.right <= a.x or a.bottom <= b.y or b.bottom <= a.y   # no overlap
