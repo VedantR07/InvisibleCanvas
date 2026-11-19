@@ -107,7 +107,7 @@ def test_one_tool_is_active_and_what_later_phases_bring_is_said_not_pretended():
     assert s.tool == "select"
     s.press("pen")
     assert s.tool == "pen" and "phase 4" in s.notice
-    for name, phase in (("upload", "phase 2"), ("voice", "phase 4"), ("ai:analyse", "phase 3"), ("eraser", "phase 4"),
+    for name, phase in (("voice", "phase 4"), ("ai:analyse", "phase 3"), ("eraser", "phase 4"),
                         ("select", "phase 3")):
         s.press(name)
         assert phase in s.notice, name
@@ -169,7 +169,8 @@ def test_open_file_is_on_the_bar_and_on_the_empty_page_and_each_is_held_on_its_o
     page_button = uploads[1].rect
     p = (page_button.x + 20, page_button.y + 20)
     s.update(0.0, p)
-    assert s.update(toolbar.DWELL_S + 0.01, p) is None and s.log == ["upload"] and "phase 2" in s.notice
+    assert s.update(toolbar.DWELL_S + 0.01, p) is None and s.log == ["upload"] and s.want_file        # phase 2: the dialog
+    s.want_file = False
     s.press("switch")
     assert [t.name for t in s.targets()].count("upload") == 1                     # the board: the bar's only
     s.ignore_hand_at((uploads[0].rect.x + 5, uploads[0].rect.y + 5), 10.0)        # the hand that opened the app

@@ -240,10 +240,19 @@ and light on the hand; nothing of the other apps is changed.
   the right, and a floating toolbar under the page: Select, Pen, Eraser, Switch (the document or the dictation board:
   each kept as it was), Voice; Open file and Home at the top. Hold the hand on a button to press it, or on the laptop:
   Esc Home, Tab Switch, s / p / e the tools, v Voice, u Open file, 1-4 the AI tools, or click the projector's window.
-- What a later phase brings says so when pressed: phase 2 opening documents (PDF; Word and PowerPoint converted to PDF
-  by the Microsoft Office installed on the laptop, the original untouched; text files; pictures and scanned pages
-  read by Windows' own offline OCR), phase 3 selecting and the four AI tools, phase 4 the dictation board (voice,
-  pen, eraser), phase 5 questions, follow-ups, recent documents.
+- **Phase 2 (built): documents.** **Open file** (or o on the laptop) opens the Windows Open dialog on the laptop;
+  the file opens in the background while a card says what is happening (or why it could not be opened, with Open
+  another file and Back). PDF; Word (DOCX, DOC, RTF) and PowerPoint (PPTX, PPT) exported to PDF by the Microsoft Office
+  installed on the laptop (read-only: the original is never changed; the PDF kept in `data/studio/converted/`, so
+  opening it again is instant); text files (laid out in pages); pictures (PNG, JPG, BMP, TIFF). Scanned pages and
+  pictures are read by Windows' own offline OCR (`pip install -e .[studio]`), so their words can be selected
+  (phase 3); the sidebar's foot says whether the text is ready. On the desk the pages lie one under the other: **two
+  fingers apart (a V)** move them up and down (and sideways when zoomed in); the page bar: previous / next page, the
+  page number, zoom out / in, Fit width, **Documents** (the files opened this session: switch between them, each
+  keeps its page and zoom). Keys: PgUp / PgDn, the arrows, Home / End, + / -, f, d. Drag-and-drop is not possible on
+  the projector's windows.
+- What a later phase brings says so when pressed: phase 3 selecting and the four AI tools, phase 4 the dictation
+  board (voice, pen, eraser), phase 5 questions, follow-ups, search, recent documents.
 - The AI (phase 3, the user's choice): the laptop's local AI first; a visible **Cloud AI** switch lets Gemini, then
   Groq, read the content, and every result says which AI answered and whether anything left the laptop.
 - First drawn dark, as the prompt asked: on the wall in room light the dark panels and grey text nearly vanished, and

@@ -13,8 +13,10 @@ FILE_TYPES = [("Images and PDF", "*.png *.jpg *.jpeg *.pdf"), ("PDF", "*.pdf"), 
               ("All files", "*.*")]
 
 
-def choose_file(title: str = "Open an image or a PDF to project", initial_dir: Path | None = None) -> Path | None:
-    """The chosen file, or None when the dialog was cancelled."""
+def choose_file(title: str = "Open an image or a PDF to project", initial_dir: Path | None = None,
+                file_types=None) -> Path | None:
+    """The chosen file, or None when the dialog was cancelled. `file_types`: the dialog's filters (D107: Document
+    Studio's; Invisible Canvas keeps `FILE_TYPES`)."""
     import tkinter as tk
     from tkinter import filedialog
 
@@ -22,7 +24,7 @@ def choose_file(title: str = "Open an image or a PDF to project", initial_dir: P
     root.withdraw()
     root.attributes("-topmost", True)
     try:
-        name = filedialog.askopenfilename(parent=root, title=title, filetypes=FILE_TYPES,
+        name = filedialog.askopenfilename(parent=root, title=title, filetypes=file_types or FILE_TYPES,
                                           initialdir=str(initial_dir or Path.home()))
     finally:
         root.destroy()

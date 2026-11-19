@@ -54,6 +54,18 @@ browser = [
 vlab = [
     "moderngl>=5.12,<6",
 ]
+# D107 Document Studio: Windows' own offline OCR for scanned pages and pictures (pywinrt's bindings: MIT, free;
+# 4.2.0 / 10.0.28000 tested; the user's choice). PDFs use pypdfium2 (above); Word and PowerPoint use the Office installed
+# on the laptop (no package).
+studio = [
+    "winrt-runtime>=4.2,<5",
+    "winrt-Windows.Media.Ocr",
+    "winrt-Windows.Graphics.Imaging",
+    "winrt-Windows.Storage.Streams",
+    "winrt-Windows.Foundation",
+    "winrt-Windows.Foundation.Collections",
+    "winrt-Windows.Globalization",
+]
 # D75 voice writing (brain.md section 9.19): speech to text on this laptop, free and offline (MIT). The model folder
 # (models/whisper/base.en) is downloaded separately. sounddevice (the microphone) already comes with MediaPipe.
 voice = [

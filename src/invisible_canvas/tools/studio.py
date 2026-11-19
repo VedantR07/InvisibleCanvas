@@ -14,7 +14,8 @@ import cv2
 from ..studio.app import MODES, DocumentStudio
 from .tracking_session import draw_skeleton
 
-HELP = "hold on a button | Tab: switch workspace | s / p / e: tools | v: voice | u: upload | 1-4: AI tools | ESC: back"
+HELP = ("hold on a button | V: scroll | o: open a file | PgUp / PgDn, arrows, + / -, f: the pages | d: documents | "
+        "Tab: switch workspace | s / p / e: tools | v: voice | 1-4: AI tools | ESC: back")
 
 
 def add_parser(subparsers) -> None:
@@ -27,8 +28,18 @@ def add_parser(subparsers) -> None:
     p.set_defaults(func=run)
 
 
+def laptop_chooser():
+    """The Windows Open dialog on the laptop, with Document Studio's file types (phase 2)."""
+    from ..display.file_dialog import choose_file
+    from ..studio.documents import FILE_TYPES
+    return choose_file("Open a document in Document Studio", file_types=FILE_TYPES + [("All files", "*.*")])
+
+
 def run_in_home(s, hand, clicks: list, studio: DocumentStudio, seconds: float = 0) -> str:
     """Until HOME (or Esc): "home"."""
+    from ..learning.controller import two_fingers
+    if studio.chooser is None:
+        studio.chooser = laptop_chooser
     last_operator, start = 0.0, time.perf_counter()
     print("document-studio: " + HELP)
     first = True
@@ -40,8 +51,15 @@ def run_in_home(s, hand, clicks: list, studio: DocumentStudio, seconds: float = 
         if first:                                        # the hand that opened it: nothing pressed under it
             studio.ignore_hand_at(cursor, now)
             first = False
-        if studio.update(now, cursor) == "home":
+        two = hand is not None and two_fingers(hand.shape)
+        if studio.update(now, cursor, two) == "home":
             return "home"
+        if studio.want_file:                             # OPEN FILE: the wall says to look at the laptop, then the
+            s.projector.show(studio.frame(cursor, light))   # dialog (it waits for the user's choice)
+            cv2.waitKey(1)
+            studio.choose_file()
+            studio.ignore_hand_at(cursor, time.perf_counter())
+            continue
         for c in clicks:
             studio.now = now
             if studio.click(c) == "home":
@@ -62,7 +80,8 @@ def run_in_home(s, hand, clicks: list, studio: DocumentStudio, seconds: float = 
             view = seen.image.copy()
             if hand is not None and hand.landmarks is not None:
                 draw_skeleton(view, hand.landmarks)
-            s.operator.show(view, lines=["DOCUMENT STUDIO", f"{MODES[studio.mode]}, tool: {studio.tool}", HELP])
+            doc = studio.document.name if studio.document is not None else "no document"
+            s.operator.show(view, lines=["DOCUMENT STUDIO", f"{MODES[studio.mode]} ({doc}), tool: {studio.tool}", HELP])
 
 
 def run(config, args) -> int:

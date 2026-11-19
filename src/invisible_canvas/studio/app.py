@@ -13,11 +13,21 @@ Laid out like a document app (the user: "make it look good, non-AI-generated, vi
   u OPEN FILE, 1-4 the AI tools; a click on the projector's window presses as the hand does.
 - Phase 1 builds the application and its interface: what comes in a later phase says so when it is pressed (the
   user's rule: nothing that does not work shown as working). The two workspaces are kept apart from the start:
-  switching never clears either."""
+  switching never clears either.
+- Phase 2, documents: OPEN FILE asks the runner for the laptop's Open dialog (`want_file`; `chooser`), then the file
+  opens in the background (`documents.Loader`: a card says what is happening, or why it failed); the pages lie on
+  the desk one under the other (`viewer.DocView`): two fingers apart (a V) over them scroll (and pan when zoomed in),
+  the page bar above them: previous / next page, the page number, zoom out / in, fit width, Documents (the files
+  opened this session: switch between them, each keeps its page and zoom). Keys: PgUp / PgDn, the arrows, Home /
+  End, + / - zoom, f fit width, o OPEN FILE, d Documents. The sidebar's foot says whether the text can be selected
+  (the file's own, or read by OCR)."""
 
 from __future__ import annotations
 
+import math
+import os
 from datetime import datetime
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -25,7 +35,9 @@ import numpy as np
 from ..canvas import app_icons, toolbar
 from ..canvas import text as typeset
 from ..learning.layout import Rect
+from . import documents as docs
 from . import theme as T
+from .viewer import ZOOMS, DocView
 
 TITLE = "Document Studio"
 TAGLINE = "Upload documents, explore concepts and learn with AI."
@@ -49,7 +61,6 @@ NOTICE_S = 4.5
 CURSOR_RADIUS = 38
 MODES = {"document": "Document", "board": "Dictation board"}
 LATER = {   # what a later phase brings, said when it is asked for now
-    "upload": "Opening files comes in phase 2: PDF, then Word, PowerPoint, text files and pictures.",
     "voice": "Voice dictation comes in phase 4.",
     "select": "Selecting text comes in phase 3.",
     "pen": "Writing with the pen comes in phase 4.",
@@ -96,6 +107,45 @@ SHEET_H = 500                                            # the empty document: a
 SHEET = Rect(PAGE_AREA.x + (PAGE_AREA.w - int(SHEET_H / 1.414)) // 2, PAGE_AREA.y + 8, int(SHEET_H / 1.414), SHEET_H)
 OPEN_BUTTON = Rect(SHEET.x + (SHEET.w - 170) // 2, SHEET.y + 318, 170, 48)
 NOTEBOOK = Rect(PAGE_AREA.x, PAGE_AREA.y, PAGE_AREA.w, PAGE_AREA.h)
+# phase 2: the page bar over the desk, the pages under it (above the toolbar), the cards, the Documents list
+PAGE_BAR_Y, PAGE_BAR_H, ICON_W = TOP + 10, 46, 58
+VIEWPORT = Rect(CENTRE.x, TOP + 64, CENTRE.w, BAR_Y - 6 - 8 - (TOP + 64))
+CARD = Rect(CENTRE.x + 110, TOP + 150, CENTRE.w - 220, 236)
+RETRY = Rect(CARD.x + (CARD.w - 220) // 2, CARD.bottom - 66, 220, 46)
+DOC_ROW_H, DOC_ROWS = 50, 6
+SCROLL_GAIN = 1.5                     # the page moves this much for the hand's movement (as the browser on the wall)
+DEAD_PX = 6.0
+MOVES = {0x220000: ("scroll", 1), 0x210000: ("scroll", -1), 0x280000: ("scroll", 60), 0x260000: ("scroll", -60),
+         0x270000: ("pan", 60), 0x250000: ("pan", -60), 0x240000: ("end", -1), 0x230000: ("end", 1)}
+# ... PgDn, PgUp (a screen less a tenth), down, up, right, left (60 px), Home, End (the first / last page)
+EXTRA_GLYPH = {"prev": "", "next": "", "zoom_out": "", "zoom_in": "", "fit": "",
+               "docs": "", "error": "", "check": ""}
+BAR_GLYPH = {"page:prev": EXTRA_GLYPH["prev"], "page:next": EXTRA_GLYPH["next"], "zoom:out": EXTRA_GLYPH["zoom_out"],
+             "zoom:in": EXTRA_GLYPH["zoom_in"], "zoom:fit": EXTRA_GLYPH["fit"], "docs": EXTRA_GLYPH["docs"]}
+
+
+def page_bar() -> list[tuple[str, Rect, str]]:
+    """(name, rect, label) of the page bar's parts: a label ("label") is not pressed."""
+    parts = [("page:prev", ICON_W, ""), ("label", 150, ""), ("page:next", ICON_W, ""), ("gap", 12, ""),
+             ("zoom:out", ICON_W, ""), ("zoom:in", ICON_W, ""), ("zoom:fit", 108, "Fit width"), ("gap", 12, ""),
+             ("docs", 132, "Documents")]
+    width = sum(w for _, w, _ in parts) + 12
+    x = CENTRE.x + (CENTRE.w - width) // 2 + 6
+    out = []
+    for name, w, label in parts:
+        out.append((name, Rect(x, PAGE_BAR_Y, w, PAGE_BAR_H), label))
+        x += w
+    return out
+
+
+def page_bar_rect() -> Rect:
+    parts = page_bar()
+    return Rect(parts[0][1].x - 6, PAGE_BAR_Y - 4, parts[-1][1].right - parts[0][1].x + 12, PAGE_BAR_H + 8)
+
+
+def rgb_red():
+    from ..style import rgb
+    return rgb(200, 52, 52)
 
 
 def _rounded_mask(shape, box, radius: int) -> np.ndarray:
@@ -119,9 +169,20 @@ def soft_shadow(img: np.ndarray, box, radius: int = 8, drop: int = 6, blur: floa
 
 
 class DocumentStudio:
-    def __init__(self, size, root):
+    def __init__(self, size, root, chooser=None, opener=docs.open_document):
         self.size = (int(size[0]), int(size[1]))
         self.root = root
+        self.data_dir = Path(root) / "data" / "studio"
+        self.chooser = chooser                          # () -> a Path or None: the laptop's Open dialog (the runner's)
+        self.opener = opener
+        self.want_file = False                          # OPEN FILE pressed: the runner opens the dialog
+        self.loader: docs.Loader | None = None          # the file being opened
+        self.loaders: dict[int, docs.Loader] = {}       # each opened document's loader (it reads the words after)
+        self.error = ""                                 # why the last file could not be opened
+        self.opened: list[docs.Document] = []           # this session's documents, the latest first
+        self.views: dict[int, DocView] = {}             # each document's page, scroll and zoom
+        self.docs_open = False                          # the Documents list shown
+        self._v = None                                  # the V on the pages: where it was
         self.mode = "document"
         self.tool = "select"
         self.selection = None                           # phase 3: {text, document, page, region}
@@ -147,9 +208,115 @@ class DocumentStudio:
         out.append(Target("use_selection", USE_SELECTION, "Use selection"))
         labels = dict(TOOLS) | {"switch": "Switch", "voice": "Voice"}
         out += [Target(name, r, labels[name], T.GLYPH[name]) for name, r in toolbar_rects()]
-        if self.mode == "document" and self.workspaces["document"]["document"] is None:
+        if self.mode != "document":
+            return out
+        if self.document is not None and self.loading is None and not self.error:
+            if self.docs_open:
+                out = self.doc_rows() + out                # the list over everything under it
+            out += [Target(name, r, label, BAR_GLYPH[name]) for name, r, label in page_bar() if name in BAR_GLYPH]
+        elif self.error:
+            retry, back = self.error_buttons()
+            out.append(Target("upload", retry, "Open another file", T.GLYPH["upload"]))
+            if back is not None:
+                out.append(Target("error:back", back, "Back"))
+        elif self.loading is None:
             out.append(Target("upload", OPEN_BUTTON, "Open file", T.GLYPH["upload"]))   # on the empty page too
         return out
+
+    def error_buttons(self):
+        """Open another file, and (a document already open) Back to it, side by side under the error."""
+        if self.document is None:
+            return RETRY, None
+        y = RETRY.y
+        return Rect(CARD.x + CARD.w // 2 - 234, y, 220, 46), Rect(CARD.x + CARD.w // 2 + 14, y, 220, 46)
+
+    def doc_rows(self) -> list[Target]:
+        """The Documents list: this session's files (the latest first), then Open another file."""
+        anchor = next(r for name, r, _ in page_bar() if name == "docs")
+        x1 = anchor.right
+        x0 = x1 - 340
+        rows = [Target(f"doc:{k}", Rect(x0, anchor.bottom + 10 + k * DOC_ROW_H, 340, DOC_ROW_H), d.name)
+                for k, d in enumerate(self.opened[:DOC_ROWS])]
+        y = anchor.bottom + 10 + len(rows) * DOC_ROW_H
+        rows.append(Target("doc:open", Rect(x0, y, 340, DOC_ROW_H), "Open another file", T.GLYPH["upload"]))
+        return rows
+
+    # -- the document ------------------------------------------------------------------------------------------------
+
+    @property
+    def document(self):
+        return self.workspaces["document"]["document"]
+
+    @property
+    def loading(self):
+        """The file being opened, until its result is taken (`_poll_loader`): finished between two looks within one
+        frame, it left the desk blank for that frame."""
+        return self.loader
+
+    @property
+    def view(self) -> DocView | None:
+        d = self.document
+        return None if d is None else self.views.get(id(d))
+
+    def open_path(self, path) -> None:
+        """Open a chosen file in the background (one already opened this session: shown again)."""
+        path = Path(path)
+        key = os.path.normcase(os.path.abspath(path))
+        for d in self.opened:
+            if os.path.normcase(os.path.abspath(d.path)) == key:
+                self.show(d)
+                self.say(f"{d.name} is open again.")
+                return
+        self.error = ""
+        self.loader = docs.Loader(path, self.data_dir, self.opener)
+        self.log.append(f"open:{path.name}")
+
+    def show(self, d) -> None:
+        if id(d) not in self.views:
+            self.views[id(d)] = DocView(d, (VIEWPORT.w, VIEWPORT.h))
+        if d in self.opened:
+            self.opened.remove(d)
+        self.opened.insert(0, d)
+        self.workspaces["document"]["document"] = d
+        self.error, self.docs_open = "", False
+
+    def _poll_loader(self) -> None:
+        loader = self.loader
+        if loader is None or loader.state == "loading":
+            return
+        self.loader = None
+        if loader.state == "failed":
+            self.error = loader.error
+            self.log.append("failed")
+            return
+        d = loader.document
+        self.loaders[id(d)] = loader
+        self.show(d)
+        self.log.append(f"opened:{d.name}")
+
+    def choose_file(self) -> None:
+        """The runner calls this after showing a frame that says to look at the laptop: the Open dialog."""
+        self.want_file = False
+        path = self.chooser() if self.chooser is not None else None
+        if path is None:
+            self.say("No file chosen.")
+            return
+        self.open_path(path)
+
+    def text_status(self) -> tuple[str, str]:
+        """(a heading, a line) about the current document's words."""
+        d = self.document
+        if d is None:
+            return "", ""
+        loader = self.loaders.get(id(d))
+        done = loader.text_done if loader is not None else d.count
+        if done < d.count:
+            return "Reading the text", f"Page {done + 1} of {d.count}..."
+        sources = {d.text(i).source for i in range(d.count)}
+        if sources == {"none"}:
+            return "No text found", "Its pages are pictures without words."
+        how = "read by OCR" if "ocr" in sources else "the file's own text"
+        return "Text ready", f"{d.count} page{'s' if d.count != 1 else ''}, {how}"
 
     def target_at(self, p) -> Target | None:
         return next((t for t in self.targets() if t.contains(p)), None)
@@ -174,7 +341,26 @@ class DocumentStudio:
         self.log.append(name)
         if name == "home":
             return "home"
-        if name == "switch":
+        view = self.view
+        if name in ("upload", "doc:open"):
+            self.docs_open = False
+            if self.loading is not None:
+                self.say(f"Still opening {self.loading.path.name}...")
+            else:
+                self.want_file = True
+                self.say("Choose the file in the window on the laptop.")
+        elif name == "docs":
+            self.docs_open = not self.docs_open
+        elif name == "error:back":
+            self.error = ""
+        elif name.startswith("doc:"):
+            k = int(name[4:])
+            if k < len(self.opened):
+                self.show(self.opened[k])
+        elif name.startswith(("page:", "zoom:")) and view is not None:
+            {"page:prev": lambda: view.step(-1), "page:next": lambda: view.step(1), "zoom:out": lambda: view.zoom_step(-1),
+             "zoom:in": lambda: view.zoom_step(1), "zoom:fit": view.fit_width}[name]()
+        elif name == "switch":
             self.mode = "board" if self.mode == "document" else "document"
             self.say(f"{MODES[self.mode]}: the other workspace is kept as it was.")
         elif name in dict(TOOLS):
@@ -189,9 +375,23 @@ class DocumentStudio:
     def key(self, code: int) -> str | None:
         """The laptop: Esc HOME, Tab SWITCH, s / p / e the tools, v VOICE, u OPEN FILE, 1-4 the AI tools."""
         if code == 27:
+            if self.docs_open:                          # Esc closes the Documents list first
+                self.docs_open = False
+                return None
             return "home"
+        view = self.view if self.mode == "document" else None
+        if view is not None and code in MOVES:
+            kind, amount = MOVES[code]
+            if kind == "scroll":
+                view.scroll_by(amount * (view.vh * 0.9 if abs(amount) == 1 else 1))
+            elif kind == "pan":
+                view.scroll_by(0, amount)
+            else:
+                view.go_to(0 if amount < 0 else view.document.count - 1)
+            return None
         keys = {9: "switch", ord("s"): "select", ord("p"): "pen", ord("e"): "eraser", ord("v"): "voice",
-                ord("u"): "upload"}
+                ord("u"): "upload", ord("o"): "upload", ord("d"): "docs", ord("f"): "zoom:fit", ord("+"): "zoom:in",
+                ord("="): "zoom:in", ord("-"): "zoom:out"}
         keys |= {ord(str(k + 1)): f"ai:{cid}" for k, (cid, _, _) in enumerate(AI_TOOLS)}
         if ord("A") <= code <= ord("Z"):
             code += 32                                  # S, P, E... as s, p, e
@@ -205,8 +405,20 @@ class DocumentStudio:
     def update(self, t: float, cursor, two: bool = False) -> str | None:
         """Every frame: the hand on the buttons. "home" when HOME was pressed."""
         self.now = t
+        self._poll_loader()
         p = None if cursor is None else (float(cursor[0]), float(cursor[1]))
         name = self.hold_key(p)
+        view = self.view if self.mode == "document" and self.loading is None and not self.error else None
+        if view is not None and two and name is None and VIEWPORT.contains(p):    # a V over the pages: scroll
+            if self._v is None:
+                self._v = {"x": p[0], "y": p[1], "moving": False}
+            else:
+                dx, dy = p[0] - self._v["x"], p[1] - self._v["y"]
+                if self._v["moving"] or math.hypot(dx, dy) >= DEAD_PX:
+                    view.scroll_by(-dy * SCROLL_GAIN, -dx * SCROLL_GAIN)          # the page follows the hand
+                    self._v.update(x=p[0], y=p[1], moving=True)
+        else:
+            self._v = None
         if name != self.held:
             self.held, self.held_since = name, (t if name is not None else None)
             if name != self.done:
@@ -227,6 +439,8 @@ class DocumentStudio:
                 ("text", (66, TOP // 2), TITLE, f(T.SEMI, 22), T.TEXT, "lm")]
         x = int(66 + typeset.width(TITLE, f(T.SEMI, 22)) + 18)
         label = MODES[self.mode]
+        if self.mode == "document" and self.document is not None:
+            label += "  ·  " + typeset.fit(self.document.name, f(T.SEMI, 14), 380)
         lw = int(typeset.width(label, f(T.SEMI, 14)))
         ops += [("rrect", (x, TOP // 2 - 14, x + lw + 24, TOP // 2 + 14), 14, T.SURFACE_2, None),
                 ("text", (x + 12, TOP // 2), label, f(T.SEMI, 14), T.MUTED, "lm")]
@@ -275,6 +489,8 @@ class DocumentStudio:
         f = typeset.font
         img[CENTRE.y:CENTRE.bottom, CENTRE.x:CENTRE.right] = T.DESK
         if self.mode == "document":
+            if self.document is not None or self.loader is not None or self.error:
+                return                                  # the pages or a card, drawn every frame
             s = SHEET
             soft_shadow(img, (s.x, s.y, s.right, s.bottom), radius=4)
             ops = [("rrect", (s.x, s.y, s.right - 1, s.bottom - 1), 4, T.PAGE, None)]
@@ -356,7 +572,8 @@ class DocumentStudio:
 
     def static(self) -> np.ndarray:
         key = (self.mode, self.tool, self.selection is None, len(self.results),
-               datetime.now().date() if self.mode == "board" else None)
+               datetime.now().date() if self.mode == "board" else None, id(self.document) if self.document else None,
+               self.loader is not None, self.error)
         if self._static is not None and self._static[0] == key:
             return self._static[1]
         w, h = self.size
@@ -373,6 +590,117 @@ class DocumentStudio:
         self.redraws += 1
         return img
 
+    # -- phase 2: the document on the desk (drawn every frame) ------------------------------------------------------
+
+    def _pages(self, img: np.ndarray) -> None:
+        vp = img[VIEWPORT.y:VIEWPORT.bottom, VIEWPORT.x:VIEWPORT.right]
+        vp[:] = T.DESK
+        self.view.draw(vp)
+
+    def _page_bar(self, img: np.ndarray) -> None:
+        f = typeset.font
+        view = self.view
+        b = page_bar_rect()
+        ops = [("rrect", (b.x, b.y, b.right - 1, b.bottom - 1), 14, T.SURFACE, T.EDGE)]
+        current, count = view.current, view.document.count
+        enabled = {"page:prev": current > 0, "page:next": current < count - 1, "zoom:out": view.zoom > ZOOMS[0],
+                   "zoom:in": view.zoom < ZOOMS[-1], "zoom:fit": view.zoom != 1.0 or view.pan > 0, "docs": True}
+        for name, r, label in page_bar():
+            if name == "gap":
+                ops.append(("rrect", (r.x + r.w // 2, r.y + 10, r.x + r.w // 2, r.bottom - 11), 0, T.EDGE, None))
+                continue
+            if name == "label":
+                ops += [("text", (r.x + r.w // 2, r.y + 16), f"Page {current + 1} of {count}", f(T.SEMI, 15), T.TEXT,
+                         "mm"),
+                        ("text", (r.x + r.w // 2, r.y + 34), f"{int(round(view.zoom * 100))} %", f(T.UI, 13), T.MUTED,
+                         "mm")]
+                continue
+            ink = T.TEXT if enabled[name] else T.OFF
+            if name == "docs" and self.docs_open:
+                ops.append(("rrect", (r.x + 2, r.y + 3, r.right - 3, r.bottom - 4), 10, T.ACCENT_TINT, None))
+                ink = T.ACCENT
+            glyph = BAR_GLYPH[name]
+            if label:
+                ops += [("text", (r.x + 22, r.y + r.h // 2), glyph, f(T.ICON, 16), ink, "mm"),
+                        ("text", (r.x + 40, r.y + r.h // 2), label, f(T.SEMI, 15), ink, "lm")]
+            else:
+                ops.append(("text", (r.x + r.w // 2, r.y + r.h // 2), glyph, f(T.ICON, 18), ink, "mm"))
+        typeset.draw(img, ops)
+
+    def _card(self, img: np.ndarray, title: str, lines: list[str], glyph: str, glyph_ink) -> list:
+        from ..learning.sheet import wrap
+        f = typeset.font
+        c = CARD
+        ops = [("rrect", (c.x, c.y, c.right - 1, c.bottom - 1), 14, T.SURFACE, T.EDGE),
+               ("text", (c.x + 40, c.y + 44), glyph, f(T.ICON, 24), glyph_ink, "mm"),
+               ("text", (c.x + 64, c.y + 44), typeset.fit(title, f(T.SERIF, 21), c.w - 90), f(T.SERIF, 21), T.TEXT,
+                "lm")]
+        y = c.y + 84
+        for line in lines:
+            for part in wrap(line, f(T.UI, 15), c.w - 64)[:3]:
+                ops.append(("text", (c.x + 32, y), part, f(T.UI, 15), T.MUTED, "lm"))
+                y += 22
+        return ops
+
+    def _card_loading(self, img: np.ndarray) -> None:
+        loader = self.loading
+        elapsed = max(0.0, self.now - getattr(loader, "shown_at", self.now))
+        loader.shown_at = getattr(loader, "shown_at", self.now)
+        ops = self._card(img, f"Opening {loader.path.name}", [loader.status, f"{int(elapsed)} s"],
+                         EXTRA_GLYPH["docs"], T.ACCENT)
+        c = CARD
+        x0, x1, y = c.x + 32, c.right - 32, c.bottom - 48
+        width = int((x1 - x0) * 0.3)
+        at = x0 + int(((elapsed * 0.45) % 1.0) * (x1 - x0 - width))
+        ops += [("rrect", (x0, y, x1, y + 8), 4, T.SURFACE_2, None), ("rrect", (at, y, at + width, y + 8), 4, T.ACCENT,
+                                                                           None)]
+        typeset.draw(img, ops)
+
+    def _card_error(self, img: np.ndarray) -> None:
+        f = typeset.font
+        ops = self._card(img, "This file could not be opened", [self.error], EXTRA_GLYPH["error"], rgb_red())
+        r, back = self.error_buttons()
+        ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 10, T.ACCENT, None),
+                ("text", (r.x + 30, r.y + r.h // 2), T.GLYPH["upload"], f(T.ICON, 17), T.ON_ACCENT, "mm"),
+                ("text", (r.x + 52, r.y + r.h // 2), "Open another file", f(T.SEMI, 16), T.ON_ACCENT, "lm")]
+        if back is not None:
+            name = typeset.fit(f"Back to {self.document.name}", f(T.SEMI, 16), back.w - 24)
+            ops += [("rrect", (back.x, back.y, back.right - 1, back.bottom - 1), 10, T.SURFACE, T.EDGE),
+                    ("text", (back.x + back.w // 2, back.y + back.h // 2), name, f(T.SEMI, 16), T.TEXT, "mm")]
+        typeset.draw(img, ops)
+
+    def _doc_list(self, img: np.ndarray) -> None:
+        f = typeset.font
+        rows = self.doc_rows()
+        top, bottom = rows[0].rect.y, rows[-1].rect.bottom
+        x0, x1 = rows[0].rect.x, rows[0].rect.right
+        ops = [("rrect", (x0 - 6, top - 6, x1 + 5, bottom + 5), 14, T.SURFACE, T.EDGE)]
+        for row in rows:
+            r = row.rect
+            if row.name == "doc:open":
+                ops += [("rrect", (r.x + 8, r.y, r.right - 9, r.y), 0, T.SURFACE_2, None),
+                        ("text", (r.x + 26, r.y + r.h // 2), T.GLYPH["upload"], f(T.ICON, 16), T.ACCENT, "mm"),
+                        ("text", (r.x + 46, r.y + r.h // 2), "Open another file", f(T.SEMI, 15), T.ACCENT, "lm")]
+                continue
+            d = self.opened[int(row.name[4:])]
+            if d is self.document:
+                ops.append(("rrect", (r.x + 2, r.y + 2, r.right - 3, r.bottom - 3), 10, T.ACCENT_TINT, None))
+            ops += [("text", (r.x + 16, r.y + 17), typeset.fit(d.name, f(T.SEMI, 15), r.w - 32), f(T.SEMI, 15), T.TEXT,
+                     "lm"),
+                    ("text", (r.x + 16, r.y + 36), f"{d.kind_name} · {d.count} page{'s' if d.count != 1 else ''}",
+                     f(T.UI, 13), T.MUTED, "lm")]
+        typeset.draw(img, ops)
+
+    def _text_status(self, img: np.ndarray) -> None:
+        heading, line = self.text_status()
+        if not heading:
+            return
+        f = typeset.font
+        y = USE_SELECTION.bottom + 26
+        typeset.draw(img, [("text", (LEFT.x + 22, y), heading, f(T.SEMI, 14), T.MUTED, "lm"),
+                           ("text", (LEFT.x + 22, y + 22), typeset.fit(line, f(T.UI, 14), LEFT.w - 40), f(T.UI, 14),
+                            T.TEXT, "lm")])
+
     def _notice(self, img: np.ndarray) -> None:
         from ..learning.sheet import wrap
         if not self.notice or self.now > self.notice_until:
@@ -388,7 +716,19 @@ class DocumentStudio:
                         for i, line in enumerate(lines)])
 
     def frame(self, cursor=None, light=None) -> np.ndarray:
+        self._poll_loader()
         img = self.static().copy()
+        if self.mode == "document":
+            if self.loading is not None:
+                self._card_loading(img)
+            elif self.error:
+                self._card_error(img)
+            elif self.view is not None:
+                self._pages(img)
+                self._page_bar(img)
+                if self.docs_open:
+                    self._doc_list(img)
+            self._text_status(img)
         held = next((t for t in self.targets() if self.held is not None and t.name == self.held[0]
                      and (t.rect.x, t.rect.y) == self.held[1:]), None)
         if held is not None and self.progress > 0.02:
