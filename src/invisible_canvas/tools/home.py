@@ -27,7 +27,9 @@ import cv2
 
 from ..calibration.store import CalibrationError, check_compatible, load_calibration
 from ..canvas import wallpapers
-from ..canvas.home import BROWSER_NAME, LEARN_NAME, SETTINGS_NAME, VLAB_NAME, HomeScreen, image_wallpaper
+from ..canvas.home import (BROWSER_NAME, LEARN_NAME, SETTINGS_NAME, STUDIO_NAME, VLAB_NAME, HomeScreen,
+                           image_wallpaper)
+from ..studio.app import DocumentStudio
 from ..vlab.lab import VirtualLab
 from ..canvas import toolbar
 from ..config import Config
@@ -40,14 +42,15 @@ from ..weather import WeatherFeed, geocode
 from . import draw as draw_tool
 from . import learn as learn_tool
 from . import vlab as vlab_tool
+from . import studio as studio_tool
 from . import settings_app
 from .common import add_device_args, open_session
 from .tracking_session import (TRACKER_OPTIONS, HandPoints, checked_mapper, draw_skeleton,
                                projector_landmarks)
 
 ENTER_KEYS = (13, 10, 32)          # Enter (and the space bar) open Invisible Canvas from the laptop
-APP_KEYS = {ord(str(k + 1)): k for k in range(5)}   # in the tiles' order: Canvas, AI Learning, Astraa, Settings,
-                                                    # D104 Virtual Lab
+APP_KEYS = {ord(str(k + 1)): k for k in range(6)}   # in the tiles' order: Canvas, AI Learning, Astraa, Settings,
+                                                    # D104 Virtual Lab, D107 Document Studio
 BROWSER_KEYS = (ord("w"), ord("W"))        # D99, D100: the browser on the whole board / back to it, from any screen
 SPLIT_KEYS = (ord("b"), ord("B"))          # D100: the laptop's split screen (the browser left, this app right)
 STATUS_EVERY_S = 8.0               # how often the AI and the microphone are checked
@@ -299,7 +302,8 @@ def run(config: Config, args) -> int:
                     draw_skeleton(view, hand.landmarks)
                 ready = "   ".join(f"{name}: {state}" for name, state in status.states.items())   # D84: here only
                 todo = ("point at an app and hold, or Enter / 1: Invisible Canvas, 2: AI Learning, 3: Astraa, "
-                        "4: Settings, 5: Virtual Lab; W: Astraa on the board / back; B: split screen" if hand is not None
+                        "4: Settings, 5: Virtual Lab, 6: Document Studio; W: Astraa on the board / back; B: split screen"
+                        if hand is not None
                         else "SETUP CHECK FAILED: keep the projection clear, then c (details in the terminal)")
                 s.operator.show(view, lines=["HOME", ready, todo, "c: check the setup again   ESC: close"])
             clicked = None if showing else next((home.app_at(c) for c in clicks if home.app_at(c) is not None), None)
@@ -308,6 +312,7 @@ def run(config: Config, args) -> int:
             settings_chosen = launch and home.apps[choice] == SETTINGS_NAME          # D96: no checked setup needed
             browser_chosen = launch and home.apps[choice] == BROWSER_NAME    # D99, D100: neither does the browser
             vlab_chosen = launch and home.apps[choice] == VLAB_NAME          # D104: in this loop, checked setup
+            studio_chosen = launch and home.apps[choice] == STUDIO_NAME      # D107: the same way
             clicks.clear()
             if key == 27:
                 break
@@ -359,6 +364,13 @@ def run(config: Config, args) -> int:
                 opened += 1
                 print(f"home: opening {VLAB_NAME} ({'held' if progress >= 1.0 else 'key / click'})")
                 vlab_tool.run_in_home(s, hand, clicks, VirtualLab(size, config.root))
+                held_app, held_since, message = None, None, ""
+                print("home: back on the home screen")
+                continue
+            if studio_chosen:                            # D107: Document Studio, its own app, in this loop and session
+                opened += 1
+                print(f"home: opening {STUDIO_NAME} ({'held' if progress >= 1.0 else 'key / click'})")
+                studio_tool.run_in_home(s, hand, clicks, DocumentStudio(size, config.root))
                 held_app, held_since, message = None, None, ""
                 print("home: back on the home screen")
                 continue

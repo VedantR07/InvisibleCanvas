@@ -332,9 +332,9 @@ def test_a_v_never_selects_and_the_hand_that_pressed_a_button_selects_nothing_un
 # -- the home screen ---------------------------------------------------------------------------------------------------
 
 def test_virtual_lab_is_the_fifth_app_with_its_own_icon_and_the_row_is_centred():
-    assert APPS[-1] == VLAB_NAME == "Virtual Lab" and len(APPS) == 5
+    assert APPS[4] == VLAB_NAME == "Virtual Lab" and len(APPS) == 6               # D107: Document Studio sixth
     home = HomeScreen(SIZE, "Raipur")
-    xs = [home.centre_of(i)[0] for i in range(5)]
+    xs = [home.centre_of(i)[0] for i in range(len(APPS))]
     assert abs((xs[0] + xs[-1]) / 2 - 640) <= 1 and xs[0] - 112 // 2 > 0 and xs[-1] + 112 // 2 < 1280
     img = home.frame(None or __import__("datetime").datetime(2026, 11, 19, 10, 42), None, {})
     x0, y0, _, _ = home.tiles[4]

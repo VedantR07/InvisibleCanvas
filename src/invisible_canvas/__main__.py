@@ -14,13 +14,13 @@ from .config import ConfigError, load_config, with_overrides
 from .display import monitors
 from .tools import (
     browser, calibrate, camera_check, cursor, detect_check, devices, draw, gestures, hand_check, home, latency, learn,
-    map_demo, projector_check, recalibrate, replay, setup_check, validate, vlab,
+    map_demo, projector_check, recalibrate, replay, setup_check, studio, validate, vlab,
 )
 
 # Order = the order of the Phase 1A runbook (brain.md section 9.5), then Phase 1B-1D tools, then Phase 2; D100 the
-# built-in browser; D104 Virtual Lab.
+# built-in browser; D104 Virtual Lab; D107 Document Studio.
 TOOLS = (devices, projector_check, camera_check, latency, calibrate, validate, map_demo, detect_check, setup_check,
-         cursor, hand_check, recalibrate, gestures, draw, replay, home, learn, browser, vlab)
+         cursor, hand_check, recalibrate, gestures, draw, replay, home, learn, browser, vlab, studio)
 
 # Expected, user-fixable failures: print the message, no traceback.
 USER_ERRORS = (CameraError, CalibrationError, monitors.ProjectorNotFound)

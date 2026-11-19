@@ -38,10 +38,12 @@ LEARN_NAME = "AI Learning"                 # §9.20: the second app
 SETTINGS_NAME = "Settings"                 # D96
 BROWSER_NAME = "Astraa"                    # D100: the built-in browser (D99: Chrome) on the whole board; D102: Astraa
 VLAB_NAME = "Virtual Lab"                  # D104: the fifth app (the row of five re-centred: the user's choice)
-APPS = (APP_NAME, LEARN_NAME, BROWSER_NAME, SETTINGS_NAME, VLAB_NAME)
+STUDIO_NAME = "Document Studio"            # D107: the sixth (a row of six, re-centred: the user's choice)
+APPS = (APP_NAME, LEARN_NAME, BROWSER_NAME, SETTINGS_NAME, VLAB_NAME, STUDIO_NAME)
 ICON_OF = {APP_NAME: "canvas", LEARN_NAME: "learning", BROWSER_NAME: "astraa", SETTINGS_NAME: "settings",
-           VLAB_NAME: "vlab"}                                                                                # D103
-APP_GAP = 260                              # px between the apps' centres
+           VLAB_NAME: "vlab", STUDIO_NAME: "studio"}                                                         # D103
+APP_GAP = 260                              # px between the apps' centres (five or fewer) ...
+ROW_MARGIN = 120                           # ... or less, so that the row keeps this far from the edges (D107: six)
 CLOCK_FONT, TEXT_FONT, LABEL_FONT = "segoeuisl.ttf", "segoeui.ttf", "seguisb.ttf"
 WHITE = (255, 255, 255)
 SHADOW = 0.45                      # how much the soft shadow darkens the wallpaper under white text
@@ -149,9 +151,10 @@ class HomeScreen:
         self.wallpaper = wallpaper if wallpaper is not None else plain_wallpaper(self.size, theme)
         w, h = self.size
         cy = int(h * 0.70)
-        first = w // 2 - APP_GAP * (len(self.apps) - 1) // 2
+        gap = min(APP_GAP, (w - 2 * ROW_MARGIN) // max(len(self.apps) - 1, 1))
+        first = w // 2 - gap * (len(self.apps) - 1) // 2
         self.tiles = [(cx - TILE // 2, cy - TILE // 2, cx + TILE // 2, cy + TILE // 2)
-                      for cx in (first + i * APP_GAP for i in range(len(self.apps)))]
+                      for cx in (first + i * gap for i in range(len(self.apps)))]
         self.tile = self.tiles[0]                        # Invisible Canvas (D82's one app)
         self.label_y = self.tile[3] + 40
         # D96: dark text where the picture is light (the clock and date; the names), white over a shadow elsewhere

@@ -227,6 +227,27 @@ tracking and light on the hand: nothing of Invisible Canvas or AI Learning is ch
   cards are written in the code, not by an AI.
 - **Not built yet** (next phases): the AI's explanations, Learn mode, voice commands, experiments and the quiz.
 
+## Document Studio (D107, being built phase by phase)
+
+A separate application: **Upload documents, explore concepts and learn with AI.** The sixth app on the home screen
+(a page with a spark, on purple; key **6** on the laptop), or alone: `python -m invisible_canvas document-studio`.
+**Home** (top right) comes back to the home screen. It uses the home screen's camera, checked setup, hand tracking
+and light on the hand; nothing of the other apps is changed.
+
+- **Phase 1 (built)**: the dark interface (deep navy with a dotted grid; purple for the AI, teal for the tools): AI
+  TOOLS at the left (ANALYSE, SUMMARISE, DEEP LEARNING, PRACTICE; SELECTION and Use Selection), the workspace in the
+  middle, AI RESULTS at the right, and the toolbar: SELECT, PEN, ERASER, SWITCH (the document or the dictation board:
+  each kept as it was), VOICE. Hold the hand on a button to press it, or on the laptop: Esc Home, Tab Switch,
+  s / p / e the tools, v Voice, u Upload, 1-4 the AI tools, or click the projector's window.
+- What a later phase brings says so when pressed: phase 2 opening documents (PDF; Word and PowerPoint converted to PDF
+  by the Microsoft Office installed on the laptop, the original untouched; text files; pictures and scanned pages
+  read by Windows' own offline OCR), phase 3 selecting and the four AI tools, phase 4 the dictation board (voice,
+  pen, eraser), phase 5 questions, follow-ups, recent documents.
+- The AI (phase 3, the user's choice): the laptop's local AI first; a visible **Cloud AI** switch lets Gemini, then
+  Groq, read the content, and every result says which AI answered and whether anything left the laptop.
+- Dark is safe for the hand on this wall (measured, brain.md §9.20 M1: the hand found as often on a deep navy as on
+  white); the automatic setup watch cannot see a dark screen's edge, so C on the home screen checks the setup again.
+
 ## Settings (D96)
 
 The fourth app on the home screen (a gear; key **4** on the laptop). Point at a choice and hold, click it, or use the
