@@ -1,38 +1,36 @@
-"""Document Studio's look (D107, the user's prompt: "deep navy and charcoal background, a subtle dotted grid, purple
-accents for AI-related actions, teal for active tools and workspace switching"). Colours are BGR (`style.rgb`).
+"""Document Studio's look (D107). Colours are BGR (`style.rgb`).
 
-Dark is safe for the hand here: measured on this wall (brain.md §9.20, M1 run 3, 2026-11-17), with the light on the
-hand the hand was found on a near-black navy (RGB 12, 15, 28) and a deep navy (30, 36, 62) as well as on white
-(96.9 / 96.8 % against 97.6 %). What dark costs: the setup watch cannot see the projection's edge on it (it found it
-on white only), so Document Studio, like Virtual Lab, has no watch of its own (C on the home screen checks again)."""
+First drawn dark (deep navy, a dotted grid, purple and teal, as the prompt asked); on the wall in room light the dark
+panels and grey text nearly vanished (a projector cannot show darker than the lit wall), and the user found it
+"looking AI generated" and asked for it to "look good, non-AI-generated, visible, attractive". Now the product's own
+light look (D95: off-white, white panels, hairlines, one ink-blue accent), laid out like a real document app: a grey
+desk with a white page on it, an exercise-book page for the dictation board, a floating toolbar. White is also the
+tone the hand is found best on (D34)."""
 
 from __future__ import annotations
 
-from ..style import rgb
+from ..style import LIGHT, rgb
 
-BG = rgb(16, 21, 36)                 # deep navy (luma ~21, between the two measured navies)
-DOT = rgb(40, 50, 78)                # the dotted grid
-# Lighter than first drawn: on the wall in room light (live 2026-11-19) the panels, their edges and the grey text
-# nearly vanished into the wall; slate tones up to luma 72 were measured safe for the hand (M1)
-PANEL = rgb(34, 42, 68)              # charcoal-navy panels
-PANEL_2 = rgb(46, 56, 90)            # cards and buttons on a panel
-EDGE = rgb(92, 106, 150)             # borders
-TEXT = rgb(244, 246, 252)
-MUTED = rgb(200, 208, 230)
-OFF = rgb(140, 148, 176)             # what cannot be used now
-AI = rgb(160, 120, 255)              # purple: the AI's actions
-AI_TINT = rgb(74, 58, 136)
-TOOL = rgb(32, 201, 178)             # teal: the active tool, the workspace switch
-TOOL_TINT = rgb(18, 70, 72)
-ON_TOOL = rgb(8, 28, 32)             # text on the teal
-PAGE = rgb(250, 250, 252)            # a document page (phase 2)
-BOARD = rgb(38, 48, 76)              # the dictation board: a dark notebook ...
-RULE = rgb(66, 80, 118)              # ... with ruled lines
-TOAST = rgb(236, 239, 247)           # a notice: light, dark text on it
-TOAST_TEXT = rgb(16, 21, 36)
+BG = LIGHT.bg                        # off-white (RGB 246, 247, 249): the bars
+SURFACE = LIGHT.surface              # white panels
+SURFACE_2 = LIGHT.surface_2          # quiet fills
+EDGE = LIGHT.edge                    # hairlines
+TEXT = LIGHT.text                    # ink (RGB 27, 34, 48)
+MUTED = LIGHT.muted
+OFF = LIGHT.off
+ACCENT = LIGHT.accent                # ink blue: the one accent
+ACCENT_TINT = LIGHT.accent_tint
+ON_ACCENT = LIGHT.on_accent
+TOAST = LIGHT.toast                  # a notice: ink, white text on it
+DESK = rgb(226, 230, 237)            # the grey desk the page lies on
+PAGE = rgb(255, 255, 255)            # a document page
+SHADOW = 0.20                        # how dark a page's / the toolbar's soft shadow is
+PAPER = rgb(253, 251, 244)           # the exercise book: cream paper ...
+RULE = rgb(190, 210, 236)            # ... blue ruled lines ...
+MARGIN = rgb(228, 140, 140)          # ... a red margin line
 
-UI, SEMI, BOLD, ICON, SYMBOL = "segoeui.ttf", "seguisb.ttf", "segoeuib.ttf", "SegoeIcons.ttf", "seguisym.ttf"
+UI, SEMI, BOLD, ITALIC = "segoeui.ttf", "seguisb.ttf", "segoeuib.ttf", "segoeuii.ttf"
+SERIF, ICON = "georgia.ttf", "SegoeIcons.ttf"   # Georgia for the page's own headings
 GLYPH = {"analyse": "", "summarise": "", "deep": "", "practice": "", "select": "",
          "pen": "", "eraser": "", "switch": "", "voice": "", "upload": "",
-         "home": "", "document": ""}
-SPARK = "✦"                     # the AI's four-point spark (Segoe UI Symbol): the icon font's was a lightning bolt
+         "home": "", "document": "", "board": ""}

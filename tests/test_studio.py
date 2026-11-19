@@ -42,8 +42,8 @@ def test_document_studio_is_the_sixth_app_with_its_icon_and_the_row_fits_the_scr
     assert five.centre_of(1)[0] - five.centre_of(0)[0] == APP_GAP                # five: as before (D104)
     img = home.frame(datetime(2026, 11, 19, 10, 42), None, {})
     x0, y0, _, _ = home.tiles[5]
-    purple = img[y0 + 10:y0 + 16, x0 + 8:x0 + 14].reshape(-1, 3).mean(axis=0)  # BGR
-    assert purple[0] > purple[1] + 60 and purple[2] > purple[1] + 20            # the purple tile
+    red = img[y0 + 10:y0 + 16, x0 + 8:x0 + 14].reshape(-1, 3).mean(axis=0)     # BGR
+    assert red[2] > red[1] + 80 and red[2] > red[0] + 80                         # the red tile
     assert home.app_at(home.centre_of(5)) == 5
     assert app_icons.icon("studio").shape[2] == 4
 
@@ -77,7 +77,7 @@ def test_every_control_is_inside_the_screen_large_and_apart():
         for b in rects[i + 1:]:
             assert a.right <= b.x or b.right <= a.x or a.bottom <= b.y or b.bottom <= a.y   # no overlap
     assert CENTRE.w > LEFT.w + 300 and CENTRE.w > RIGHT.w + 300                  # the workspace is the largest
-    assert LEFT.right < CENTRE.x and CENTRE.right < RIGHT.x                       # side by side, nothing covering it
+    assert LEFT.right <= CENTRE.x and CENTRE.right <= RIGHT.x                     # side by side, nothing covering it
 
 
 # -- the hand, the keys, the clicks -------------------------------------------------------------------------------------
@@ -135,26 +135,46 @@ def test_the_laptop_keys_and_a_click_do_what_the_hand_does():
 
 # -- the look ----------------------------------------------------------------------------------------------------------
 
-def test_the_screen_is_dark_navy_no_darker_than_measured_safe_and_drawn_once_per_state():
+def test_the_screen_is_light_a_white_page_on_a_grey_desk_and_drawn_once_per_state():
+    # the user (after the dark first look): "make it look good, non-AI-generated, visible, attractive"
+    from invisible_canvas.style import LIGHT
     s = _studio()
     img = s.frame()
-    assert img.shape == (720, 1280, 3)
-    b, g, r = (int(c) for c in T.BG)
-    luma = 0.299 * r + 0.587 * g + 0.114 * b
-    assert 16 <= luma <= 37                                                       # between the measured navies (M1)
-    assert b > r                                                                  # navy, not grey
-    below = 708                                                                   # under the toolbar
-    assert below % studio_app.GRID_PX == studio_app.GRID_PX // 2
-    assert (img[below, [12, 36, 60]] == T.DOT).all() and (img[below + 1, 13] == T.DOT).all()   # the dotted grid
-    assert (img[below + 6, 12] == T.BG).all()
+    assert img.shape == (720, 1280, 3) and T.BG == LIGHT.bg and T.ACCENT == LIGHT.accent    # the product's look
+    sheet = studio_app.SHEET
+    page = img[sheet.y + 40, sheet.x + 10].astype(int)
+    desk = img[sheet.y + 40, studio_app.CENTRE.x + 6].astype(int)
+    assert (page == 255).all() and desk.sum() < page.sum() - 40                  # a white page on the grey desk
+    under = img[sheet.bottom + 4, sheet.x + sheet.w // 2].astype(int)
+    assert under.sum() < desk.sum()                                              # its soft shadow
     redraws = s.redraws
     s.frame((500, 300))
     s.update(1.0, (500, 300))
     s.frame((500, 300))
     assert s.redraws == redraws                                                   # the hand moving: no redraw
     s.press("switch")
-    s.frame()
+    board = s.frame()
     assert s.redraws == redraws + 1                                               # a new state: drawn once
+    n = studio_app.NOTEBOOK
+    margin = board[n.y + 300, n.x + 76].astype(int)
+    assert margin[2] > margin[1] + 50                                             # the exercise book's red margin
+    paper = board[n.y + 96 + 34 * 6 + 17, n.x + 200].astype(int)                 # between two ruled lines
+    assert paper[2] >= paper[0] and paper.min() > 235                             # cream paper
+
+
+def test_open_file_is_on_the_bar_and_on_the_empty_page_and_each_is_held_on_its_own():
+    s = _studio()
+    uploads = [t for t in s.targets() if t.name == "upload"]
+    assert len(uploads) == 2 and uploads[1].rect.y > uploads[0].rect.y + 200
+    page_button = uploads[1].rect
+    p = (page_button.x + 20, page_button.y + 20)
+    s.update(0.0, p)
+    assert s.update(toolbar.DWELL_S + 0.01, p) is None and s.log == ["upload"] and "phase 2" in s.notice
+    s.press("switch")
+    assert [t.name for t in s.targets()].count("upload") == 1                     # the board: the bar's only
+    s.ignore_hand_at((uploads[0].rect.x + 5, uploads[0].rect.y + 5), 10.0)        # the hand that opened the app
+    assert s.update(10.0 + toolbar.DWELL_S + 0.5, (uploads[0].rect.x + 5, uploads[0].rect.y + 5)) is None
+    assert s.log == ["upload", "switch"]                                          # not pressed under it
 
 
 def test_a_notice_shows_then_goes_and_the_cursor_is_drawn():
@@ -164,7 +184,8 @@ def test_a_notice_shows_then_goes_and_the_cursor_is_drawn():
     shown = s.frame()
     s.now = 1.0 + studio_app.NOTICE_S + 0.1
     gone = s.frame()
-    band = (slice(CENTRE.bottom - 70, CENTRE.bottom - 18), slice(CENTRE.x + 100, CENTRE.right - 100))
-    assert shown[band].mean() > gone[band].mean() + 20                            # the light notice, then not
+    top = studio_app.bar_rect().y
+    band = (slice(top - 50, top - 18), slice(CENTRE.x + 150, CENTRE.right - 150))
+    assert gone[band].mean() > shown[band].mean() + 20                            # the dark notice, then not
     with_cursor = s.frame((640, 300))
     assert np.abs(with_cursor.astype(int) - gone.astype(int)).sum() > 0

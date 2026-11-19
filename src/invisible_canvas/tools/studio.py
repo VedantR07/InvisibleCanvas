@@ -38,8 +38,8 @@ def run_in_home(s, hand, clicks: list, studio: DocumentStudio, seconds: float = 
             time.sleep(1 / 30)
         now = time.perf_counter()
         if first:                                        # the hand that opened it: nothing pressed under it
-            studio.held = studio.done = getattr(studio.target_at(cursor), "name", None)
-            studio.held_since, first = now, False
+            studio.ignore_hand_at(cursor, now)
+            first = False
         if studio.update(now, cursor) == "home":
             return "home"
         for c in clicks:

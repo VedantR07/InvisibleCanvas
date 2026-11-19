@@ -35,7 +35,7 @@ TILES = {                           # top colour, bottom colour (RGB), edge
     "astraa": ((255, 255, 255), (238, 243, 240)),
     "settings": ((96, 108, 126), (50, 58, 72)),
     "vlab": ((32, 176, 160), (12, 120, 116)),            # D104: Virtual Lab
-    "studio": ((132, 96, 240), (76, 46, 178)),           # D107: Document Studio (its purple: the AI)
+    "studio": ((236, 84, 72), (184, 40, 46)),            # D107: Document Studio (a document app's red)
 }
 
 
@@ -258,26 +258,22 @@ def _vlab(pad: _Pad) -> None:
 
 
 def _studio(pad: _Pad) -> None:
-    """D107 Document Studio: a page with a folded corner and lines of text, and the AI's spark."""
+    """D107 Document Studio: a page with a folded corner, lines of text, one of them highlighted (selected)."""
     page = pad.mask()
     pad.poly(page, [(0.25, 0.17), (0.6, 0.17), (0.75, 0.32), (0.75, 0.83), (0.25, 0.83)])
     pad.line(page, [(0.25, 0.82), (0.75, 0.82)], 0.03)
-    pad.fill(page, pad.gradient((255, 255, 255), (236, 230, 255)))
+    pad.fill(page, pad.gradient((255, 255, 255), (246, 240, 238)))
     fold = pad.mask()
     pad.poly(fold, [(0.6, 0.17), (0.6, 0.32), (0.75, 0.32)])
-    pad.fill(fold, (206, 192, 250))
+    pad.fill(fold, (226, 206, 202))
+    mark = pad.mask()                                    # a highlighted (selected) line, under its text
+    pad.line(mark, [(0.31, 0.52), (0.68, 0.52)], 0.1)
+    pad.fill(mark, (255, 216, 74))
     lines = pad.mask()
     for k, end in enumerate((0.52, 0.66, 0.66, 0.58, 0.66)):
         y = 0.34 + k * 0.09
-        pad.line(lines, [(0.33, y), (end if k else 0.5, y)], 0.035)
-    pad.fill(lines, (150, 120, 236))
-    mark = pad.mask()                                    # a highlighted (selected) line
-    pad.line(mark, [(0.33, 0.52), (0.66, 0.52)], 0.06)
-    pad.fill(mark, (255, 214, 92), 0.75)
-    spark = pad.mask()
-    pad.poly(spark, _bezier("M53 2 C 54 8, 56 10, 62 11 C 56 12, 54 14, 53 20 C 52 14, 50 12, 44 11 C 50 10, 52 8, "
-                            "53 2 Z", 0.24 / 18, 0.76 - 53 * 0.24 / 18, 0.6))
-    pad.fill(spark, (255, 255, 255))
+        pad.line(lines, [(0.33, y), (end if k else 0.5, y)], 0.032)
+    pad.fill(lines, (120, 128, 142))
 
 
 DRAW = {"canvas": _canvas, "learning": _learning, "astraa": _astraa, "settings": _settings, "vlab": _vlab,

@@ -234,19 +234,20 @@ A separate application: **Upload documents, explore concepts and learn with AI.*
 **Home** (top right) comes back to the home screen. It uses the home screen's camera, checked setup, hand tracking
 and light on the hand; nothing of the other apps is changed.
 
-- **Phase 1 (built)**: the dark interface (deep navy with a dotted grid; purple for the AI, teal for the tools): AI
-  TOOLS at the left (ANALYSE, SUMMARISE, DEEP LEARNING, PRACTICE; SELECTION and Use Selection), the workspace in the
-  middle, AI RESULTS at the right, and the toolbar: SELECT, PEN, ERASER, SWITCH (the document or the dictation board:
-  each kept as it was), VOICE. Hold the hand on a button to press it, or on the laptop: Esc Home, Tab Switch,
-  s / p / e the tools, v Voice, u Upload, 1-4 the AI tools, or click the projector's window.
+- **Phase 1 (built)**: laid out like a document app, in the product's light look: the AI tools down the left (Analyse,
+  Summarise, Deep learning, Practice; the selection and Use selection), a grey desk in the middle with the page on it
+  (or, for the dictation board, an exercise-book page: cream paper, blue lines, a red margin, today's date), Results at
+  the right, and a floating toolbar under the page: Select, Pen, Eraser, Switch (the document or the dictation board:
+  each kept as it was), Voice; Open file and Home at the top. Hold the hand on a button to press it, or on the laptop:
+  Esc Home, Tab Switch, s / p / e the tools, v Voice, u Open file, 1-4 the AI tools, or click the projector's window.
 - What a later phase brings says so when pressed: phase 2 opening documents (PDF; Word and PowerPoint converted to PDF
   by the Microsoft Office installed on the laptop, the original untouched; text files; pictures and scanned pages
   read by Windows' own offline OCR), phase 3 selecting and the four AI tools, phase 4 the dictation board (voice,
   pen, eraser), phase 5 questions, follow-ups, recent documents.
 - The AI (phase 3, the user's choice): the laptop's local AI first; a visible **Cloud AI** switch lets Gemini, then
   Groq, read the content, and every result says which AI answered and whether anything left the laptop.
-- Dark is safe for the hand on this wall (measured, brain.md §9.20 M1: the hand found as often on a deep navy as on
-  white); the automatic setup watch cannot see a dark screen's edge, so C on the home screen checks the setup again.
+- First drawn dark, as the prompt asked: on the wall in room light the dark panels and grey text nearly vanished, and
+  it looked AI-made; redrawn light (the user's request), which reads clearly on the wall.
 
 ## Settings (D96)
 
