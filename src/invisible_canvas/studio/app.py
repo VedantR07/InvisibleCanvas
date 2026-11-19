@@ -34,7 +34,7 @@ HOME = Rect(1132, 10, 132, 44)
 UPLOAD = Rect(986, 10, 134, 44)
 BAR_Y, BUTTON_W, BUTTON_H = CENTRE.bottom + 10, 136, 74
 AI_TOOLS = (("analyse", "ANALYSE", "Ideas, facts and terms"),
-            ("summarise", "SUMMARISE", "Overview and key points"),
+            ("summarise", "SUMMARISE", "Overview, key points"),
             ("deep", "DEEP LEARNING", "Learn it in depth"),
             ("practice", "PRACTICE", "Test yourself"))
 TOOLS = (("select", "SELECT"), ("pen", "PEN"), ("eraser", "ERASER"))
@@ -210,7 +210,7 @@ class DocumentStudio:
                     ("rrect", (r.x + 12, r.y + 14, r.x + 56, r.y + 58), 12, T.AI_TINT, None),
                     ("text", (r.x + 34, r.y + 36), T.GLYPH[cid], f(T.ICON, 22), T.AI, "mm"),
                     ("text", (r.x + 70, r.y + 26), title, f(T.BOLD, 17), T.TEXT, "lm"),
-                    ("text", (r.x + 70, r.y + 50), typeset.fit(line, f(T.UI, 14), r.w - 82), f(T.UI, 14), T.MUTED,
+                    ("text", (r.x + 70, r.y + 50), typeset.fit(line, f(T.UI, 15), r.w - 82), f(T.UI, 15), T.MUTED,
                      "lm")]
         box = SELECTION_BOX
         ops += [("rrect", (LEFT.x + 12, box.y - 26, LEFT.right - 13, box.y - 26), 0, T.EDGE, None),
@@ -218,9 +218,9 @@ class DocumentStudio:
                 ("rrect", (box.x, box.y, box.right - 1, box.bottom - 1), 10, T.BG, T.EDGE)]
         if self.selection is None:
             ops.append(("text", (box.x + 12, box.y + 20), "Nothing selected", f(T.SEMI, 16), T.MUTED, "lm"))
-            for i, line in enumerate(wrap("SELECT, then drag across the document or the board.", f(T.UI, 14),
+            for i, line in enumerate(wrap("SELECT, then drag across the document or the board.", f(T.UI, 15),
                                           box.w - 24)[:3]):
-                ops.append(("text", (box.x + 12, box.y + 44 + 20 * i), line, f(T.UI, 14), T.OFF, "lm"))
+                ops.append(("text", (box.x + 12, box.y + 44 + 20 * i), line, f(T.UI, 15), T.MUTED, "lm"))
         r, on = USE_SELECTION, self.selection is not None
         ops += [("rrect", (r.x, r.y, r.right - 1, r.bottom - 1), 10, T.TOOL if on else T.PANEL_2,
                  None if on else T.EDGE),
@@ -235,9 +235,9 @@ class DocumentStudio:
             ops += [("rrect", (c.x, c.y, c.right - 1, c.bottom - 1), 16, T.PANEL, T.EDGE),
                     ("text", (cx, c.y + 190), T.GLYPH["document"], f(T.ICON, 72), T.MUTED, "mm"),
                     ("text", (cx, c.y + 270), "No document open", f(T.BOLD, 26), T.TEXT, "mm"),
-                    ("text", (cx, c.y + 306), "PDF, Word, PowerPoint, text files and pictures", f(T.UI, 17), T.MUTED,
+                    ("text", (cx, c.y + 306), "PDF, Word, PowerPoint, text files and pictures", f(T.UI, 18), T.MUTED,
                      "mm"),
-                    ("text", (cx, c.y + 340), "UPLOAD at the top right (phase 2)", f(T.UI, 15), T.OFF, "mm")]
+                    ("text", (cx, c.y + 342), "UPLOAD at the top right (phase 2)", f(T.UI, 16), T.OFF, "mm")]
             return
         typeset.draw(img, ops)                          # the board: its ruled lines go over the panel
         ops.clear()
@@ -246,7 +246,7 @@ class DocumentStudio:
             cv2.line(img, (c.x + 28, y), (c.right - 28, y), T.RULE, 1, cv2.LINE_AA)
         ops += [("text", (c.x + 28, c.y + 36), "Dictation board", f(T.BOLD, 22), T.TEXT, "lm"),
                 ("text", (c.x + 28, c.y + 64), "VOICE: speak, and your words are written here (phase 4).",
-                 f(T.UI, 15), T.MUTED, "lm")]
+                 f(T.UI, 16), T.MUTED, "lm")]
 
     def _right(self, ops: list) -> None:
         from ..learning.sheet import wrap
@@ -258,9 +258,9 @@ class DocumentStudio:
             cx = r.x + r.w // 2
             ops += [("text", (cx, r.y + 200), T.SPARK, f(T.SYMBOL, 54), T.AI, "mm"),
                     ("text", (cx, r.y + 256), "Results appear here", f(T.SEMI, 19), T.TEXT, "mm")]
-            for i, line in enumerate(wrap("Select some content, then choose a tool on the left.", f(T.UI, 15),
+            for i, line in enumerate(wrap("Select some content, then choose a tool on the left.", f(T.UI, 16),
                                           r.w - 48)):
-                ops.append(("text", (cx, r.y + 288 + 21 * i), line, f(T.UI, 15), T.MUTED, "mm"))
+                ops.append(("text", (cx, r.y + 290 + 22 * i), line, f(T.UI, 16), T.MUTED, "mm"))
 
     def _toolbar(self, ops: list) -> None:
         f = typeset.font
