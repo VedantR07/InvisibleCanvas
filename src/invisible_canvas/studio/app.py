@@ -76,7 +76,9 @@ ITEM_H, ITEM_GAP = 66, 6
 NOTICE_S = 4.5
 CURSOR_RADIUS = 38
 MODES = {"document": "Document", "board": "Dictation board"}
-SELECT_TIP = "Hold one finger still on a word to select its sentence; hold again to take the whole paragraph."
+SELECT_TIP = "Draw round what you want with one finger (a circle, any shape); or a line along the words."
+LASSO_MIN_PX = 24.0                    # a shape drawn with Select shorter than this is a touch: nothing selected
+LASSO_LINE = (196, 112, 30)            # BGR: the shape being drawn (the accent's blue, lighter)
 TOOL_TIP = {
     "pen": {"document": "Point one finger to write notes on the page (kept apart from the file). Pen again: "
                         "colours, highlighter.",
@@ -90,11 +92,9 @@ INKS = (("red", "Red", T.RED_PEN), ("blue", "Blue", T.BALLPOINT), ("green", "Gre
         ("black", "Black", T.BLACK_PEN), ("highlight", "Highlighter", T.HIGHLIGHTER))
 HIGHLIGHTER_PX = 16.0
 SWATCH_W, SWATCH_H, SWATCH_GAP = 56, 48, 6
-DRAG_MIN_PX = 24.0                     # a pointing drag with Select this long selects the words along it
 ERASER_PX = 26.0
 CLEAR_CONFIRM_S = 5.0                  # Clear on the board: pressed again within this long
 VOICE_CONFIRM_S = 6.0                  # "clear current line", said again within this long (as voice writing, D75)
-SELECT_HOLD_S, SELECT_RADIUS, REARM_PX = 0.8, 16.0, 40.0     # as Virtual Lab's (D104)
 HIGHLIGHT = (90, 225, 255)                                     # BGR: a highlighter's yellow
 HIGHLIGHT_ALPHA = 0.8
 
@@ -295,6 +295,7 @@ class DocumentStudio:
         self.views: dict[int, DocView] = {}             # each document's page, scroll and zoom
         self.docs_open = False                          # the Documents list shown
         self._v = None                                  # the V on the pages: where it was
+        self._last_t = None                             # the last frame's time (the pages glide by it)
         self.tool = "select"
         self.selection = None                           # phase 3: a selection.Selection
         self.results: list = []                         # phase 3: the AI's answers this session (results.Result)
@@ -306,9 +307,8 @@ class DocumentStudio:
         self._result_cache: tuple | None = None
         self._layouts: dict = {}                        # (document, page) -> selection.Layout
         self.area_start = None                          # (page, x, y): an area's first corner
-        self._hold = {"anchor": None, "since": 0.0, "fired": None}
-        self.select_progress = 0.0
         self._rv = None                                 # the V on the results: where it was
+        self._result_target = None                      # where the results' scroll glides to
         # phase 4: the dictation board, dictation, the hand's writing (the board's, and notes on documents)
         self.board = B.Board((TEXT_AREA.x, TEXT_AREA.y, TEXT_AREA.right, TEXT_AREA.bottom))
         self.board_sel = None                           # a selection of dictated words (studio.selection)
@@ -615,39 +615,6 @@ class DocumentStudio:
             self._layouts[key] = layout(self.document.text(page).words)
         return self._layouts[key]
 
-    def select_at(self, vx: float, vy: float) -> None:
-        """A hold on the pages (viewport px): a sentence, a paragraph, a longer range, or an area's corner."""
-        from . import selection as S
-        view, d = self.view, self.document
-        hit = view.page_at(vx, vy)
-        if hit is None:
-            return
-        page, px, py = hit
-        lay = self.page_layout(page)
-        if self.area_start is not None:
-            p0, ax, ay = self.area_start
-            self.area_start = None
-            if p0 == page and abs(px - ax) > 4 and abs(py - ay) > 4:
-                sel = S.area_selection(lay, d.name, page, (ax, ay, px, py))
-                sel.png = self._area_png(page, sel.area)
-                self.selection, self.whole = sel, False
-                self.log.append("select:area")
-                self.say("Area selected" + (": its words and its picture." if sel.text else ": its picture."))
-                return
-        units_per_px = d.size(page)[0] / view.page_width
-        i = lay.word_at(px, py, slack=10 * units_per_px)
-        if i is None:
-            self.area_start = (page, px, py)
-            self.say("One corner of an area: now hold still on the opposite corner.")
-            return
-        sel = self.selection
-        if sel is not None and sel.unit != "area" and sel.document == d.name and sel.page == page:
-            self.selection = S.grow(sel, lay, i)
-        else:
-            self.selection = S.select_unit(lay, d.name, page, i)
-        self.whole = False
-        self.log.append(f"select:{self.selection.unit}")
-
     def _area_png(self, page: int, area) -> bytes | None:
         d = self.document
         width = 1600
@@ -659,36 +626,6 @@ class DocumentStudio:
             return None
         ok, buf = cv2.imencode(".png", crop)
         return buf.tobytes() if ok else None
-
-    def _hold_on_pages(self, t: float, p) -> None:
-        """One finger held still on the pages with SELECT (`SELECT_HOLD_S` within `SELECT_RADIUS`)."""
-        h = self._hold
-        self.select_progress = 0.0
-        if p is None:
-            h["anchor"], h["fired"] = None, None
-            return
-        if h["fired"] is not None:
-            if math.dist(p, h["fired"]) <= REARM_PX:
-                return
-            h["fired"] = None
-        if h["anchor"] is None or math.dist(p, h["anchor"]) > SELECT_RADIUS:
-            h["anchor"], h["since"] = p, t
-        self.select_progress = (t - h["since"]) / SELECT_HOLD_S
-        if self.select_progress >= 1.0:
-            h["fired"], h["anchor"], self.select_progress = p, None, 0.0
-            if self.mode == "board":
-                self.select_on_board(p)
-            else:
-                self.select_at(p[0] - VIEWPORT.x, p[1] - VIEWPORT.y)
-
-    def select_on_board(self, p) -> None:
-        """Phase 4: a hold on the board's dictated words: a sentence, again the paragraph, elsewhere a range."""
-        sel = self.board.select_at(p, self.current_selection)
-        if sel is None:
-            self.say("Hold on a dictated word to select its sentence.")
-            return
-        self.board_sel, self.whole = sel, False
-        self.log.append(f"board:select:{sel.unit}")
 
     # -- phase 3: the AI ---------------------------------------------------------------------------------------------
 
@@ -797,6 +734,8 @@ class DocumentStudio:
         r = self.result
         if r is None:
             return
+        if name in ("res:prev", "res:next"):
+            self._result_target = None
         if name == "res:prev":
             self.shown_result, self.result_scroll = max(0, self.shown_result - 1), 0.0
             self.ask_about = "result"
@@ -807,9 +746,11 @@ class DocumentStudio:
             n = int(name.split(":")[1])
             if n < len(r.turns) and r.turns[n].status == "failed":
                 self._start_turn(r, r.turns[n], r.history()[:n])
-        elif name in ("res:up", "res:down"):
-            self.result_scroll += (-1 if name == "res:up" else 1) * RESULTS_VIEW.h * 0.8
-            self._clamp_results()
+        elif name in ("res:up", "res:down"):                  # glides there
+            _, height = self._result_items()
+            top = self._result_target if self._result_target is not None else self.result_scroll
+            top += (-1 if name == "res:up" else 1) * RESULTS_VIEW.h * 0.8
+            self._result_target = min(max(top, 0.0), max(0.0, height - RESULTS_VIEW.h))
         elif name == "res:copy":
             from .results import plain
             if r.status != "done":
@@ -903,62 +844,69 @@ class DocumentStudio:
         return None if hit is None or hit[0] != page else (hit[1], hit[2])
 
     def _drag_start(self, p) -> None:
-        """Phase 5: a pointing drag with Select: the first word under the finger (on a page, or the board)."""
+        """With Select, the pointing finger starts drawing round what it wants (on a page, or on the board)."""
         self.dragging = None
         if p is None or self.target_at(p) is not None:
             return
         if self.mode == "board":
-            if not self.board.writes_at(p, self.board.column_shown()):
-                return
-            lay = self.board.word_layout()
-            i = lay.word_at(*self.board.to_content(p), slack=10.0)
-            if i is not None:
-                self.dragging = {"where": "board", "first": i, "start": p, "far": 0.0}
+            if self.board.writes_at(p, self.board.column_shown()):
+                self.dragging = {"where": "board", "path": [p]}
             return
         view = self.view
         if view is None or self.loading is not None or self.error or self.docs_open or not VIEWPORT.contains(p):
             return
         hit = view.page_at(p[0] - VIEWPORT.x, p[1] - VIEWPORT.y)
-        if hit is None:
-            return
-        page, px, py = hit
-        i = self.page_layout(page).word_at(px, py, slack=10 * self._units_per_px(page))
-        if i is not None:
-            self.dragging = {"where": "doc", "page": page, "first": i, "start": p, "far": 0.0}
+        if hit is not None:
+            self.dragging = {"where": "doc", "page": hit[0], "path": [p]}
 
     def _drag_point(self, p) -> None:
-        from . import selection as S
         g = self.dragging
-        if p is None or g is None:
-            return
-        g["far"] = max(g["far"], math.dist(p, g["start"]))
-        if g["far"] < DRAG_MIN_PX:
-            return
-        if g["where"] == "board":
-            lay = self.board.word_layout()
-            j = lay.word_at(*self.board.to_content(p), slack=14.0)
-            if j is not None:
-                a, b = min(g["first"], j), max(g["first"], j)
-                sel = S.Selection(B.NAME, 0, a, b, "range", text=lay.text(a, b))
-                self.board_sel, self.whole = self.board.keep(sel, lay), False
-                g["done"] = True
-            return
-        hit = self.view.page_at(p[0] - VIEWPORT.x, p[1] - VIEWPORT.y)
-        if hit is None or hit[0] != g["page"]:
-            return
-        lay = self.page_layout(g["page"])
-        j = lay.word_at(hit[1], hit[2], slack=14 * self._units_per_px(g["page"]))
-        if j is not None:
-            a, b = min(g["first"], j), max(g["first"], j)
-            self.selection = S.Selection(self.document.name, g["page"], a, b, "range", text=lay.text(a, b))
-            self.whole, self.area_start = False, None
-            g["done"] = True
+        if p is not None and g is not None and math.dist(p, g["path"][-1]) >= 2.0:
+            g["path"].append((float(p[0]), float(p[1])))
+
+    def _to_page(self, page: int, p) -> tuple[float, float]:
+        """A wall point in a page's units (beyond its edges too: a shape may run off the page)."""
+        view = self.view
+        pw, ph = self.document.size(page)
+        left, top = view.page_left(), view.tops()[page] - view.scroll
+        return ((p[0] - VIEWPORT.x - left) * pw / view.page_width,
+                (p[1] - VIEWPORT.y - top) * ph / view.heights()[page])
 
     def _drag_end(self) -> None:
+        """The shape finished (the pen lifted): the words inside it, or along it; round a picture, its area."""
+        from . import selection as S
         g, self.dragging = self.dragging, None
-        if g is not None and g.get("done"):
-            self.log.append("select:drag")
-            self._hold["fired"] = self._hold.get("anchor") or g["start"]   # no hold-select where the drag ended
+        if g is None:
+            return
+        path = g["path"]
+        if sum(math.dist(a, b) for a, b in zip(path, path[1:])) < LASSO_MIN_PX:
+            return                                      # a touch, not a shape
+        if g["where"] == "board":
+            b = self.board
+            lay = b.word_layout()
+            pts = [b.to_content(q) for q in path]
+            sel = S.lasso(lay, B.NAME, 0, pts, area_png=False) or S.along(lay, B.NAME, 0, pts, 12.0)
+            if sel is None:
+                self.say("Draw round dictated words to select them.")
+                return
+            self.board_sel, self.whole = b.keep(sel, lay), False
+            self.log.append("board:select:" + ("drawn" if sel.picked else "line"))
+            return
+        if self.view is None or self.document is None:
+            return
+        page = g["page"]
+        lay = self.page_layout(page)
+        pts = [self._to_page(page, q) for q in path]
+        sel = S.lasso(lay, self.document.name, page, pts) or S.along(
+            lay, self.document.name, page, pts, 12 * self._units_per_px(page))
+        if sel is None:
+            self.say("Nothing there to select: draw round words, or round a picture.")
+            return
+        if sel.unit == "area":
+            sel.png = self._area_png(page, sel.area)
+            self.say("Area selected" + (": its words and its picture." if sel.text else ": its picture."))
+        self.selection, self.whole, self.area_start = sel, False, None
+        self.log.append("select:" + ("area" if sel.unit == "area" else "drawn" if sel.picked else "line"))
 
     def page_notes(self, d, page: int) -> Canvas:
         pages = self.notes.setdefault(id(d), {})
@@ -1188,8 +1136,7 @@ class DocumentStudio:
         if sel is None:
             self.say("Select dictated words first (Select, then hold on a word).")
             return
-        a, b, _ = sel.tokens
-        if self.board.delete_tokens(a, b):
+        if self.board.delete_selection(sel):
             self.board_sel = None
             self.log.append("board:delete")
             self.say("Deleted. Undo brings the words back.")
@@ -1570,7 +1517,7 @@ class DocumentStudio:
             self.palette_open = False
             self.tool = name
             self.say(SELECT_TIP if name == "select" and self.mode == "document" else
-                     "Hold one finger still on a dictated word to select its sentence." if name == "select" else
+                     "Draw round dictated words with one finger to select them." if name == "select" else
                      TOOL_TIP[name][self.mode])
         elif name.startswith("ai:") or name in ("ctx:analyse", "ctx:summarise"):
             self.run_tool(name.split(":")[1])
@@ -1765,32 +1712,47 @@ class DocumentStudio:
         else:
             self._bv = None
         view = self.view if self.mode == "document" and self.loading is None and not self.error else None
+        dt = t - self._last_t if self._last_t is not None else 0.0
+        self._last_t = t
         if view is not None and two and name is None and VIEWPORT.contains(p):    # a V over the pages: scroll
             if self._v is None:
-                self._v = {"x": p[0], "y": p[1], "moving": False}
+                self._v = {"x": p[0], "y": p[1], "moving": False, "vy": 0.0, "vx": 0.0, "t": t}
             else:
                 dx, dy = p[0] - self._v["x"], p[1] - self._v["y"]
                 if self._v["moving"] or math.hypot(dx, dy) >= DEAD_PX:
-                    view.scroll_by(-dy * SCROLL_GAIN, -dx * SCROLL_GAIN)          # the page follows the hand
-                    self._v.update(x=p[0], y=p[1], moving=True)
+                    view.glide_by(-dy * SCROLL_GAIN, -dx * SCROLL_GAIN)           # the pages glide after the hand
+                    span = max(t - self._v["t"], 1e-3)
+                    a = min(1.0, span / 0.08)                                     # the hand's speed, smoothed
+                    self._v["vy"] += (-dy * SCROLL_GAIN / span - self._v["vy"]) * a
+                    self._v["vx"] += (-dx * SCROLL_GAIN / span - self._v["vx"]) * a
+                    self._v.update(x=p[0], y=p[1], moving=True, t=t)
         else:
+            if self._v is not None and self._v["moving"] and view is not None and t - self._v["t"] < 0.15:
+                view.fling(self._v["vy"], self._v["vx"])                          # let go while moving: it carries on
             self._v = None
+        if view is not None:
+            view.advance(dt)
+            view.prefetch()
         if self.result is not None and two and name is None and RESULTS_VIEW.contains(p):   # a V over the results
             if self._rv is None:
                 self._rv = {"y": p[1], "moving": False}
             else:
                 dy = p[1] - self._rv["y"]
                 if self._rv["moving"] or abs(dy) >= DEAD_PX:
-                    self.result_scroll -= dy * SCROLL_GAIN
-                    self._clamp_results()
+                    _, height = self._result_items()
+                    top = self._result_target if self._result_target is not None else self.result_scroll
+                    self._result_target = min(max(top - dy * SCROLL_GAIN, 0.0), max(0.0, height - RESULTS_VIEW.h))
                     self._rv.update(y=p[1], moving=True)
         else:
             self._rv = None
+        if self._result_target is not None:              # gliding to where the hand put it
+            from .viewer import GLIDE_TAU
+            self.result_scroll += (self._result_target - self.result_scroll) * (1.0 - math.exp(-min(dt, 0.1) / GLIDE_TAU))
+            if abs(self._result_target - self.result_scroll) < 0.5:
+                self.result_scroll, self._result_target = self._result_target, None
         on_pages = (view is not None and self.tool == "select" and not two and name is None and p is not None
                     and VIEWPORT.contains(p) and not self.docs_open)
-        on_board = (self.mode == "board" and self.tool == "select" and not two and name is None
-                    and self.board.writes_at(p, self.board.column_shown()))
-        self._hold_on_pages(t, p if on_pages or on_board else None)
+        del on_pages                                     # phase 3's hold to select: replaced by drawing round
         if name != self.held:
             self.held, self.held_since = name, (t if name is not None else None)
             if name != self.done:
@@ -1799,7 +1761,6 @@ class DocumentStudio:
             (t - self.held_since) / toolbar.DWELL_S)
         if self.held is not None and self.progress >= 1.0:
             self.done, self.progress = self.held, 0.0
-            self._hold["fired"] = p                     # what was pressed may go: nothing selected under it next
             return self.press(self.held[0])
         return None
 
@@ -1855,8 +1816,8 @@ class DocumentStudio:
                 ops.append(("text", (box.x + 16, box.y + 46 + 20 * i), line, f(T.UI, 14), T.MUTED, "lm"))
         elif sel is None:
             ops.append(("text", (box.x + 16, box.y + 22), "Nothing selected yet", f(T.SEMI, 15), T.TEXT, "lm"))
-            tip = ("Choose Select, then hold one finger still on a dictated word. Without one, the AI reads the whole "
-                   "board." if board else "Choose Select, then hold one finger still on a word of the page.")
+            tip = ("Choose Select, then draw round dictated words with one finger. Without, the AI reads the whole "
+                   "board." if board else "Choose Select, then draw round the words (or a picture) with one finger.")
             for i, line in enumerate(wrap(tip, f(T.UI, 14), box.w - 30)[:4]):
                 ops.append(("text", (box.x + 16, box.y + 48 + 20 * i), line, f(T.UI, 14), T.MUTED, "lm"))
         else:
@@ -2357,9 +2318,9 @@ class DocumentStudio:
                 cv2.circle(img, c, 5, self._pen()[0], -1, cv2.LINE_AA)
             cv2.circle(img, c, CURSOR_RADIUS, T.TEXT, 5, cv2.LINE_AA)
             cv2.circle(img, c, CURSOR_RADIUS, (255, 255, 255), 3, cv2.LINE_AA)
-            if self.select_progress > 0.05:              # holding still to select: the ring fills
-                cv2.ellipse(img, c, (CURSOR_RADIUS, CURSOR_RADIUS), -90, 0, 360 * min(self.select_progress, 1.0),
-                            T.ACCENT, 6, cv2.LINE_AA)
+        g = self.dragging                                # the shape being drawn round with Select (also on a frame
+        if g is not None and len(g["path"]) > 1:         # the hand was not read on: live, the last before the lift)
+            cv2.polylines(img, [np.round(np.array(g["path"])).astype(np.int32)], False, LASSO_LINE, 3, cv2.LINE_AA)
         return img
 
     # -- phase 3: drawing the selection and the results ---------------------------------------------------------
@@ -2447,29 +2408,31 @@ class DocumentStudio:
                 self.result_scroll = max(tops) - 8
         self._clamp_results()
         v = RESULTS_VIEW
-        key = (self._result_cache[0], int(round(self.result_scroll)))
+        key = self._result_cache[0]
         cached = getattr(self, "_panel_cache", None)
-        if cached is not None and cached[0] == key:     # typeset once per answer and scroll (live: ~5 ms a frame)
-            img[v.y:v.bottom, v.x:v.right] = cached[1]
-            self._panel_extras(img, height)
-            return
-        canvas = np.full((v.h, v.w, 3), T.SURFACE, np.uint8)
+        if cached is None or cached[0] != key:          # the whole answer typeset once (not at every scroll position)
+            cached = self._panel_cache = (key, self._panel_canvas(items, max(height, v.h)))
+        full = cached[1]
+        top = min(max(int(round(self.result_scroll)), 0), max(full.shape[0] - v.h, 0))
+        img[v.y:v.bottom, v.x:v.right] = full[top:top + v.h]
+        self._panel_extras(img, height)
+
+    def _panel_canvas(self, items, height: int) -> np.ndarray:
+        """The answer laid out on its own canvas, all of it (at most 8,000 px; the panel shows a window of it)."""
+        f = typeset.font
+        v = RESULTS_VIEW
+        height = min(height + 4, 8000)
+        canvas = np.full((height, v.w, 3), T.SURFACE, np.uint8)
         ops = []
-        dy = -int(round(self.result_scroll))
         for it in items:
             if it[0] == "box":
                 _, x0, y0, x1, y1, fill, edge = it
-                if y1 + dy < 0 or y0 + dy > v.h:
-                    continue
-                ops.append(("rrect", (x0, y0 + dy, x1 - 1, y1 + dy - 1), 6, fill, edge))
+                ops.append(("rrect", (x0, y0, x1 - 1, y1 - 1), 6, fill, edge))
             elif it[0] == "text":
                 _, x, y, text, font, colour = it
-                if -30 < y + dy < v.h + 30:
-                    ops.append(("text", (x, y + dy), text, font, colour, "lm"))
+                ops.append(("text", (x, y), text, font, colour, "lm"))
             elif it[0] == "target":
                 _, name, x0, y0, x1, y1, label, state = it
-                if y1 + dy < 0 or y0 + dy > v.h:
-                    continue
                 fill, ink, edge = T.SURFACE, T.TEXT, T.EDGE
                 if state == "on":
                     fill, ink, edge = T.ACCENT_TINT, T.ACCENT, T.ACCENT
@@ -2481,13 +2444,11 @@ class DocumentStudio:
                 elif state == "bad":
                     from .results import BAD, TINT_BAD
                     fill, ink, edge = TINT_BAD, BAD, BAD
-                ops += [("rrect", (x0, y0 + dy, x1 - 1, y1 + dy - 1), 10, fill, edge),
-                        ("text", (x0 + 12, (y0 + y1) // 2 + dy), typeset.fit(label, f(T.SEMI, 14), x1 - x0 - 20),
+                ops += [("rrect", (x0, y0, x1 - 1, y1 - 1), 10, fill, edge),
+                        ("text", (x0 + 12, (y0 + y1) // 2), typeset.fit(label, f(T.SEMI, 14), x1 - x0 - 20),
                          f(T.SEMI, 14), ink, "lm")]
         typeset.draw(canvas, ops)
-        self._panel_cache = (key, canvas)
-        img[v.y:v.bottom, v.x:v.right] = canvas
-        self._panel_extras(img, height)
+        return canvas
 
     def _cached(self, img: np.ndarray, name: str, key, box, radius: int, draw) -> None:
         """Phase 4 (a frame cost 26 ms on the board, mostly text set again every frame): `draw(img)` paints only

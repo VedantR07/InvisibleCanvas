@@ -191,6 +191,14 @@ class Board:
     def delete_tokens(self, first: int, last: int) -> bool:
         return self.change(lambda: self.text.delete_words(range(first, last + 1)))
 
+    def delete_selection(self, sel: S.Selection) -> bool:
+        """The selected words gone (drawn round: only those; a range: all from the first to the last)."""
+        if sel.picked:
+            lay = self.word_layout()
+            tokens = [lay.words[k].token for k in sel.picked if k < len(lay.words)]
+            return self.change(lambda: self.text.delete_words(tokens))
+        return self.delete_tokens(sel.tokens[0], sel.tokens[1])
+
     @property
     def can_undo(self) -> bool:
         return bool(self._undo)
@@ -250,20 +258,6 @@ class Board:
                 sentence.append(s)
         return S.Layout(words, line_of, para_of, sentence)
 
-    def select_at(self, wall_point, current: S.Selection | None, layout: S.Layout | None = None):
-        """A hold on the board: the word's sentence; again inside it, the paragraph; elsewhere, a range. None: no
-        word there."""
-        lay = layout or self.word_layout()
-        cx, cy = self.to_content(wall_point)
-        i = lay.word_at(cx, cy, slack=10.0)
-        if i is None:
-            return None
-        if current is not None and current.unit != "area" and self.valid(current):
-            sel = S.grow(current, lay, i)
-        else:
-            sel = S.select_unit(lay, NAME, 0, i)
-        return self.keep(sel, lay)
-
     def keep(self, sel: S.Selection, lay: S.Layout) -> S.Selection:
         """The selection's tokens, so it is known to be still the same words after the text changed."""
         a, b = lay.words[sel.first].token, lay.words[sel.last].token
@@ -291,9 +285,11 @@ class Board:
         lay = self.word_layout()
         a, b = sel.tokens[0], sel.tokens[1]
         idx = [k for k, w in enumerate(lay.words) if a <= w.token <= b]
+        if sel.picked:                                   # drawn round: exactly those words
+            idx = [k for k in sel.picked if k < len(lay.words)]
         if not idx:
             return []
-        part = S.Selection(NAME, 0, idx[0], idx[-1], "range")
+        part = S.Selection(NAME, 0, idx[0], idx[-1], "range", picked=tuple(idx) if sel.picked else None)
         out = []
         for x0, y0, x1, y1 in S.boxes(part, lay):
             sx0, sy0 = self.to_screen((x0, y0))

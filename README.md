@@ -76,7 +76,8 @@ python -m pytest                          # unit tests
 
 ## The home screen (`home`, D82)
 
-Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisible_canvas home`). The projector shows a smart-board home screen: a plain off-white screen with a dark clock and the apps' own icons (D103: a board and pen on blue, a book with a spark on amber, Astraa's mark on white, a gear on graphite; or your own image, `[home] wallpaper`, with white text), the clock and date from this laptop, the temperature of `[home] place` (Raipur) from Open-Meteo (free, no account; only the place's coordinates are sent, every 15 minutes; without internet the temperature is simply not shown; `[home] weather = false` turns it off), and one app, **Invisible Canvas**. Point at the app and hold for a second (as a toolbar button), press Enter on the laptop, or click it: the app opens and runs exactly as `draw` (its setup check first). Esc in the app saves and comes back to the home screen; Esc on the home screen closes everything. **Start it before the audience arrives (D83):** the camera opens and the setup check (the markers, and a recalibration if something moved) runs once, before the home screen appears; after that the app opens in about a second, with no markers. If the projector or camera is moved while the home screen is shown, press `c` on the laptop to check the setup again. Nothing else is on the wall (D84); whether the camera, the AI (Ollama) and the microphone are ready is shown in the camera window on the laptop. The laptop's camera window always shows the live camera (D85); if the setup check failed it says SETUP CHECK FAILED (the reason is in the terminal): keep the projection clear and press `c`, or close with Esc and run `calibrate`. The camera picture looks dark around the projection on purpose: its exposure is fixed low so the projection is not washed out. Options passed on to the app: `--mic`, `--no-ai`, `--no-voice`, `--no-light`, `--resume`.
+Double-click **Invisible Canvas.bat** in this folder (or run `python -m invisible_canvas home`). The projector shows a smart-board home screen: a plain off-white screen with a dark clock and the apps' own icons (D103, D108: a board and pen on blue, a graduation cap on amber, Astraa's A and its ring on navy, a gear on graphite,
+a flask on teal, a page and its highlighter on red; or your own image, `[home] wallpaper`, with white text), the clock and date from this laptop, the temperature of `[home] place` (Raipur) from Open-Meteo (free, no account; only the place's coordinates are sent, every 15 minutes; without internet the temperature is simply not shown; `[home] weather = false` turns it off), and one app, **Invisible Canvas**. Point at the app and hold for a second (as a toolbar button), press Enter on the laptop, or click it: the app opens and runs exactly as `draw` (its setup check first). Esc in the app saves and comes back to the home screen; Esc on the home screen closes everything. **Start it before the audience arrives (D83):** the camera opens and the setup check (the markers, and a recalibration if something moved) runs once, before the home screen appears; after that the app opens in about a second, with no markers. If the projector or camera is moved while the home screen is shown, press `c` on the laptop to check the setup again. Nothing else is on the wall (D84); whether the camera, the AI (Ollama) and the microphone are ready is shown in the camera window on the laptop. The laptop's camera window always shows the live camera (D85); if the setup check failed it says SETUP CHECK FAILED (the reason is in the terminal): keep the projection clear and press `c`, or close with Esc and run `calibrate`. The camera picture looks dark around the projection on purpose: its exposure is fixed low so the projection is not washed out. Options passed on to the app: `--mic`, `--no-ai`, `--no-voice`, `--no-light`, `--resume`.
 
 ## AI Learning (`learn`, brain.md §9.20)
 
@@ -129,6 +130,9 @@ data. The laptop's Chrome is never started, controlled or read.
     **Board**.
   - **The wall keyboard** opens when you tap a text box (a search box, YouTube's search, a form); hold a key for
     about half a second; Backspace repeats while held; what you type shows above the keys (a password as dots).
+  - **Copied** (D108), under what you type: the last texts copied on the laptop (Ctrl+C anywhere, Document Studio's
+    Copy) while Astraa runs; hold one to paste it into the text box (or the address). Kept in memory only, never on
+    disk; a password manager's copies are never kept; in a password box they show only as "Copied 1, 2..."
   - The laptop's mouse and keyboard keep working at the same time; nothing moves the laptop's mouse pointer.
 - **On its own**: `python -m invisible_canvas browser` (`--profile personal|guest`, `--layout full|window|split`,
   `--url ADDRESS`). Install: `pip install -e .[browser]` (PySide6 6.12, tested).
@@ -251,10 +255,10 @@ and light on the hand; nothing of the other apps is changed.
   page number, zoom out / in, Fit width, **Documents** (the files opened this session: switch between them, each
   keeps its page and zoom). Keys: PgUp / PgDn, the arrows, Home / End, + / -, f, d. Drag-and-drop is not possible on
   the projector's windows.
-- **Phase 3 (built): selecting and the AI.** With **Select**, hold one finger still on a word: its sentence is
-  highlighted; hold again inside it: the whole paragraph; hold on another sentence of the page: the selection grows to
-  it; hold on an empty place, then on the opposite corner: an area (a diagram), sent as a picture to an AI that reads
-  pictures. The selection shows at the left as a quote with its file and page, and a small bar beside it: Analyse,
+- **Phase 3 (built): selecting and the AI.** With **Select**, draw round what you want with one finger (D108: a
+  circle, any shape; the shape shows as you draw): exactly the words inside it are selected; round a picture or a
+  diagram (few words inside): an area, sent as a picture to an AI that reads pictures; a line drawn along words: from
+  the first to the last. (Holding a finger still no longer selects.) The selection shows at the left as a quote with its file and page, and a small bar beside it: Analyse,
   Summarise, Clear. **Analyse**, **Summarise** (Concise or Detailed), **Deep learning** and **Practice** (Easy,
   Medium, Hard; hold an option to answer a multiple-choice question, or Type answer on the laptop's keyboard and
   Enter: the AI marks it, says what was missing and what to revise; never "mastered" on one answer) read the
@@ -293,8 +297,9 @@ and light on the hand; nothing of the other apps is changed.
     own files are never touched. Cloud AI always starts off.
   - **Find** (on the page bar, or / or Ctrl+F on the laptop): type a word or words in a row; every place on every
     page is marked, the view goes to each in turn (previous / next; Esc closes).
-  - **Select by dragging**: with Select, point and drag across words (on a page or on the board) to select from the
-    first to the last. **Pen again** opens its inks: red, blue, green, black, and a see-through **marker** that
+  - **Select by drawing** (D108): with Select, draw round words (on a page or on the board), or along them.
+    **Smooth scrolling** (D108): the pages and the answers glide after two fingers, and a flick carries the pages on,
+    slowing down; the next pages are drawn ahead. **Pen again** opens its inks: red, blue, green, black, and a see-through **marker** that
     highlights like a real one (the words stay readable); each workspace keeps its own.
 - The AI (phase 3, the user's choice): the laptop's local AI first; a visible **Cloud AI** switch lets Gemini, then
   Groq, read the content, and every result says which AI answered and whether anything left the laptop.

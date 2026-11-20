@@ -31,8 +31,9 @@ def test_the_wallpaper_is_bright_enough_for_the_hand_tracker():
 
 
 def test_each_app_has_its_own_drawn_icon_and_colour_with_a_soft_shadow():
-    """D103 (the user: the icons "looks dull"; the choice "A colour per app"): a board on blue, a book on amber,
-    Astraa's mark on white, a gear on graphite; drawn, not a font glyph; a soft shadow under each tile."""
+    """D103 (the user: the icons "looks dull"; the choice "A colour per app"): a board on blue, a graduation cap on
+    amber, Astraa's A and ring on navy, a gear on graphite (the cap and the A: the user's choices after "looks like
+    ai generated"); drawn, not a font glyph; a soft shadow under each tile."""
     from invisible_canvas.canvas import app_icons
     img = HomeScreen(SIZE).frame(NOW, None, READY)
     home = HomeScreen(SIZE)
@@ -41,15 +42,19 @@ def test_each_app_has_its_own_drawn_icon_and_colour_with_a_soft_shadow():
         x0, y0, _, _ = home.tiles[i]
         return img[y0 + 30:y0 + 36, x0 + 6:x0 + 12].reshape(-1, 3).mean(axis=0)   # BGR
 
-    blue, amber, white, graphite = (corner(i) for i in range(4))
+    blue, amber, navy, graphite = (corner(i) for i in range(4))
     assert blue[0] > blue[2] + 80 and amber[2] > amber[0] + 120                  # blue; amber
-    assert white.min() > 235 and graphite.max() < 140 and np.ptp(graphite) < 40   # white; a neutral grey
-    for i in (0, 1):                                    # a white board; a white book
-        cx, cy = home.centre_of(i)
-        assert (np.abs(img[cy - 20:cy + 20, cx - 30:cx + 30].astype(int) - 255).sum(axis=2) < 60).sum() > 200
-    cx, cy = home.centre_of(2)
-    green = img[cy - 40:cy + 40, cx - 40:cx + 40].astype(int)
-    assert ((green[..., 1] > green[..., 2] + 40) & (green[..., 1] > green[..., 0] + 20)).sum() > 300   # the green mark
+    assert navy[0] > navy[2] + 30 and navy.max() < 130                          # deep navy
+    assert graphite.max() < 140 and np.ptp(graphite) < 40                        # a neutral grey
+    cx, cy = home.centre_of(0)                                                   # a white board
+    assert (np.abs(img[cy - 20:cy + 20, cx - 30:cx + 30].astype(int) - 255).sum(axis=2) < 60).sum() > 200
+    cx, cy = home.centre_of(1)                                                   # the cap: dark navy on amber
+    cap = img[cy - 30:cy + 20, cx - 30:cx + 30].astype(int)
+    assert ((cap[..., 0] > cap[..., 2]) & (cap.sum(axis=2) < 300)).sum() > 300
+    cx, cy = home.centre_of(2)                                                   # Astraa: a white A, an amber ring
+    mark = img[cy - 40:cy + 40, cx - 40:cx + 40].astype(int)
+    assert (mark.min(axis=2) > 235).sum() > 300
+    assert ((mark[..., 2] > 220) & (mark[..., 1] > 140) & (mark[..., 0] < 110)).sum() > 60
     x0, y0, x1, y1 = home.tiles[3]
     below, above = img[y1 + 6, (x0 + x1) // 2], img[y0 - 14, (x0 + x1) // 2]
     assert int(below.mean()) < int(above.mean()) - 2                             # the shadow falls under the tile

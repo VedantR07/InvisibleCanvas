@@ -141,7 +141,7 @@ def test_a_typed_question_asks_about_the_page_then_follows_up_without_selecting_
 
 
 def test_a_question_follows_up_an_analysis_until_a_new_selection_is_made(tmp_path):
-    from test_studio_ai import _done, _hold_on, _word_point
+    from test_studio_ai import _done, _select_words
     ai = AskAI()
     s = _doc(tmp_path, ai)
     s.press("ai:analyse")
@@ -151,7 +151,7 @@ def test_a_question_follows_up_an_analysis_until_a_new_selection_is_made(tmp_pat
     s.ask("Explain the main idea simply.")
     _settle(s)
     assert a.turns and ai.calls[-1]["explanation"].startswith("Analysis") and "Main idea" in ai.calls[-1]["explanation"]
-    _hold_on(s, _word_point(s, 0, 1), 3.0)                                  # a new selection: asked about it
+    _select_words(s, 0, 0, 5)                                               # a new selection: asked about it
     s.update(4.0, None)
     assert s.ask_target()[0] is None and "(the selection)" in s.ask_target()[1]
     s.ask("What does this sentence mean?")
@@ -281,7 +281,7 @@ def test_a_pointing_drag_with_select_chooses_the_words_along_it_on_a_page_and_on
     s = _doc(tmp_path)
     a, b = _word_point(s, 0, 1), _word_point(s, 0, 4)
     s.handle(_stroke([a, ((a[0] + b[0]) / 2, a[1]), (b[0] + 2, b[1])]))
-    assert s.selection.unit == "range" and s.selection.text == "are the units of" and s.log[-1] == "select:drag"
+    assert s.selection.unit == "range" and s.selection.text == "are the units of" and s.log[-1] == "select:line"
     s.selection = None
     s.handle(_stroke([a, (a[0] + 3, a[1])]))                               # barely moved: the hold decides
     assert s.selection is None

@@ -14,7 +14,8 @@ from invisible_canvas.ai.provider import Reply
 from invisible_canvas.canvas import toolbar
 from invisible_canvas.studio import ai as sai
 from invisible_canvas.studio import selection as S
-from invisible_canvas.studio.app import RESULTS_VIEW, SELECT_HOLD_S, VIEWPORT, DocumentStudio
+from invisible_canvas.interaction.engine import Event
+from invisible_canvas.studio.app import RESULTS_VIEW, VIEWPORT, DocumentStudio
 from invisible_canvas.studio.documents import Word
 from invisible_canvas.studio.results import Result, layout, plain
 
@@ -242,9 +243,28 @@ def _word_point(s, page, index):
     return VIEWPORT.x + x + 4, VIEWPORT.y + y + 4
 
 
-def _hold_on(s, p, t):
-    s.update(t, p)
-    s.update(t + SELECT_HOLD_S + 0.01, p)
+def _draw(s, points):
+    """The pointing finger drawing these wall points (the interaction engine's stroke)."""
+    s.handle([Event("stroke_start", 0.0, points[0])] + [Event("stroke_point", 0.0, q) for q in points[1:]]
+             + [Event("stroke_end", 0.0, None)])
+
+
+def _ring(s, page, first, last, pad=7, step=6):
+    """A shape drawn round words first..last of a page (wall px): a loop round their boxes."""
+    boxes = [s.view.to_viewport(page, s.page_layout(page).words[i].box) for i in range(first, last + 1)]
+    x0, y0 = min(b[0] for b in boxes) - pad + VIEWPORT.x, min(b[1] for b in boxes) - pad + VIEWPORT.y
+    x1, y1 = max(b[2] for b in boxes) + pad + VIEWPORT.x, max(b[3] for b in boxes) + pad + VIEWPORT.y
+    corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 2)]
+    out = []
+    for (ax, ay), (bx, by) in zip(corners, corners[1:]):
+        n = max(int(max(abs(bx - ax), abs(by - ay)) / step), 1)
+        out += [(ax + (bx - ax) * k / n, ay + (by - ay) * k / n) for k in range(n)]
+    return out
+
+
+def _select_words(s, page, first, last):
+    """With Select (the default tool), drawing round words first..last."""
+    _draw(s, _ring(s, page, first, last))
 
 
 def _done(s):
@@ -255,14 +275,19 @@ def _done(s):
     raise AssertionError("still working")
 
 
-def test_holding_a_finger_on_a_word_selects_its_sentence_then_the_paragraph(tmp_path):
+def test_drawing_round_words_selects_them_and_a_line_along_words_from_the_first_to_the_last(tmp_path):
+    # the user (after phase 5): "anything we want to select we draw a circle or something freedrawing like that"
     s = _studio(tmp_path)
     p = _word_point(s, 0, 1)
-    _hold_on(s, p, 1.0)
-    assert s.selection.unit == "sentence" and s.selection.text == "Cells are the units of life."
-    s.update(3.0, (p[0] + 60, p[1] + 60))                                         # away and back: armed again
-    _hold_on(s, p, 4.0)
-    assert s.selection.unit == "paragraph" and "Membranes control entry." in s.selection.text
+    _select_words(s, 0, 0, 5)
+    assert s.selection.unit == "words" and s.selection.text == "Cells are the units of life."
+    assert s.log[-1] == "select:drawn"
+    _select_words(s, 0, 0, 10)                                                     # round two lines: both
+    assert "Membranes control entry." in s.selection.text and "Nuclei hold DNA." in s.selection.text
+    a, b = _word_point(s, 0, 1), _word_point(s, 0, 4)
+    _draw(s, [(a[0] + k * (b[0] + 8 - a[0]) / 12, a[1] + 4) for k in range(13)])  # a line along words
+    assert s.selection.unit == "range" and s.selection.text == "are the units of" and s.log[-1] == "select:line"
+    _select_words(s, 0, 0, 5)
     names = [t.name for t in s.targets()]
     assert names[:3] == ["ctx:analyse", "ctx:summarise", "ctx:clear"]            # beside the selection
     img = s.frame()
@@ -272,27 +297,32 @@ def test_holding_a_finger_on_a_word_selects_its_sentence_then_the_paragraph(tmp_
     assert s.selection is None and not any(n.startswith("ctx:") for n in [t.name for t in s.targets()])
 
 
-def test_one_finger_still_does_not_select_with_the_pen_or_while_two_fingers_scroll(tmp_path):
+def test_a_still_finger_a_touch_the_pen_or_two_fingers_select_nothing(tmp_path):
     s = _studio(tmp_path)
     p = _word_point(s, 0, 1)
-    s.update(1.0, p, two=True)
-    s.update(1.0 + SELECT_HOLD_S + 0.2, p, two=True)
+    for k in range(10):                                                            # held still: no more a selection
+        s.update(1.0 + k * 0.3, p)
+    s.update(5.0, p, two=True)
+    s.update(6.0, p, two=True)
+    assert s.selection is None
+    _draw(s, [p, (p[0] + 5, p[1] + 3), (p[0] + 9, p[1])])                         # a touch, not a shape
     assert s.selection is None
     s.press("pen")
-    _hold_on(s, p, 5.0)
-    assert s.selection is None
+    _select_words(s, 0, 0, 5)                                                      # with the pen: a note, drawn
+    assert s.selection is None and s.has_notes()
 
 
-def test_an_area_is_two_holds_on_empty_places_and_keeps_its_picture(tmp_path):
+def test_drawing_round_a_picture_mostly_empty_of_words_selects_an_area_with_its_picture(tmp_path):
     s = _studio(tmp_path)
     view = s.view
-    a = (VIEWPORT.x + view.page_left() + 20, VIEWPORT.y + 30)                     # the empty top margin
-    b = (VIEWPORT.x + view.page_left() + view.page_width - 30, VIEWPORT.y + 200)
-    _hold_on(s, a, 1.0)
-    assert s.area_start is not None and "corner" in s.notice
-    _hold_on(s, b, 3.0)
+    x0, x1 = VIEWPORT.x + view.page_left() + 20, VIEWPORT.x + view.page_left() + view.page_width - 30
+    y0, y1 = VIEWPORT.y + 30, VIEWPORT.y + 420                                     # two lines and the empty page
+    ring = [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 4)]
+    _draw(s, [(a[0] + (b[0] - a[0]) * k / 30, a[1] + (b[1] - a[1]) * k / 30)
+              for a, b in zip(ring, ring[1:]) for k in range(30)])
     sel = s.selection
     assert sel.unit == "area" and sel.png is not None and sel.png[:4] == b"\x89PNG" and "Cells" in sel.text
+    assert s.log[-1] == "select:area"
 
 
 def test_the_tools_read_the_selection_or_the_page_or_the_whole_document(tmp_path):
@@ -302,7 +332,7 @@ def test_the_tools_read_the_selection_or_the_page_or_the_whole_document(tmp_path
     r = _done(s)
     assert ai.calls[-1][1]["source"].endswith("page 1 (the whole page)") and "Nuclei hold DNA." in ai.calls[-1][1]["text"]
     assert r.status == "done" and r.provider == "ollama" and ai.calls[-1][1]["cloud"] is False
-    _hold_on(s, _word_point(s, 0, 1), 1.0)
+    _select_words(s, 0, 0, 5)
     s.press("ctx:summarise")
     _done(s)
     assert ai.calls[-1][0] == "summarise" and ai.calls[-1][1]["text"] == "Cells are the units of life."

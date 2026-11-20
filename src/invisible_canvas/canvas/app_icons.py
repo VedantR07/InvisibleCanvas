@@ -3,10 +3,13 @@ make it non ai generated icons"; the choice "A colour per app"). Drawn here, not
 app its own colour and a symbol of what it does, with a gentle light from the top and a soft shadow under the tile.
 
 - Invisible Canvas: a white board on its stand with a coral marker stroke and a pen, on blue.
-- AI Learning: an open book with a spark over it, on amber.
-- Astraa: its mark (the start page's: an A whose left leg runs into a swoosh, a star), in greens, on white.
+- AI Learning: a graduation cap with its tassel, on amber (the user, after D107: the book with sparkles "looks like
+  ai generated"; three designs shown, this one chosen).
+- Astraa: its mark, a bold A with a planet's ring through it, white and amber on deep navy (chosen the same way; the
+  start page and the window draw the same mark).
 - Settings: a silver gear on graphite.
 - Virtual Lab (D104): a conical flask with a liquid and bubbles, on teal.
+- Document Studio (D107): a page with a line marked in yellow and the highlighter that marked it, on red (chosen).
 
 Drawn `SS` times larger and scaled down (smooth edges with OpenCV alone); `icon(name, size)` gives the picture with
 its shadow and an alpha channel, made once per size (`lru_cache`); `paste` lays it on the screen.
@@ -14,7 +17,6 @@ its shadow and an alpha channel, made once per size (`lru_cache`); `paste` lays 
 
 from __future__ import annotations
 
-import re
 from functools import lru_cache
 
 import cv2
@@ -31,11 +33,11 @@ def _rgb(c) -> np.ndarray:
 
 TILES = {                           # top colour, bottom colour (RGB), edge
     "canvas": ((52, 118, 222), (27, 76, 170)),
-    "learning": ((250, 178, 52), (228, 120, 22)),
-    "astraa": ((255, 255, 255), (238, 243, 240)),
+    "learning": ((255, 186, 64), (232, 124, 28)),
+    "astraa": ((32, 52, 104), (16, 26, 58)),             # deep navy (was white with a green mark)
     "settings": ((96, 108, 126), (50, 58, 72)),
     "vlab": ((32, 176, 160), (12, 120, 116)),            # D104: Virtual Lab
-    "studio": ((236, 84, 72), (184, 40, 46)),            # D107: Document Studio (a document app's red)
+    "studio": ((232, 76, 66), (176, 34, 44)),            # D107: Document Studio (a document app's red)
 }
 
 
@@ -106,24 +108,6 @@ class _Pad:
         return np.dstack([np.clip(rgb, 0, 255), np.clip(alpha, 0, 1)]).astype(np.float32)
 
 
-def _bezier(path: str, scale: float, ox: float, oy: float, steps: int = 24) -> list[tuple[float, float]]:
-    """An SVG path of absolute M / C / Z commands (the mark's) as points, mapped into the tile."""
-    nums = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", path)]
-    out: list[tuple[float, float]] = []
-    x, y = nums[0], nums[1]
-    out.append((x, y))
-    i = 2
-    while i + 6 <= len(nums):
-        x1, y1, x2, y2, x3, y3 = nums[i:i + 6]
-        for k in range(1, steps + 1):
-            t = k / steps
-            a, b, c, d = (1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t ** 2, t ** 3
-            out.append((a * x + b * x1 + c * x2 + d * x3, a * y + b * y1 + c * y2 + d * y3))
-        x, y = x3, y3
-        i += 6
-    return [(ox + px * scale, oy + py * scale) for px, py in out]
-
-
 def _tile(pad: _Pad, name: str) -> np.ndarray:
     """The tile's shape, its shadow, its colour and light; returns its mask."""
     tile = pad.mask()
@@ -137,8 +121,7 @@ def _tile(pad: _Pad, name: str) -> np.ndarray:
     pad.rounded(edge, 0, 0, 1, 1, RADIUS)
     inner = pad.mask()
     pad.rounded(inner, 0.008, 0.012, 0.992, 0.996, RADIUS - 0.008)
-    pad.fill(cv2.subtract(edge, inner), (0, 0, 0) if name != "astraa" else (150, 165, 158),
-             0.10 if name != "astraa" else 0.55)
+    pad.fill(cv2.subtract(edge, inner), (0, 0, 0), 0.10)
     return tile
 
 
@@ -169,50 +152,50 @@ def _canvas(pad: _Pad) -> None:
 
 
 def _learning(pad: _Pad) -> None:
-    left, right = pad.mask(), pad.mask()
-    pad.poly(left, [(0.5, 0.36), (0.42, 0.31), (0.3, 0.3), (0.17, 0.33), (0.17, 0.74), (0.3, 0.71), (0.42, 0.72),
-                    (0.5, 0.77)])
-    pad.poly(right, [(0.5, 0.36), (0.58, 0.31), (0.7, 0.3), (0.83, 0.33), (0.83, 0.74), (0.7, 0.71), (0.58, 0.72),
-                     (0.5, 0.77)])
-    under = pad.mask()                                   # the cover, a thin edge under the pages
-    pad.poly(under, [(0.16, 0.36), (0.16, 0.765), (0.5, 0.795), (0.84, 0.765), (0.84, 0.36), (0.5, 0.79)])
-    pad.fill(under, (206, 104, 18))
-    pad.fill(left, pad.gradient((255, 255, 255), (255, 241, 222), 0.0, 0.17, 0, 0.5, 0))
-    pad.fill(right, pad.gradient((255, 241, 222), (255, 255, 255), 0.0, 0.5, 0, 0.83, 0))
-    lines = pad.mask()
-    for k in range(4):
-        y = 0.43 + k * 0.075
-        pad.line(lines, [(0.24, y), (0.42, y + 0.012)], 0.022)
-        pad.line(lines, [(0.58, y + 0.012), (0.76, y)], 0.022)
-    pad.fill(lines, (240, 176, 96))
-    spine = pad.mask()
-    pad.line(spine, [(0.5, 0.37), (0.5, 0.76)], 0.014)
-    pad.fill(spine, (214, 150, 84))
-    spark = pad.mask()                                   # the AI: a four-point spark over the book
-    pad.poly(spark, _bezier("M53 2 C 54 8, 56 10, 62 11 C 56 12, 54 14, 53 20 C 52 14, 50 12, 44 11 C 50 10, 52 8, "
-                            "53 2 Z", 0.2 / 18, 0.5 - 53 * 0.2 / 18, 0.06))
-    pad.fill(spark, (255, 255, 255))
-    small = pad.mask()
-    pad.poly(small, _bezier("M53 2 C 54 8, 56 10, 62 11 C 56 12, 54 14, 53 20 C 52 14, 50 12, 44 11 C 50 10, 52 8, "
-                            "53 2 Z", 0.09 / 18, 0.66 - 53 * 0.09 / 18, 0.13))
-    pad.fill(small, (255, 236, 200))
+    """A graduation cap (a mortarboard seen at an angle) with its tassel."""
+    band = pad.mask()                                    # the cap's band, under the board
+    pad.poly(band, [(0.31, 0.47), (0.69, 0.47), (0.69, 0.66), (0.5, 0.73), (0.31, 0.66)])
+    pad.fill(band, (26, 36, 66))
+    board = pad.mask()                                   # the flat square top
+    pad.poly(board, [(0.5, 0.22), (0.86, 0.39), (0.5, 0.56), (0.14, 0.39)])
+    pad.fill(board, (36, 50, 90))
+    top = pad.mask()
+    pad.poly(top, [(0.5, 0.25), (0.8, 0.39), (0.5, 0.52), (0.2, 0.39)])
+    pad.fill(top, (48, 66, 116))
+    button = pad.mask()
+    cv2.circle(button, pad.p(0.5, 0.385), pad.s(0.028), 255, -1, cv2.LINE_AA)
+    pad.fill(button, (255, 214, 120))
+    cord = pad.mask()                                    # the tassel's cord and its end
+    pad.line(cord, [(0.5, 0.385), (0.74, 0.47), (0.74, 0.66)], 0.022)
+    pad.fill(cord, (255, 214, 120))
+    tassel = pad.mask()
+    pad.poly(tassel, [(0.715, 0.64), (0.765, 0.64), (0.785, 0.76), (0.695, 0.76)])
+    pad.fill(tassel, (255, 214, 120))
+
+
+def _ring(pad: _Pad, mask, cx: float, cy: float, rx: float, ry: float, angle: float, thick: float) -> None:
+    cv2.ellipse(mask, pad.p(cx, cy), (pad.s(rx), pad.s(ry)), angle, 0, 360, 255, pad.s(thick), cv2.LINE_AA)
 
 
 def _astraa(pad: _Pad) -> None:
-    from ..browser.start_page import STAR, SWOOSH      # the start page's mark, one shape for both
-    k, ox, oy = 0.66 / 64, 0.17, 0.15                 # the mark's 64-unit box -> the tile
-    greens = pad.gradient((10, 92, 49), (61, 187, 114), -45.0, 0.17, 0.85, 0.83, 0.15)
-    swoosh = pad.mask()
-    pad.poly(swoosh, _bezier(SWOOSH, k, ox, oy))
-    left, right = pad.mask(), pad.mask()
-    pad.line(left, [(ox + 17 * k, oy + 43 * k), (ox + 30 * k, oy + 11 * k)], 9.5 * k)
-    pad.line(right, [(ox + 30 * k, oy + 11 * k), (ox + 47.5 * k, oy + 55 * k)], 9.5 * k)
-    gap = cv2.dilate(swoosh, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (pad.s(5.5 * k),) * 2))
-    right = cv2.subtract(right, gap)                    # the swoosh passes in front of the right leg
-    pad.fill(cv2.max(cv2.max(left, right), swoosh), greens)
-    star = pad.mask()
-    pad.poly(star, _bezier(STAR, k, ox, oy))
-    pad.fill(star, (47, 174, 102))
+    """Astraa's mark: a bold A, a planet's ring through it (behind the A above its middle, in front below)."""
+    from ..browser.start_page import MARK
+    ring, a_pts, bar = MARK["ring"], MARK["a"], MARK["bar"]
+    cx, cy, rx, ry, angle, thick = (v / 64 if k not in (4,) else v for k, v in enumerate(ring))
+    back, front = pad.mask(), pad.mask()
+    _ring(pad, back, cx, cy, rx, ry, angle, thick)
+    _ring(pad, front, cx, cy, rx, ry, angle, thick)
+    above, below = pad.mask(), pad.mask()
+    cv2.rectangle(above, pad.p(0, 0), pad.p(1, cy), 255, -1)
+    cv2.rectangle(below, pad.p(0, cy), pad.p(1, 1), 255, -1)
+    amber = (255, 176, 52)
+    pad.fill(cv2.bitwise_and(back, above), amber)
+    a = pad.mask()
+    pad.poly(a, [(x / 64, y / 64) for x, y in a_pts])
+    (bx0, by), (bx1, _), bw = bar[0], bar[1], bar[2]
+    pad.line(a, [(bx0 / 64, by / 64), (bx1 / 64, by / 64)], bw / 64)
+    pad.fill(a, (255, 255, 255))
+    pad.fill(cv2.bitwise_and(front, below), amber)
 
 
 def _settings(pad: _Pad) -> None:
@@ -258,22 +241,31 @@ def _vlab(pad: _Pad) -> None:
 
 
 def _studio(pad: _Pad) -> None:
-    """D107 Document Studio: a page with a folded corner, lines of text, one of them highlighted (selected)."""
+    """D107 Document Studio: a page, a line on it marked in yellow, and the highlighter that marked it."""
     page = pad.mask()
-    pad.poly(page, [(0.25, 0.17), (0.6, 0.17), (0.75, 0.32), (0.75, 0.83), (0.25, 0.83)])
-    pad.line(page, [(0.25, 0.82), (0.75, 0.82)], 0.03)
-    pad.fill(page, pad.gradient((255, 255, 255), (246, 240, 238)))
+    pad.poly(page, [(0.22, 0.15), (0.58, 0.15), (0.72, 0.29), (0.72, 0.85), (0.22, 0.85)])
+    pad.fill(page, (255, 255, 255))
     fold = pad.mask()
-    pad.poly(fold, [(0.6, 0.17), (0.6, 0.32), (0.75, 0.32)])
-    pad.fill(fold, (226, 206, 202))
-    mark = pad.mask()                                    # a highlighted (selected) line, under its text
-    pad.line(mark, [(0.31, 0.52), (0.68, 0.52)], 0.1)
-    pad.fill(mark, (255, 216, 74))
+    pad.poly(fold, [(0.58, 0.15), (0.58, 0.29), (0.72, 0.29)])
+    pad.fill(fold, (236, 210, 206))
     lines = pad.mask()
-    for k, end in enumerate((0.52, 0.66, 0.66, 0.58, 0.66)):
-        y = 0.34 + k * 0.09
-        pad.line(lines, [(0.33, y), (end if k else 0.5, y)], 0.032)
-    pad.fill(lines, (120, 128, 142))
+    for k, end in enumerate((0.5, 0.64, 0.64, 0.56, 0.62)):
+        y = 0.33 + k * 0.1
+        pad.line(lines, [(0.3, y), (end, y)], 0.03)
+    mark = pad.mask()                                    # the marked line, a little rough, as by hand
+    pad.poly(mark, [(0.27, 0.48), (0.68, 0.465), (0.69, 0.545), (0.28, 0.56)])
+    pad.fill(mark, (255, 222, 60))
+    pad.fill(lines, (110, 118, 134))
+    body = pad.mask()                                    # the highlighter, across the page's corner
+    pad.line(body, [(0.62, 0.62), (0.86, 0.38)], 0.11)
+    pad.fill(body, (40, 44, 58))
+    cap = pad.mask()
+    pad.line(cap, [(0.78, 0.46), (0.86, 0.38)], 0.11)
+    pad.fill(cap, (255, 222, 60))
+    tip = pad.mask()
+    pad.poly(tip, [(0.585, 0.6), (0.64, 0.655), (0.6, 0.69), (0.555, 0.645)])
+    pad.poly(tip, [(0.555, 0.645), (0.6, 0.69), (0.545, 0.705)])
+    pad.fill(tip, (255, 222, 60))
 
 
 DRAW = {"canvas": _canvas, "learning": _learning, "astraa": _astraa, "settings": _settings, "vlab": _vlab,

@@ -16,7 +16,7 @@ from invisible_canvas.canvas import toolbar
 from invisible_canvas.canvas.voice_text import NEW_PARAGRAPH
 from invisible_canvas.interaction.engine import Event, HandInput
 from invisible_canvas.studio import board as B
-from invisible_canvas.studio.app import (NOTEBOOK, SELECT_HOLD_S, TEXT_AREA, VIEWPORT, DocumentStudio, board_bar,
+from invisible_canvas.studio.app import (NOTEBOOK, TEXT_AREA, VIEWPORT, DocumentStudio, board_bar,
                                          page_bar)
 from invisible_canvas.studio.dictation import DONE_S, Dictation
 from invisible_canvas.vision.gestures import POINT
@@ -108,27 +108,38 @@ def test_handwriting_stays_beside_its_text_when_the_text_scrolls():
     assert x == pytest.approx(p[0]) and y == pytest.approx(p[1] - first * B.LINE_H)   # moved up with its line
 
 
-def test_selecting_dictated_words_a_sentence_the_paragraph_or_a_range():
+def _round(lay, i0, i1, pad=5):
+    """A shape round words i0..i1 (content coordinates)."""
+    boxes = [lay.words[i].box for i in range(i0, i1 + 1)]
+    x0, y0 = min(b[0] for b in boxes) - pad, min(b[1] for b in boxes) - pad
+    x1, y1 = max(b[2] for b in boxes) + pad, max(b[3] for b in boxes) + pad
+    return [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+
+
+def _middle(lay, i):
+    w = lay.words[i].box
+    return (w[0] + w[2]) / 2, (w[1] + w[3]) / 2
+
+
+def test_drawing_round_dictated_words_selects_exactly_them_and_a_line_from_the_first_to_the_last():
+    from invisible_canvas.studio import selection as S
     b = _board()
     b.write("Plants make food. They need light.")
     b.change(b.text.new_paragraph)
     b.write("Animals eat plants.")
     lay = b.word_layout()
     texts = [w.text for w in lay.words]
-
-    def at(word):
-        w = lay.words[texts.index(word)].box
-        return b.to_screen(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))
-    sel = b.select_at(at("need"), None)
-    assert sel.unit == "sentence" and sel.text == "They need light." and sel.source == B.NAME
-    sel = b.select_at(at("need"), sel)
-    assert sel.unit == "paragraph" and sel.text == "Plants make food. They need light."
-    sel = b.select_at(at("Animals"), b.select_at(at("They"), None))
-    assert sel.unit == "range" and sel.text.endswith("Animals eat plants.")
-    assert b.select_at((TEXT_AREA.x + 500, TEXT_AREA.bottom - 20), None) is None   # no word there
+    i, j = texts.index("They"), texts.index("light.")
+    sel = b.keep(S.lasso(lay, B.NAME, 0, _round(lay, i, j), area_png=False), lay)
+    assert sel.unit == "words" and sel.text == "They need light." and sel.source == B.NAME
+    line = S.along(lay, B.NAME, 0, [_middle(lay, texts.index("make")), _middle(lay, texts.index("need"))], 8.0)
+    assert line.unit == "range" and line.text == "make food. They need"
+    assert S.lasso(lay, B.NAME, 0, [(500, 330), (540, 330), (540, 370), (500, 370)], area_png=False) is None
     assert b.valid(sel)
     b.write("Fungi too.")                                                # writing after it: still the same words
     assert b.valid(sel)
+    assert b.delete_selection(sel) and b.plain_text() == "Plants make food.\n\nAnimals eat plants. Fungi too."
+    assert b.undo() and b.valid(sel)
     b.change(lambda: b.text.delete_words([0]))                           # an earlier word deleted: not the same
     assert not b.valid(sel)
 
@@ -304,14 +315,14 @@ def test_a_microphone_failure_is_shown_with_its_reason(tmp_path):
 
 
 def test_switch_keeps_both_workspaces_and_stops_dictation(tmp_path):
-    from test_studio_ai import _hold_on, _studio as doc_studio, _word_point
+    from test_studio_ai import _select_words, _studio as doc_studio
     s = doc_studio(tmp_path)
     lis = FakeListener()
     s.voice = Dictation(lis, "")
     s.view.go_to(1)
     page, scroll = s.view.current, s.view.scroll
     s.view.go_to(0)
-    _hold_on(s, _word_point(s, 0, 1), 1.0)                                 # a sentence selected on the document
+    _select_words(s, 0, 0, 5)                                              # a sentence selected on the document
     doc_sel = s.selection
     s.view.go_to(1)
     s.press("voice")
@@ -424,19 +435,19 @@ def test_a_stroke_on_the_page_bar_or_off_the_pages_writes_nothing(tmp_path):
 
 # -- selecting on the board, and the AI on it ---------------------------------------------------------------------------
 
-def test_a_hold_selects_dictated_words_then_delete_or_the_ai_tools_use_them(tmp_path):
+def test_drawing_round_dictated_words_selects_them_then_delete_or_the_ai_tools_use_them(tmp_path):
     from test_studio_ai import FakeAI, _done
     ai = FakeAI()
     s, lis = _studio(tmp_path, ai=ai)
     s.press("voice")
     _say(s, lis, "Photosynthesis makes glucose. It needs light.")
     lay = s.board.word_layout()
-    w = lay.words[4].box                                                   # "It"
-    p = s.board.to_screen(((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))
-    s.update(2.0, p)
-    s.update(2.0 + SELECT_HOLD_S + 0.01, p)
+    ring = [s.board.to_screen(q) for q in _round(lay, 3, 5)]               # round "It needs light."
+    ring.append(ring[0])
+    s.handle(_stroke([(a[0] + (b[0] - a[0]) * k / 10, a[1] + (b[1] - a[1]) * k / 10)
+                      for a, b in zip(ring, ring[1:]) for k in range(10)]))
     sel = s.current_selection
-    assert sel is not None and sel.text == "It needs light." and s.log[-1] == "board:select:sentence"
+    assert sel is not None and sel.text == "It needs light." and s.log[-1] == "board:select:drawn"
     names = [t.name for t in s.ctx_targets()]
     assert names == ["ctx:analyse", "ctx:summarise", "ctx:delete", "ctx:clear"]
     s.press("ctx:analyse")

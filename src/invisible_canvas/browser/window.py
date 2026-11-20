@@ -72,6 +72,14 @@ COMPACT_BELOW = 1100              # logical px: narrower (the split's half: 853)
 WALL_POLL_MS = 250                 # D101: on the wall, how often the page is asked whether a text box is typed in
 STATE_EVERY_S = 2.0                # ... and the state sent again even when nothing changed
 TEXT_MAX = 500                     # characters typed in one message
+# The user: "add a clipboard in the keyboard when we type in Astraa so the copied texts would be there": the texts
+# copied on the laptop (any program: Astraa, Document Studio's Copy, ...) while Astraa runs, the latest first, in
+# memory only (never on disk; gone when Astraa closes), for the wall keyboard's Copied row. What a password manager
+# marks "not for clipboard history" (Windows' own flags, as Win+V honours them) is never kept.
+CLIPS_MAX = 5
+CLIP_SENT = 240                    # characters of each sent to the wall (the link's message is at most 8 KB)
+CLIP_PRIVATE = ("ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory",
+                "Clipboard Viewer Ignore")
 PICTURE_SIZE = (1920, 1200)        # D102: a landscape or picture behind the start page (covers the laptop, 16:10)
 KEYS = {                           # D101: the wall keyboard's keys that are not text
     "enter": (Qt.Key.Key_Return, "\r"), "backspace": (Qt.Key.Key_Backspace, ""), "tab": (Qt.Key.Key_Tab, "\t"),
@@ -548,6 +556,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self.wall: tuple[int, int] | None = None        # D101: on the wall: the page alone, this size
         self._before_wall = "full"
         self._editing = ""
+        self.clips: list[str] = []                       # the texts copied on the laptop, the latest first
+        QtGui.QGuiApplication.clipboard().dataChanged.connect(self._clip_changed)
         self._state_sent, self._state_at = "", 0.0
         self._switching = False                          # closing for the other profile: the split stays
         self.setWindowTitle(launcher.APP_TITLE)
@@ -1448,6 +1458,8 @@ class BrowserWindow(QtWidgets.QMainWindow):
                     self._key(0, ch)
         elif word == "key":
             self._key(*KEYS[arg])
+        elif word == "paste" and arg.isdigit():
+            self.paste_clip(int(arg))
         elif word == "nav":
             {"back": lambda: self.go(-1), "forward": lambda: self.go(1), "reload": self.current().reload,
              "stop": self.current().stop, "home": self.go_home}[arg]()
@@ -1496,6 +1508,34 @@ class BrowserWindow(QtWidgets.QMainWindow):
         self._editing = kind if kind in ("text", "password") else ""
         self._send_state()
 
+    def _clip_changed(self) -> None:
+        """Something was copied on the laptop: kept for the wall keyboard (a password manager's copy never)."""
+        try:
+            data = QtGui.QGuiApplication.clipboard().mimeData()
+        except RuntimeError:                             # the window is going
+            return
+        if data is None or not data.hasText():
+            return
+        if any(flag in f for f in data.formats() for flag in CLIP_PRIVATE):
+            return
+        text = data.text().strip()[:TEXT_MAX]
+        if not text:
+            return
+        if text in self.clips:
+            self.clips.remove(text)
+        self.clips.insert(0, text)
+        del self.clips[CLIPS_MAX:]
+        self._send_state()
+
+    def paste_clip(self, k: int) -> bool:
+        """The wall keyboard's Copied row: the k-th text pasted into the page's text box (the page's own Paste, so
+        a text box keeps its lines; the clip becomes the latest copied)."""
+        if not 0 <= k < len(self.clips):
+            return False
+        QtGui.QGuiApplication.clipboard().setText(self.clips[k])
+        self.current().page().triggerAction(QWebEnginePage.WebAction.Paste)
+        return True
+
     def wall_state(self) -> dict:
         tab = self.current()
         history = tab.page().history()
@@ -1506,7 +1546,7 @@ class BrowserWindow(QtWidgets.QMainWindow):
                 "tabs": [(v.title() or urls.host_of(v.url().toString()) or "New tab")[:40] for v in self.views()][:20],
                 "active": self.tabs.currentIndex(), "zoom": int(round(tab.page().zoomFactor() * 100)),
                 "profile": self.profile_name, "voice": self.voice_state, "heard": self.voice_heard,
-                "mic": self.voice is not None}
+                "mic": self.voice is not None, "clips": [c[:CLIP_SENT] for c in self.clips]}
 
     def _send_state(self, force: bool = False) -> None:
         if self.listener is None:

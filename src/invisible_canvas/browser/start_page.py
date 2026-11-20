@@ -40,9 +40,12 @@ COLUMNS = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 3, 7: 4, 8: 4}      # tiles -> colum
 TILE_W = 148                                                     # px: a tile's column
 MARKS = ("#1E4FA3", "#0F6B63", "#7A3E78", "#A4462B", "#56682A", "#3F5168", "#8E6413", "#2F6B3F")
 GENERIC = {"co", "com", "ac", "gov", "org", "net", "edu", "nic", "res", "gen", "ind", "in"}    # bbc.co.uk -> BBC
-# the mark: an A whose left leg runs into a swoosh (in front of the right leg), a four-point star (the user's picture)
-SWOOSH = "M2 52 C 16 36, 36 28.5, 61 30 C 38 33.5, 22 41, 9 57 Z"
-STAR = "M53 2 C 54 8, 56 10, 62 11 C 56 12, 54 14, 53 20 C 52 14, 50 12, 44 11 C 50 10, 52 8, 53 2 Z"
+# the mark (the user, after D107: the old one, an A with a swoosh and a star, "looks like ai generated"; of three
+# designs this one was chosen): a bold A with a planet's ring through it, in a 64-unit box. The home screen's icon
+# draws the same numbers (canvas/app_icons.py).
+MARK = {"a": [(28.5, 10.9), (35.5, 10.9), (48.6, 51.2), (41.0, 51.2), (32.0, 21.1), (23.0, 51.2), (15.4, 51.2)],
+        "bar": [(23.0, 38.4), (41.0, 38.4), 4.8],
+        "ring": (32.0, 35.8, 25.0, 8.3, -18.0, 2.9)}           # centre, radii, angle (degrees), thickness
 
 
 @dataclass(frozen=True)
@@ -53,20 +56,23 @@ class Look:
 
 
 def mark_svg(dark: bool = False, size: int | None = None) -> str:
-    """Astraa's mark as SVG (the page; the window's icon draws it with Qt, which ignores the swoosh's gap)."""
-    a, b, c, star = (("#2FAE66", "#56CF8A", "#A6EEC4", "#7FE3AA") if dark else
-                     ("#0A5C31", "#15864A", "#3DBB72", "#2FAE66"))
+    """Astraa's mark as SVG: the A navy (white on a dark wallpaper), the ring amber, behind the A above its middle
+    and in front of it below (the page; the window's icon)."""
+    ink, ring_ink = ("#FFFFFF", "#FFB034") if dark else ("#1B2D5C", "#F0A020")
     dims = f' width="{size}" height="{size}"' if size else ""
+    cx, cy, rx, ry, angle, thick = MARK["ring"]
+    a = " ".join(f"{x:g},{y:g}" for x, y in MARK["a"])
+    (bx0, by), (bx1, _), bw = MARK["bar"][0], MARK["bar"][1], MARK["bar"][2]
+    ring = (f'<ellipse cx="{cx:g}" cy="{cy:g}" rx="{rx:g}" ry="{ry:g}" fill="none" stroke="{ring_ink}" '
+            f'stroke-width="{thick:g}" transform="rotate({angle:g} {cx:g} {cy:g})"/>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"{dims} aria-hidden="true">'
-            '<defs><linearGradient id="ag" gradientUnits="userSpaceOnUse" x1="4" y1="58" x2="60" y2="6">'
-            f'<stop offset="0" stop-color="{a}"/><stop offset=".55" stop-color="{b}"/>'
-            f'<stop offset="1" stop-color="{c}"/></linearGradient>'
-            '<mask id="am"><rect width="64" height="64" fill="#fff"/>'
-            f'<path d="{SWOOSH}" fill="#000" stroke="#000" stroke-width="5.5" stroke-linejoin="round"/></mask></defs>'
-            '<path d="M17 43 L30 11" fill="none" stroke="url(#ag)" stroke-width="9.5" stroke-linecap="round"/>'
-            '<path d="M30 11 L47.5 55" fill="none" stroke="url(#ag)" stroke-width="9.5" stroke-linecap="round" '
-            'mask="url(#am)"/>'
-            f'<path d="{SWOOSH}" fill="url(#ag)"/><path d="{STAR}" fill="{star}"/></svg>')
+            f'<defs><clipPath id="mk-up"><rect width="64" height="{cy:g}"/></clipPath>'
+            f'<clipPath id="mk-down"><rect y="{cy:g}" width="64" height="{64 - cy:g}"/></clipPath></defs>'
+            f'<g clip-path="url(#mk-up)">{ring}</g>'
+            f'<polygon points="{a}" fill="{ink}"/>'
+            f'<line x1="{bx0:g}" y1="{by:g}" x2="{bx1:g}" y2="{by:g}" stroke="{ink}" stroke-width="{bw:g}" '
+            'stroke-linecap="round"/>'
+            f'<g clip-path="url(#mk-down)">{ring}</g></svg>')
 
 
 def _rgb(c) -> str:

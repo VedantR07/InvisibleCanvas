@@ -358,9 +358,13 @@ def test_two_fingers_over_the_pages_scroll_them_and_one_finger_does_not(tmp_path
     assert s.view.scroll == 0                                                     # one finger: nothing
     s.update(1.2, (x, y), two=True)
     s.update(1.3, (x, y - 100), two=True)                                         # the hand up: the page up
-    assert s.view.scroll == pytest.approx(100 * studio_app.SCROLL_GAIN)
-    s.update(1.4, (x, y - 103), two=True)
-    assert s.view.scroll == pytest.approx(103 * studio_app.SCROLL_GAIN)           # once moving, every px counts
+    gain = studio_app.SCROLL_GAIN
+    assert s.view.target[0] == pytest.approx(100 * gain) and 0 < s.view.scroll < 100 * gain   # gliding there
+    for k in range(12):
+        s.update(1.33 + 0.03 * k, (x, y - 100), two=True)
+    assert s.view.scroll == pytest.approx(100 * gain, abs=0.6)
+    s.update(1.8, (x, y - 103), two=True)
+    assert s.view.target[0] == pytest.approx(103 * gain)                           # once moving, every px counts
 
 
 def test_the_documents_list_switches_files_and_each_keeps_its_place(tmp_path):

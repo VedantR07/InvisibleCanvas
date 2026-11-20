@@ -115,7 +115,7 @@ def test_one_tool_is_active_and_each_says_what_it_does_and_no_voice_is_said_not_
     assert s.mode == "board" and "not available" in s.notice and not s.dictating
     s.press("switch")
     s.press("select")
-    assert s.tool == "select" and "Hold one finger still on a word" in s.notice      # phase 3: how to select
+    assert s.tool == "select" and "Draw round what you want" in s.notice              # how to select
     s.press("ai:analyse")
     assert s.notice == "The AI is not available here." and s.results == []          # no AI given: said
 

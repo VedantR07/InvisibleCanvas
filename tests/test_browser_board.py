@@ -293,6 +293,45 @@ def test_the_wall_keyboard_opens_when_a_text_box_is_tapped_not_when_a_page_focus
     assert w.keyboard is None
 
 
+def _hold_control(w, name, t0):
+    """The hand held on a control of the wall (a chip, a key) until it is pressed."""
+    from invisible_canvas.canvas import toolbar
+    b = next(c for c in w.controls() if c.name == name)
+    p = ((b.rect[0] + b.rect[2]) / 2, (b.rect[1] + b.rect[3]) / 2)
+    t = t0
+    while t <= t0 + toolbar.DWELL_S + 0.1:
+        w.update(t, p, False)
+        t += 0.05
+    w.update(t, None, False)
+    return t + 0.05
+
+
+def test_the_copied_row_pastes_a_copied_text_into_the_page_or_the_address_and_hides_it_for_a_password():
+    # the user: "add a clipboard in the keyboard when we type in Astraa so the copied texts would be there"
+    w, sent = wall_with()
+    assert w.clips() == []                                                          # nothing copied yet
+    w.set_state(dict(w.state, clips=["Photosynthesis makes glucose.", "line one\nline two"]))
+    t = _tap_page(w)
+    w.set_state(dict(w.state, editing="text"))
+    chips = w.clips()
+    assert [c.name for c in chips] == ["clip:0", "clip:1"] and chips[1].label == "line one line two"
+    assert all(c.rect[3] - c.rect[1] >= 42 for c in chips)                         # big enough for a hand
+    sent.clear()
+    t = _hold_control(w, "clip:0", t + 0.5)
+    assert sent == [("paste", "0")] and w.typed == "Photosynthesis makes glucose."  # the browser's own Paste
+    w.set_state(dict(w.state, editing="password"))
+    assert [c.label for c in w.clips()] == ["Copied 1", "Copied 2"]                 # a password box: never shown
+    img = np.full((720, 1280, 3), 250, np.uint8)
+    w.draw(img, t, None)
+    w.set_state(dict(w.state, editing=""))
+    w.open_keyboard("address")
+    sent.clear()
+    t = _hold_control(w, "clip:1", t + 0.5)
+    assert sent == [] and w.typed == "line one line two"                           # into the address, as typed
+    _press_key(w, "enter", t)
+    assert sent == [("go", link.quoted("line one line two"))]
+
+
 def test_backspace_repeats_while_held_and_hide_keeps_it_closed_until_a_box_is_tapped_again():
     from invisible_canvas.display import browser_wall as bw
     w, sent = wall_with(None)

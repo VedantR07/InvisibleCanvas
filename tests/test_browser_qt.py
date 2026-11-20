@@ -230,6 +230,13 @@ def test_the_hand_on_the_wall_clicks_types_scrolls_and_navigates_with_the_token_
     assert r["unwall"] == {"bar": True, "state": False}
 
 
+def test_copied_texts_reach_the_wall_keyboard_a_password_managers_never_and_one_is_pasted(server, tmp_path):
+    """The user: the wall keyboard's Copied row: what is copied on the laptop, the latest first, pasted on request."""
+    r = drive("clips", server.server_address[1], tmp_path)
+    assert r["clips"] == ["Second copy", "Copied on the laptop"] and r["secret_kept"] is False
+    assert r["pasted"] == "Copied on the laptop" and r["after_bad"] == "Copied on the laptop"
+
+
 def test_a_new_tab_is_the_start_page_its_search_opens_and_web_pages_cannot_open_it(server, tmp_path):
     """D101: the start page (ic://start): a large search box and the tiles; typed there, an address opens."""
     r = drive("start", server.server_address[1], tmp_path)
@@ -408,7 +415,7 @@ class FakeListener:
 # -- the driver: one program, one scenario -------------------------------------------------------------------------
 
 def main(scenario: str, port: int, out: str) -> int:
-    from PySide6 import QtCore, QtTest, QtWidgets
+    from PySide6 import QtCore, QtGui, QtTest, QtWidgets
     from PySide6.QtCore import QPoint, Qt, QUrl
 
     from invisible_canvas.browser import app as browser_app
@@ -458,7 +465,7 @@ def main(scenario: str, port: int, out: str) -> int:
     from invisible_canvas.browser.voice_search import VoiceSearch
     win = bw.BrowserWindow(profile_name, profile, store.BrowserSettings(home_page=f"{base}/a"), placement=placement,
                            voice=VoiceSearch(heard, "USBAudio") if heard is not None else None,
-                           listen=live or scenario == "steer",
+                           listen=live or scenario in ("steer", "clips"),
                            ask=lambda title, text: asked.append(text) or True,
                            starter=lambda *a: result.setdefault("started", []).append(list(a)),
                            fetch_icons=(lambda url: "127.0.0.1" in url) if icons else None,
@@ -672,6 +679,42 @@ def main(scenario: str, port: int, out: str) -> int:
         say("unwall")
         wait(lambda: win.wall is None and heard().get("wall") is False, 5)
         result["unwall"] = {"bar": win.bar.isVisible(), "state": heard().get("wall")}
+        ic.close()
+    elif scenario == "clips":                                                   # the wall keyboard's Copied row
+        ic = link.Listener(link.ic_port())
+        token = link.read_token()
+        states: list = []
+
+        def heard():
+            states.extend(json.loads(m.arg) for m in ic.poll() if m.word == "state")
+            return states[-1] if states else {}
+
+        def say(word, arg=""):
+            link.send(link.browser_port(), word, arg, token)
+        load(f"{base}/form")
+        say("wall", "1280 632")
+        wait(lambda: win.wall == (1280, 632) and heard().get("wall") is True, 5)
+        board = QtGui.QGuiApplication.clipboard()
+        board.setText("Copied on the laptop")
+        wait(lambda: (heard().get("clips") or [None])[0] == "Copied on the laptop", 5)
+        secret = QtCore.QMimeData()                                             # a password manager's copy
+        secret.setText("s3cret-pass")
+        secret.setData('application/x-qt-windows-mime;value="ExcludeClipboardContentFromMonitorProcessing"',
+                       QtCore.QByteArray(b"\x00\x00\x00\x00"))
+        board.setMimeData(secret)
+        wait(lambda: False, 0.6)
+        board.setText("Second copy")
+        wait(lambda: (heard().get("clips") or [None])[0] == "Second copy", 5)
+        result["clips"] = list(heard().get("clips") or [])
+        result["secret_kept"] = any("s3cret" in c for c in win.clips)
+        say("click", f"{250 / 1280:.5f} {120 / 632:.5f}")                        # the text box
+        wait(lambda: heard().get("editing") == "text", 5)
+        say("paste", "1")                                                       # the older one
+        wait(lambda: js("document.getElementById('q').value") == "Copied on the laptop", 5)
+        result["pasted"] = js("document.getElementById('q').value")
+        say("paste", "9")                                                       # none there: nothing
+        wait(lambda: False, 0.4)
+        result["after_bad"] = js("document.getElementById('q').value")
         ic.close()
     elif scenario == "start":                                                   # D101: the start page
         win.bookmarks.add(f"{base}/c", "Calvin cycle")

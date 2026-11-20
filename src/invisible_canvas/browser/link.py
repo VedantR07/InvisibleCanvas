@@ -36,7 +36,7 @@ from . import paths
 HOST = "127.0.0.1"
 IC_PORT, BROWSER_PORT = 47830, 47831
 LAYOUT_WORDS = {"split", "full", "front", "unsplit"}
-STEER = {"wall", "unwall", "hover", "click", "scroll", "text", "key", "nav", "go", "tab", "zoom",
+STEER = {"wall", "unwall", "hover", "click", "scroll", "text", "key", "nav", "go", "tab", "zoom", "paste",
          "listen"}                                       # D103: the wall's mic
 WORDS = LAYOUT_WORDS | STEER | {"state"}
 MAX_BYTES = 8192

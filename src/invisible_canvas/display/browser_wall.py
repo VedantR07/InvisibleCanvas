@@ -16,6 +16,10 @@ browser's window or the laptop's mouse: everything goes to the browser as words 
   focus when it loaded opened the keyboard uninvited; sites like Google do that), closes when the box is left;
   KEYBOARD opens and closes it. Keys held `KEY_DWELL_S` (shorter than a button: typing); BACKSPACE repeats
   while held. What is typed shows above the keys (a password as dots).
+- The Copied row (the user: "add a clipboard in the keyboard when we type in Astraa so the copied texts would be
+  there"): under what is typed, the last texts copied on the laptop (Astraa keeps them, in memory only); one held is
+  pasted into the text box (the page's own Paste) or typed into the address. Typing a password, they show as
+  "Copied 1, 2..." only: a copied text is never shown on the wall then.
 - Drawn in the light palette (style.LIGHT) whatever the theme: the wall's light lets the camera find the hand (D34).
   The dock, keyboard and tab list are drawn once into a layer when they change (`_layer`); each frame only the
   layer is laid on the page's picture and the held control is marked.
@@ -76,6 +80,7 @@ ROWS = (
      ("right", "right", 1.0), ("hide", "hide", 1.5)],
 )
 KEY_H, KEY_GAP, KB_PAD, PREVIEW_H = 56, 8, 12, 52
+CLIP_H, CLIPS_SHOWN, CLIP_LABEL_W = 46, 4, 96             # the Copied row: its height, chips, its label
 UNITS = 11.5
 
 
@@ -128,7 +133,7 @@ def dock_buttons(size) -> list[Button]:
 
 def keyboard_rect(size) -> tuple[int, int, int, int]:
     w, h = size
-    height = KB_PAD + PREVIEW_H + 10 + len(ROWS) * KEY_H + (len(ROWS) - 1) * KEY_GAP + KB_PAD
+    height = KB_PAD + PREVIEW_H + 8 + CLIP_H + 10 + len(ROWS) * KEY_H + (len(ROWS) - 1) * KEY_GAP + KB_PAD
     y1 = h - DOCK_H - 6
     return 16, y1 - height, w - 16, y1
 
@@ -137,7 +142,7 @@ def keyboard_keys(size) -> list[Button]:
     x0, y0, x1, _ = keyboard_rect(size)
     inner = (x1 - x0) - 2 * KB_PAD
     unit = (inner - (UNITS - 1) * KEY_GAP) / UNITS
-    keys, y = [], y0 + KB_PAD + PREVIEW_H + 10
+    keys, y = [], y0 + KB_PAD + PREVIEW_H + 8 + CLIP_H + 10
     for row in ROWS:
         widths = [units * unit + (units - 1) * KEY_GAP for _, _, units in row]
         total = sum(widths) + KEY_GAP * (len(row) - 1)
@@ -149,6 +154,24 @@ def keyboard_keys(size) -> list[Button]:
             x += kw + KEY_GAP
         y += KEY_H + KEY_GAP
     return keys
+
+
+def clip_buttons(size, clips, private: bool = False) -> list[Button]:
+    """The Copied row's chips (the latest first); `private` (a password box): numbered, the texts never shown."""
+    x0, y0, x1, _ = keyboard_rect(size)
+    top = y0 + KB_PAD + PREVIEW_H + 8
+    left, right = x0 + KB_PAD + CLIP_LABEL_W, x1 - KB_PAD
+    shown = list(clips)[:CLIPS_SHOWN]
+    if not shown:
+        return []
+    width = (right - left - (len(shown) - 1) * KEY_GAP) / len(shown)
+    out = []
+    for k, text in enumerate(shown):
+        label = f"Copied {k + 1}" if private else " ".join(str(text).split())
+        a = left + k * (width + KEY_GAP)
+        out.append(Button(f"clip:{k}", (round(a), top, round(a + width), top + CLIP_H), label=label, kind="clip",
+                          value=str(k)))
+    return out
 
 
 def tab_rows(size, titles) -> list[Button]:
@@ -300,7 +323,7 @@ class Wall:
         """What can be pressed now, the topmost first."""
         out = []
         if self.keyboard is not None:
-            out += self.keys
+            out += self.keys + self.clips()
         if self.tabs_open:
             out += tab_rows(self.size, self.state.get("tabs", []))
         st = self.state
@@ -308,6 +331,10 @@ class Wall:
             b.enabled = {"back": st.get("back", False), "forward": st.get("forward", False),
                          "mic": st.get("mic", False)}.get(b.name, True)
         return out + self.dock
+
+    def clips(self) -> list[Button]:
+        private = self.state.get("editing") == "password" and self.keyboard == "page"
+        return clip_buttons(self.size, self.state.get("clips") or [], private)
 
     def covered(self, p) -> bool:
         """Over the keyboard's or the tab list's panel (not the page)."""
@@ -386,7 +413,21 @@ class Wall:
             self.tabs_open = False
         elif name.startswith("key:"):
             self.key(name[4:])
+        elif name.startswith("clip:"):
+            self.paste(int(name[5:]))
         return None
+
+    def paste(self, k: int) -> None:
+        """A Copied chip held: into the address as typed, or into the page's text box by the browser's Paste."""
+        clips = self.state.get("clips") or []
+        if not 0 <= k < len(clips) or self.keyboard is None:
+            return
+        text = str(clips[k])
+        if self.keyboard == "address":
+            self.typed += " ".join(text.split())
+        else:
+            self.send("paste", str(k))
+            self.typed += " ".join(text.split())
 
     def key(self, value: str) -> None:
         address = self.keyboard == "address"
@@ -423,7 +464,7 @@ class Wall:
         shown = "•" * len(self.typed) if st.get("editing") == "password" and self.keyboard == "page" else self.typed
         return (st.get("title"), st.get("url"), st.get("loading"), st.get("back"), st.get("forward"),
                 st.get("zoom"), tuple(st.get("tabs", [])), st.get("active"), self.keyboard, self.shift, shown,
-                self.tabs_open, st.get("voice"), st.get("mic"))
+                self.tabs_open, st.get("voice"), st.get("mic"), tuple(st.get("clips") or ()))
 
     def _draw_button(self, ops: list, b: Button) -> None:
         x0, y0, x1, y1 = b.rect
@@ -454,6 +495,10 @@ class Wall:
             ops.append(("text", (x0 + (56 if b.glyph else 20), (y0 + y1) // 2),
                         typeset.fit(b.label, f(SEMI if active else UI, 19), x1 - x0 - 70), f(SEMI if active else UI, 19),
                         P.accent if b.glyph else P.text, "lm"))
+        elif b.kind == "clip":
+            ops.append(("rrect", (x0, y0, x1 - 1, y1 - 1), 10, P.surface, P.edge))
+            ops.append(("text", (x0 + 14, (y0 + y1) // 2), typeset.fit(b.label, f(UI, 17), x1 - x0 - 26), f(UI, 17),
+                        P.text, "lm"))
         elif b.name.startswith("key:"):
             special = b.kind == "special"
             enter = b.value == "enter"
@@ -531,6 +576,15 @@ class Wall:
             text_x = px0 + 40 + int(typeset.width(label, f(SEMI, 15)))
             ops.append(("text", (text_x, (py0 + py1) // 2), typeset.fit_end(shown + "|", f(UI, 22), px1 - text_x - 20),
                         f(UI, 22), P.text, "lm"))
+            ctop = py1 + 8                                       # the Copied row
+            ops.append(("text", (px0 + 6, ctop + CLIP_H // 2), "Copied", f(SEMI, 15), P.muted, "lm"))
+            chips = self.clips()
+            if chips:
+                for c in chips:
+                    self._draw_button(ops, c)
+            else:
+                ops.append(("text", (px0 + CLIP_LABEL_W, ctop + CLIP_H // 2),
+                            "Texts you copy on the laptop (Ctrl+C) appear here to paste.", f(UI, 15), P.muted, "lm"))
             for k in self.keys:
                 self._draw_button(ops, k)
         typeset.draw(layer, ops)
