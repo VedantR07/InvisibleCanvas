@@ -1,4 +1,5 @@
-"""Light on the hand (D50; D70: fitted to the hand's own shape). Pure tests, no camera or projector."""
+"""Light on the hand (D50; D70: fitted to the hand's own shape; D109: each landmark its own velocity, swept from
+half the look-ahead, a margin growing with the speed, a shorter hold). Pure tests, no camera or projector."""
 
 import cv2
 import numpy as np
@@ -51,10 +52,12 @@ def test_the_light_moves_ahead_with_the_hand_and_covers_back_only_part_of_the_wa
     for k in range(7):                                                        # 500 px/s to the right
         shape = light.update(k * 0.02, pointing_hand(400 + 10 * k, 300))
     tip, ahead = np.array([460.0, 300.0]), min(500 * P.lookahead_s, P.max_shift_px)
-    r = finger_radius(pointing_hand(0, 0), P) + P.margin_px
+    still_r = finger_radius(pointing_hand(0, 0), P) + P.margin_px
+    r = still_r + min(P.speed_margin * 500 * P.lookahead_s, P.speed_margin_max_px)  # D109: wider when moving
     assert contains(shape, tip + (ahead, 0)) and contains(shape, tip + (P.sweep_from * ahead, 0))   # where it goes
     assert not contains(shape, tip - (P.sweep_from * ahead - r - 4, 0) + (0, -r + 2))   # not the whole way back
     assert not contains(shape, tip + (ahead + r + 4, 0))                      # nor beyond
+    r = still_r
     still = HandLight()
     for k in range(7):                                                        # 40 px/s: as good as still
         shape = still.update(k * 0.02, pointing_hand(400 + 0.8 * k, 300))
@@ -62,18 +65,42 @@ def test_the_light_moves_ahead_with_the_hand_and_covers_back_only_part_of_the_wa
     fast = HandLight()
     for k in range(7):                                                        # 5000 px/s: the cap holds
         shape = fast.update(k * 0.02, pointing_hand(100 + 100 * k, 300))
-    assert not contains(shape, (700 + P.max_shift_px + r + 4, 300))
+    assert not contains(shape, (700 + P.max_shift_px + r + P.speed_margin_max_px + 4, 300))   # its margin capped too
 
 
 def test_the_light_is_held_briefly_after_a_loss_then_removed():
     light = HandLight()
     hand = pointing_hand(640, 300)
     light.update(0.0, hand)
-    held = light.update(0.3, None)
+    held = light.update(0.2, None)
     r = finger_radius(hand, P) + P.margin_px
     assert held is not None and contains(held, (640, 300 - r - P.lost_extra_px + 2))      # a little wider
     assert light.update(P.hold_s + 0.05, None) is None
     assert light.update(2.0, None) is None
+
+
+def test_each_landmark_moves_its_own_way_and_a_still_hand_keeps_the_tight_light():
+    # D109: a hand turning about its wrist: the fingertip is lit where it goes (round the turn), not where the
+    # centroid's straight line would put it; still, the light is D70's (the margin grows only with the speed)
+    import math
+    light = HandLight()
+    base = pointing_hand(640, 300)
+    wrist = base[0]
+
+    def turned(a):
+        c, s_ = math.cos(a), math.sin(a)
+        return wrist + (base - wrist) @ np.array([[c, s_], [-s_, c]])
+    for k in range(5):                                                        # 1.5 rad/s, clockwise
+        shape = light.update(k * 0.02, turned(k * 0.03))
+    now = turned(4 * 0.03)
+    tip_v = (turned(4 * 0.03)[8] - turned(3 * 0.03)[8]) / 0.02
+    assert contains(shape, now[8] + tip_v * P.lookahead_s)                    # the fingertip's own way
+    still = HandLight()
+    hand = pointing_hand(640, 300)
+    for k in range(5):
+        shape = still.update(k * 0.02, hand)
+    r = finger_radius(hand, P) + P.margin_px
+    assert contains(shape, (640, 300 - r + 2)) and not contains(shape, (640, 300 - r - 4))    # D70's fit
 
 
 def test_bad_points_count_as_no_hand_and_paint_fills_white():

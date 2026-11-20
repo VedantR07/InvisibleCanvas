@@ -60,7 +60,11 @@ python -m invisible_canvas draw           # Phase 2: index finger = use the tool
                                           #          already on the wall does not fall on it (D50; on by default
                                           #          since D69, --no-light for a session without it); the l key
                                           #          switches it on / off during a session (D68); it fits the
-                                          #          hand's own shape, and [ / ] make it tighter / looser (D70)
+                                          #          hand's own shape, and [ / ] make it tighter / looser (D70);
+                                          #          D109: it covers where a moving hand will be (each point its
+                                          #          own way, wider the faster it moves), still as tight when still;
+                                          #          the same light in every app (home, AI Learning, Astraa, Virtual
+                                          #          Lab, Document Studio)
 python -m invisible_canvas replay DIR     # Phase 2: replay a `gestures --video` recording offline (D48)
 python -m invisible_canvas draw          # with the AI (on by default, D57; `draw --no-ai` for a session
                                           #          without it): SELECT a loop around writing, AI button -> the AI
